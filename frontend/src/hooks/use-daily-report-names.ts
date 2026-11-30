@@ -177,10 +177,11 @@ export function useInvalidateProductProcesses() {
 }
 
 /** マスタの工程名の一覧（工程の別名の対応付け先） */
-export function useMasterProcessNames() {
+export function useMasterProcessNames({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery<string[]>({
     queryKey: [...DAILY_REPORT_NAMES_QUERY_KEY, "process-names"],
     queryFn: () => apiClient<string[]>(`${BASE}/process-names`),
+    enabled,
   })
 }
 

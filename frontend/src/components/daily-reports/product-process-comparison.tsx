@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   useCreateNameAlias,
   useIgnoreName,
@@ -40,14 +41,15 @@ import { formatWorkDate, nameMutationErrorMessage } from "@/lib/daily-report-nam
 import { DAILY_REPORT_ALIASES_LABEL } from "@/lib/daily-report-worklist-utils"
 import {
   allInRouting,
-  formatEntryCount,
   routingNamesOf,
+  routingProcessOptions,
 } from "@/lib/product-process-utils"
 import { findUntrackedProcessName, UNTRACKED_PROCESS_LABEL } from "@/lib/untracked-process-utils"
 import { cn } from "@/lib/utils"
 import type {
   ProcessRaw,
   ProductProcessComparison,
+  RoutingProcessRow,
   UnmatchedProcessRaw,
 } from "@/types/daily-report-names"
 import { UNTRACKED_PROCESS_EDITOR_ROLES } from "@/types/member"
@@ -55,25 +57,36 @@ import { UNTRACKED_PROCESS_EDITOR_ROLES } from "@/types/member"
 /** 左右がそろったときのトーストの説明（行の状態の変化を知らせる） */
 const ALIGNED_MESSAGE = "工程マスタと日報の行が揃いました"
 
+/**
+ * 表の列（本文の幅が広いときだけ列に並べる。狭いときは各セルに小見出しを付けて縦に並べる）。
+ * Tailwind がクラスを拾えるよう、クラス名はそのまま書く
+ */
+const ROUTING_COLUMNS = "@[44rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_6.5rem_5.5rem]"
+const RIGHT_ONLY_COLUMNS = "@[44rem]:grid-cols-[minmax(0,1.2fr)_6.5rem_minmax(0,1fr)]"
+
 /** 確認待ちの操作（行ごとではなく画面で1つだけ持つ。Issue #645 と同じ考え方） */
 type PendingOperation =
   | { type: "alias"; raw: UnmatchedProcessRaw; processNames: string[] }
   | { type: "ignore"; raw: UnmatchedProcessRaw }
-  | { type: "untracked-add"; processName: string }
-  | { type: "untracked-remove"; processName: string; id: number }
+  | UntrackedPending
+
+/** 日報で追う／追わないの切り替え。`aligned` は切り替えると左右が揃うか（トーストで知らせる） */
+type UntrackedPending =
+  | { type: "untracked-add"; processName: string; aligned: boolean }
+  | { type: "untracked-remove"; processName: string; id: number; aligned: boolean }
 
 /**
- * ② 製品の工程を日報に合わせる: 製品の工程ルート（左）と日報に出てくるその製品の工程（右）の比較（Issue #708）。
+ * ② 製品の工程を日報に合わせる: 製品の工程ルート（上）と、工程ルートに無い日報の工程（下）（Issue #708 / #716）。
  * 工程ルートの工程に結び付く日報の表記は同じ行に並べ、結び付かない表記・工程ルートに無い工程は下にまとめる。
- * 合わない行にだけ操作を置き、できないロールにはボタンを出さない。
+ * できないロールにはボタンを出さない（日報で追うのチェックは操作できない状態で見せる）。
  *
- * - 工程名に結び付かない表記 → 工程名を選ぶ（工程の別名、テナント共通）・対象外（`DAILY_REPORT_NAME_EDITOR_ROLES`）
+ * - 工程名に結び付かない表記 → 工程を選ぶ（**この製品の工程ルートの工程だけ**。工程の別名、テナント共通）・対象外
+ *   （`DAILY_REPORT_NAME_EDITOR_ROLES`）。工程マスタを正とし、日報の書き方に合わせた工程名へは結び付けさせない
  * - 工程ルートに無い工程 → この製品の工程に足す（工程ルートの編集。テナントのメンバー全員）
- * - 日報に出てこない工程 → 日報で追わない工程にする（`UNTRACKED_PROCESS_EDITOR_ROLES`）
- * - 日報で追わないのに日報に実績がある工程 → 日報で追う工程に戻す（同上）
+ * - 工程ルートの工程 → 日報で追うのチェック（`UNTRACKED_PROCESS_EDITOR_ROLES`）。日報で追わないのに実績がある行は合わない行
  * - 工程ルートが無い → 工程を登録する
  *
- * 左右に並べるかは本文の幅で決める（`@container`。サイドバーを開いたタブレットでは縦に並ぶ）
+ * 列に並べるかは本文の幅で決める（`@container`。サイドバーを開いたタブレットでは縦に並ぶ）
  */
 export function ProductProcessComparisonPanel({
   comparison,
@@ -106,6 +119,7 @@ export function ProductProcessComparisonPanel({
 
   const product = products?.find((p) => p.id === comparison.product_id) ?? null
   const routingNames = routingNamesOf(comparison)
+  const processOptions = routingProcessOptions(comparison)
   const busy =
     createAlias.isPending ||
     ignore.isPending ||
@@ -177,18 +191,15 @@ export function ProductProcessComparisonPanel({
   // 日報で追わない工程の設定・解除。完了を待って閉じ、失敗したら開いたまま知らせる
   const confirmUntracked = async () => {
     if (pending?.type !== "untracked-add" && pending?.type !== "untracked-remove") return
-    const { processName } = pending
+    const { processName, aligned } = pending
+    const description = aligned ? ALIGNED_MESSAGE : undefined
     try {
       if (pending.type === "untracked-add") {
         await addUntracked.mutateAsync(processName)
-        toast.success(`工程「${processName}」を日報で追わない工程にしました`, {
-          description: ALIGNED_MESSAGE,
-        })
+        toast.success(`工程「${processName}」を日報で追わない工程にしました`, { description })
       } else {
         await removeUntracked.mutateAsync(pending.id)
-        toast.success(`工程「${processName}」を日報で追う工程に戻しました`, {
-          description: ALIGNED_MESSAGE,
-        })
+        toast.success(`工程「${processName}」を日報で追う工程に戻しました`, { description })
       }
       setPending(null)
       await invalidate()
@@ -204,18 +215,26 @@ export function ProductProcessComparisonPanel({
     }
   }
 
-  const requestUntracked = (processName: string, action: "add" | "remove") => {
-    if (action === "add") {
-      setPending({ type: "untracked-add", processName })
+  // 日報で追うのチェックを切り替える（確認を経て、同じ工程名のすべての製品に効く）
+  const requestUntracked = (row: RoutingProcessRow) => {
+    const hasActuals = row.raws.length > 0
+    if (!row.untracked) {
+      // 日報に出てこない工程を追わないにすると揃う。実績がある工程を追わないにすると合わない行になる
+      setPending({ type: "untracked-add", processName: row.process_name, aligned: !hasActuals })
       return
     }
-    const current = findUntrackedProcessName(untrackedNames, processName)
+    const current = findUntrackedProcessName(untrackedNames, row.process_name)
     // 設定の一覧がまだ届いていない・別の画面で外された
     if (!current) {
       void invalidate()
       return
     }
-    setPending({ type: "untracked-remove", processName, id: current.id })
+    setPending({
+      type: "untracked-remove",
+      processName: row.process_name,
+      id: current.id,
+      aligned: hasActuals,
+    })
   }
 
   const onRoutingSaved = (processName: string | undefined) => (saved: { process_name: string }[]) => {
@@ -254,53 +273,51 @@ export function ProductProcessComparisonPanel({
           {comparison.has_routings && routingButton("工程を編集")}
         </div>
         <div className="rounded-lg border bg-card">
-          <ColumnHeader />
           {comparison.has_routings ? (
-            <ul className="divide-y" aria-label="工程マスタの工程">
-              {comparison.routings.map((row) => {
-                const leftOnly = row.raws.length === 0
-                const untrackedWithActuals = row.untracked && !leftOnly
-                const action =
-                  canEditUntracked && leftOnly && !row.untracked ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => requestUntracked(row.process_name, "add")}
-                    >
-                      日報で追わない工程にする
-                    </Button>
-                  ) : canEditUntracked && untrackedWithActuals ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => requestUntracked(row.process_name, "remove")}
-                    >
-                      日報で追う工程に戻す
-                    </Button>
-                  ) : null
-                return (
-                  <CompareRow
+            <>
+              <ColumnHeader
+                columns={ROUTING_COLUMNS}
+                labels={["工程マスタ", "日報の工程名", "最終報告日", "日報で追う"]}
+                centerLast
+              />
+              <ul className="divide-y" aria-label="工程マスタの工程">
+                {comparison.routings.map((row) => (
+                  <li
                     key={row.routing_id}
-                    label={`${row.sequence_order} ${row.process_name}`}
-                    // 左だけの工程は合わない工程に数えない（検査など日報に書かない工程がある）ので、操作だけ置く
-                    mismatch={untrackedWithActuals}
-                    left={
-                      <span className="flex flex-wrap items-center gap-2">
+                    aria-label={`${row.sequence_order} ${row.process_name}`}
+                    // 左だけの工程は合わない工程に数えない（検査など日報に書かない工程がある）
+                    {...rowProps(ROUTING_COLUMNS, row.untracked && row.raws.length > 0)}
+                  >
+                    <div className="min-w-0">
+                      <CellLabel>工程マスタ</CellLabel>
+                      <span
+                        className={cn(
+                          "flex items-baseline gap-2",
+                          row.untracked && "text-muted-foreground",
+                        )}
+                      >
                         <span className="w-5 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
                           {row.sequence_order}
                         </span>
                         <span className="break-all font-medium">{row.process_name}</span>
-                        {row.untracked && (
-                          <Badge variant="secondary">{UNTRACKED_PROCESS_LABEL}</Badge>
-                        )}
                       </span>
-                    }
-                    right={<RawList raws={row.raws} />}
-                    action={action}
-                  />
-                )
-              })}
-            </ul>
+                    </div>
+                    <RawCells raws={row.raws} />
+                    <label className="flex items-center gap-2 text-sm @[44rem]:justify-center">
+                      <Checkbox
+                        checked={!row.untracked}
+                        disabled={!canEditUntracked || busy}
+                        onCheckedChange={() => requestUntracked(row)}
+                        aria-label={`「${row.process_name}」を日報で追う`}
+                      />
+                      <span aria-hidden className="text-muted-foreground @[44rem]:hidden">
+                        日報で追う
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3">
               <p className="text-sm text-muted-foreground">工程が登録されていません</p>
@@ -323,46 +340,48 @@ export function ProductProcessComparisonPanel({
           </p>
         ) : (
           <div className="rounded-lg border bg-card">
-            <ColumnHeader />
+            <ColumnHeader
+              columns={RIGHT_ONLY_COLUMNS}
+              labels={["日報の工程名", "最終報告日", "結び付ける工程"]}
+            />
             <ul className="divide-y" aria-label="工程マスタに無い日報の工程">
               {comparison.off_routing.map((row) => (
-                <CompareRow
+                <li
                   key={`off:${row.process_name}`}
-                  label={row.process_name}
-                  mismatch
-                  left={<MissingLeft />}
-                  right={
-                    <div className="space-y-1">
-                      <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                        工程「{row.process_name}」
-                        {row.untracked && (
-                          <Badge variant="secondary">{UNTRACKED_PROCESS_LABEL}</Badge>
-                        )}
-                      </p>
-                      <RawList raws={row.raws} />
-                    </div>
-                  }
-                  action={routingButton("この製品の工程に足す", row.process_name)}
-                />
+                  aria-label={row.process_name}
+                  {...rowProps(RIGHT_ONLY_COLUMNS, true)}
+                >
+                  <RawCells raws={row.raws} />
+                  <TargetCell>
+                    <span className="flex flex-wrap items-center gap-2 text-sm">
+                      <span className="break-all font-medium">{row.process_name}</span>
+                      {row.untracked && <Badge variant="secondary">{UNTRACKED_PROCESS_LABEL}</Badge>}
+                    </span>
+                    {routingButton("この製品の工程に足す", row.process_name)}
+                  </TargetCell>
+                </li>
               ))}
               {comparison.unmatched.map((raw) => (
-                <CompareRow
+                <li
                   key={`raw:${raw.raw_text}`}
-                  label={raw.raw_text}
-                  mismatch
-                  left={<MissingLeft />}
-                  right={<RawList raws={[raw]} />}
-                  action={
-                    canEditNames ? (
+                  aria-label={raw.raw_text}
+                  {...rowProps(RIGHT_ONLY_COLUMNS, true)}
+                >
+                  <RawCells raws={[raw]} />
+                  <TargetCell>
+                    {canEditNames ? (
                       <>
-                        <ProcessPicker
-                          triggerLabel="工程名を選ぶ"
-                          ariaLabel={`「${raw.raw_text}」の工程名を選ぶ`}
-                          disabled={busy}
-                          onSubmit={(processNames) =>
-                            setPending({ type: "alias", raw, processNames })
-                          }
-                        />
+                        {processOptions.length > 0 && (
+                          <ProcessPicker
+                            triggerLabel="工程を選ぶ"
+                            ariaLabel={`「${raw.raw_text}」に結び付ける工程を選ぶ`}
+                            options={processOptions}
+                            disabled={busy}
+                            onSubmit={(processNames) =>
+                              setPending({ type: "alias", raw, processNames })
+                            }
+                          />
+                        )}
                         <Button
                           variant="ghost"
                           size="sm"
@@ -372,9 +391,11 @@ export function ProductProcessComparisonPanel({
                           対象外
                         </Button>
                       </>
-                    ) : null
-                  }
-                />
+                    ) : (
+                      <span className="text-sm text-muted-foreground">－</span>
+                    )}
+                  </TargetCell>
+                </li>
               ))}
             </ul>
           </div>
@@ -414,80 +435,93 @@ export function ProductProcessComparisonPanel({
   )
 }
 
-/** 左右の見出し（左右に並ぶ幅のときだけ出す。縦に並ぶときは各行の小見出し） */
-function ColumnHeader() {
+/**
+ * 表の行の共通の属性（合わない行は左の線で示し、`data-mismatch` を付ける）。
+ * 工程の表は1つの工程に日報の書き方が複数並ぶので上に揃え、操作のある表は1行なので中央に揃える
+ */
+function rowProps(columns: string, mismatch: boolean) {
+  return {
+    "data-mismatch": mismatch || undefined,
+    className: cn(
+      "grid gap-x-4 gap-y-1.5 px-3 py-2",
+      columns === RIGHT_ONLY_COLUMNS ? "items-center" : "items-start",
+      columns,
+      mismatch && "border-l-4 border-l-amber-400 bg-amber-50/50 pl-2",
+    ),
+  }
+}
+
+/** 列の見出し（列に並ぶ幅のときだけ出す。縦に並ぶときは各セルの小見出し） */
+function ColumnHeader({
+  columns,
+  labels,
+  centerLast = false,
+}: {
+  columns: string
+  labels: readonly string[]
+  centerLast?: boolean
+}) {
   return (
     <div
       aria-hidden
-      className="hidden border-b px-3 py-1.5 text-xs font-semibold text-muted-foreground @[44rem]:grid @[44rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] @[44rem]:gap-x-4"
+      className={cn(
+        "hidden gap-x-4 border-b px-3 py-1.5 text-xs font-semibold text-muted-foreground @[44rem]:grid",
+        columns,
+      )}
     >
-      <span>工程マスタ</span>
-      <span>日報</span>
+      {labels.map((label, i) => (
+        <span key={label} className={cn(centerLast && i === labels.length - 1 && "text-center")}>
+          {label}
+        </span>
+      ))}
     </div>
   )
 }
 
-function CompareRow({
-  label,
-  left,
-  right,
-  action,
-  mismatch,
-}: {
-  /** 行の読み上げ名 */
-  label: string
-  left: ReactNode
-  right: ReactNode
-  action: ReactNode
-  /** 左右が合わない行（操作を置く行） */
-  mismatch: boolean
-}) {
+/** 縦に並ぶ幅のときだけ出すセルの小見出し */
+function CellLabel({ children }: { children: ReactNode }) {
   return (
-    <li
-      aria-label={label}
-      data-mismatch={mismatch || undefined}
-      className={cn(
-        "grid gap-x-4 gap-y-1.5 px-3 py-2 @[44rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]",
-        mismatch && "border-l-4 border-l-amber-400 bg-amber-50/50 pl-2",
-      )}
-    >
-      <div className="min-w-0">
-        <span className="mb-0.5 block text-[11px] text-muted-foreground @[44rem]:hidden">
-          工程マスタ
-        </span>
-        {left}
-      </div>
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <span className="mb-0.5 block text-[11px] text-muted-foreground @[44rem]:hidden">
-            日報
-          </span>
-          {right}
-        </div>
-        {action && <div className="ml-auto flex flex-wrap items-center gap-1.5">{action}</div>}
-      </div>
-    </li>
+    <span className="mb-0.5 block text-[11px] text-muted-foreground @[44rem]:hidden">
+      {children}
+    </span>
   )
 }
 
-function MissingLeft() {
-  return <span className="text-sm text-muted-foreground">－</span>
+/**
+ * 日報の工程名と最終報告日（2列。列に並ぶ幅では表の列に揃える subgrid）。表記が無ければ「－」。
+ * 1つの工程に複数の書き方が結び付くので、書き方ごとに1行
+ */
+function RawCells({ raws }: { raws: readonly ProcessRaw[] }) {
+  return (
+    <div className="min-w-0 @[44rem]:col-span-2 @[44rem]:grid @[44rem]:grid-cols-subgrid @[44rem]:gap-y-1">
+      <CellLabel>日報の工程名</CellLabel>
+      {raws.length === 0 ? (
+        <span className="text-sm text-muted-foreground">－</span>
+      ) : (
+        raws.map((raw) => (
+          <div
+            key={raw.raw_text}
+            className="flex flex-wrap items-baseline gap-x-2 text-sm @[44rem]:col-span-2 @[44rem]:grid @[44rem]:grid-cols-subgrid"
+          >
+            <span className="break-all font-medium">{raw.raw_text}</span>
+            <span className="text-xs tabular-nums text-muted-foreground @[44rem]:text-sm">
+              <span className="@[44rem]:hidden">最終報告日 </span>
+              {formatWorkDate(raw.last_work_date)}
+            </span>
+          </div>
+        ))
+      )}
+    </div>
+  )
 }
 
-/** 日報の表記（明細の数・最終の加工日）。表記が無ければ「－」 */
-function RawList({ raws }: { raws: readonly ProcessRaw[] }) {
-  if (raws.length === 0) return <span className="text-sm text-muted-foreground">－</span>
+/** 結び付ける工程の列（操作を置く） */
+function TargetCell({ children }: { children: ReactNode }) {
   return (
-    <ul className="space-y-0.5">
-      {raws.map((raw) => (
-        <li key={raw.raw_text} className="flex flex-wrap items-baseline gap-x-2 text-sm">
-          <span className="break-all font-medium">{raw.raw_text}</span>
-          <span className="text-xs tabular-nums text-muted-foreground">
-            {formatEntryCount(raw.entry_count)}・最終 {formatWorkDate(raw.last_work_date)}
-          </span>
-        </li>
-      ))}
-    </ul>
+    <div className="min-w-0">
+      <CellLabel>結び付ける工程</CellLabel>
+      <div className="flex flex-wrap items-center gap-1.5">{children}</div>
+    </div>
   )
 }
 
@@ -497,10 +531,7 @@ function UntrackedConfirmDialog({
   onConfirm,
   onCancel,
 }: {
-  pending:
-    | { type: "untracked-add"; processName: string }
-    | { type: "untracked-remove"; processName: string; id: number }
-    | null
+  pending: UntrackedPending | null
   busy: boolean
   onConfirm: () => void
   onCancel: () => void
