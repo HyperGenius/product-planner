@@ -118,6 +118,7 @@ const displayName = product.name   // 品名として表示（NOT NULL のため
 | `frontend/src/hooks/use-tenant-members.ts` | `useCurrentMember()` フック（権限制御） |
 | `frontend/src/components/master-pagination.tsx` | 共通ページネーション |
 | `frontend/src/components/product-routings-dialog.tsx` | 工程管理ダイアログ |
+| `frontend/src/components/product-routings-help.tsx` | 工程管理ダイアログのヘルプ（#717） |
 | `frontend/src/components/product-name-alias-history-dialog.tsx` | 表記ゆれ履歴ダイアログ。未確認バッジ・付け替え/削除アクション（#347 / #350 / #351） |
 | `frontend/src/components/product-selector.tsx` | 受注入力の製品選択（有効製品のみ表示） |
 | `backend/app/routers/master/products.py` | REST API エンドポイント（`GET` / `PATCH` / `DELETE /products/{id}/aliases[/{alias_id}]` を含む） |
@@ -167,6 +168,21 @@ admin ロール限定の確定 UI はダイアログに実装済み（✅ Issue 
 工程が 1 件以上登録されていれば `true`。
 
 製品一覧では「工程登録状況」列として表示する。`has_process=false` の製品は、新規注文フォームの製品プルダウンで警告アイコンを表示する（#224）。
+
+### 工程管理ダイアログのレイアウト（Issue #717）
+
+工程の並び・設備グループ・時間をひと目で確かめられるよう、登録済み工程の表を**ダイアログの全幅**で出す
+（以前は右に「個数からの目安」「日報で追わない工程」「工程追加」の列があり、表の工程名・設備グループが1〜2文字幅に圧縮されて縦に折り返していた）。
+
+- 上から「登録済み工程の表」→「工程を追加／工程を編集のフォーム（1行。本文の幅が `52rem` 未満なら2列に折り返す）」→「個数からの目安・日報で追わない工程（全製品共通）」の順に縦に並べる。
+  2列にするかは画面の幅ではなく本文の幅（`@container`）で決める
+- 表は `table-fixed` で、固定幅の列（順序・段取り(秒)・単位時間(秒)・確定・日報で追う・操作）以外の幅を工程名と設備グループで分ける。
+  見出しは `whitespace-nowrap` で1行にし、狭い幅でも `min-w-[40rem]` より縮めない（はみ出す分は表の枠の中で横にスクロールする）。
+  sticky の見出しが効くよう、shadcn の `Table`（自前の `overflow-auto` の div を挟む）ではなく素の `<table>` にしている
+- 「日報」列はボタン（追う／追わない）から「日報で追う」のチェックボックスにした（#716 の製品の工程の比較と揃える）。工程名の横の「日報の対象外」バッジはチェックと重複するので外し、追わない工程は工程名を薄く出す
+- 編集中の行は背景と左端の印で示す（フォームが表の下に移ったため）
+- 保存のタイミング・目安の前提・日報で追わない工程の効き方などの説明はダイアログの本文から外し、タイトルの横の「?」（`ProductRoutingsHelp`、`PageHelp` を使用）に置く
+- 見た目は E2E `e2e/product-routings-dialog-layout.spec.ts`（API は `page.route()` で固定）がデスクトップ・タブレット横・縦の3つの幅で見出しの高さ・列幅・ダイアログが画面に収まるかを確かめ、スクリーンショットを `test-results/product-routings-dialog/` に残す
 
 ---
 

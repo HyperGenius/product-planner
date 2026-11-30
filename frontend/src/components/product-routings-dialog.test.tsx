@@ -66,7 +66,9 @@ describe("ProductRoutingsDialog の日報で追わない工程（Issue #681）",
     const { posted } = setup("president")
     const user = userEvent.setup()
 
-    await user.click(await screen.findByRole("button", { name: "検査を日報で追わない工程にする" }))
+    const checkbox = await screen.findByRole("checkbox", { name: "「検査」を日報で追う" })
+    expect(checkbox).toBeChecked()
+    await user.click(checkbox)
     const dialog = await screen.findByRole("alertdialog")
     expect(dialog).toHaveTextContent("同じ工程名の工程を持つすべての製品に効きます")
     expect(posted).toEqual([])
@@ -75,10 +77,10 @@ describe("ProductRoutingsDialog の日報で追わない工程（Issue #681）",
 
     await waitFor(() => expect(posted).toEqual([{ process_name: "検査" }]))
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
-    expect(await within(rowOf("検査")).findByText("日報の対象外")).toBeInTheDocument()
-    expect(within(rowOf("検査")).getByRole("button", { name: "検査を日報で追う工程にする" })).toHaveTextContent(
-      "追わない",
+    await waitFor(() =>
+      expect(within(rowOf("検査")).getByRole("checkbox", { name: "「検査」を日報で追う" })).not.toBeChecked(),
     )
+    expect(within(rowOf("プレス")).getByRole("checkbox", { name: "「プレス」を日報で追う" })).toBeChecked()
     expect(within(screen.getByRole("list", { name: "日報で追わない工程" })).getByText("検査")).toBeInTheDocument()
   })
 
@@ -100,7 +102,44 @@ describe("ProductRoutingsDialog の日報で追わない工程（Issue #681）",
     setup("order_handler", [{ id: 3, process_name: "検査", created_at: "2026-11-15T00:00:00Z" }])
 
     expect(await within(await screen.findByRole("list", { name: "日報で追わない工程" })).findByText("検査")).toBeInTheDocument()
-    expect(within(rowOf("検査")).getByText("追わない")).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: /日報で追わない工程にする|日報で追う工程/ })).toBeNull()
+    const checkbox = within(rowOf("検査")).getByRole("checkbox", { name: "「検査」を日報で追う" })
+    expect(checkbox).not.toBeChecked()
+    expect(checkbox).toBeDisabled()
+    expect(screen.queryByRole("button", { name: /日報で追う工程に戻す/ })).toBeNull()
+  })
+})
+
+describe("ProductRoutingsDialog のレイアウト（Issue #717）", () => {
+  it("工程の表の横に追加のフォームを並べず、仕組みの説明はヘルプに置く", async () => {
+    setup("president")
+    const user = userEvent.setup()
+    const dialog = await screen.findByRole("dialog")
+    await screen.findByRole("cell", { name: /^プレス/ })
+
+    // 表・追加のフォーム・目安は縦に並ぶ（表の右に別の列を作らない）
+    const table = within(dialog).getByRole("table")
+    const form = within(dialog).getByRole("region", { name: "工程を追加" })
+    expect(table.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(table.closest(".grid")).toBeNull()
+
+    // 仕組みの説明はダイアログの本文に書かない
+    for (const text of ["単体換算", "定期集計", "サーバーに反映", "上下ボタン"]) {
+      expect(dialog).not.toHaveTextContent(text)
+    }
+
+    await user.click(within(dialog).getByRole("button", { name: "ヘルプを開く" }))
+    const help = await screen.findByRole("dialog", { name: "工程管理" })
+    expect(help).toHaveTextContent("「変更を保存」を押したときにまとめて反映します")
+    expect(help).toHaveTextContent("同じ工程名の工程を持つすべての製品に効きます")
+  })
+
+  it("工程を編集すると、表の下のフォームが編集に切り替わる", async () => {
+    setup("president")
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole("button", { name: "プレスを編集" }))
+    const form = screen.getByRole("region", { name: "工程を編集" })
+    expect(within(form).getByLabelText("工程名")).toHaveValue("プレス")
+    expect(within(form).getByRole("button", { name: "更新" })).toBeInTheDocument()
   })
 })

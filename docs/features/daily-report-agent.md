@@ -630,8 +630,8 @@ SELECT のみ（書き込みは RPC 経由の service role のみ。RPC の実�
   `POST /untracked-process-names` `{process_name}`（重複は 409 `duplicate_untracked_process`）・`DELETE /untracked-process-names/{id}`。
   書き込めるのは社長・プラットフォーム管理者（Backend `UNTRACKED_PROCESS_EDITOR_ROLES` と Frontend `UNTRACKED_PROCESS_EDITOR_ROLES` を揃える）。
   RLS はテナント所属（`is_tenant_member`）で、ロールは API で絞る
-- 画面: 製品の工程ルートのダイアログ（`components/product-routings-dialog.tsx`）の「日報」列で切り替え（確認ダイアログで
-  全製品に効くことを示す）、右側に設定済みの工程名の一覧（解除）。受注詳細の「工程の進捗」は製品の工程ルートと突き合わせて
+- 画面: 製品の工程ルートのダイアログ（`components/product-routings-dialog.tsx`）の「日報で追う」チェックの列で切り替え（確認ダイアログで
+  全製品に効くことを示す）、表の下に設定済みの工程名の一覧（解除）。#717 で列をボタンからチェックボックスにし、一覧を右から下へ移した。受注詳細の「工程の進捗」は製品の工程ルートと突き合わせて
   「日報の対象外」の行を工程順に並べ、ガントの詳細シートは `untrackedProcessNames` で「計画のみ」と区別する
 
 ## ガントチャート・受注詳細への進捗表示（Issue #491）

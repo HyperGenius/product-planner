@@ -567,6 +567,10 @@ cd backend && ruff check . && mypy .
   `/{product_id}` と衝突する静的パスは先に登録する
 - **一覧のセルを折り返さず省略するとき**: shadcn の `Table` は自動レイアウトなので、`td` の `truncate` / `max-w-*` は効かない
   （列が文字列の長さまで広がる）。`<Table className="table-fixed">` にして見出しの幅で列幅を決める（Issue #503）
+- **ダイアログで表の横にフォーム・カードの列を並べない**: 工程管理ダイアログ（`ProductRoutingsDialog`）は表の右に追加フォーム等の列を置いていたため、
+  8列の表が残りの幅に押し込まれ、工程名・設備グループが1文字ずつ縦に折り返した（Issue #717）。表は全幅にし、フォーム・補助の情報は表の下に置く
+  （本文の幅で `@container` で折り返す）。固定幅の列の見出しは `whitespace-nowrap`、表には `min-w-*` を付けて縮みすぎたら枠の中で横スクロールさせる。
+  見た目は `e2e/product-routings-dialog-layout.spec.ts` のように3つの幅で列幅・見出しの高さを測って確かめる
 - **一覧の行全体をクリック可能にするとき**: 行内の `DropdownMenu` / `Popover` の中身はポータルに描画されるが、React の合成イベントは
   ポータルからも React ツリー上の親（行）へ伝播するので、メニュー項目のクリックで行の `onClick` も発火する。行のハンドラでは
   `e.currentTarget.contains(e.target)` で DOM 上の行外（ポータル）のクリックを除外し、行内のボタン・リンク等も `closest()` で除外する
