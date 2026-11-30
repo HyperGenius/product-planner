@@ -4,6 +4,7 @@ import {
   parsePeriodParam,
   parseProductIdParam,
   productProcessHref,
+  routingProcessOptions,
 } from "./product-process-utils"
 
 /** ② 製品の工程の比較の URL・揃ったかの判定（Issue #708） */
@@ -40,5 +41,25 @@ describe("allInRouting", () => {
     expect(allInRouting(["プレス"], [" プレス ", "溶接"])).toBe(true)
     expect(allInRouting(["プレス", "研磨"], ["プレス", "溶接"])).toBe(false)
     expect(allInRouting([], ["プレス"])).toBe(false)
+  })
+})
+
+describe("routingProcessOptions", () => {
+  it("工程ルートの工程を工程の順に並べ、同じ工程名は最初の行だけにする", () => {
+    const row = (sequence_order: number, process_name: string) => ({
+      routing_id: sequence_order,
+      sequence_order,
+      process_name,
+      untracked: false,
+      raws: [],
+    })
+    expect(
+      routingProcessOptions({
+        routings: [row(3, "検査"), row(1, "プレス"), row(2, " プレス "), row(4, " ")],
+      }),
+    ).toEqual([
+      { name: "プレス", order: 1 },
+      { name: "検査", order: 3 },
+    ])
   })
 })

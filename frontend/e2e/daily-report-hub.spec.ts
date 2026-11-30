@@ -237,7 +237,7 @@ test.describe("日報の実績のハブと各ページ（Issue #707）", () => {
     await screenshot(page, "processes-1920")
   })
 
-  test("② 製品の工程の比較（一覧から開く、#708）", async ({ page }) => {
+  test("② 製品の工程の比較（一覧から開く、#708 / #716）", async ({ page }) => {
     await open(page, "/master/daily-reports/processes")
     await page.getByTestId("product-process-row").filter({ hasText: "カバーC" }).click({ timeout: 30000 })
     await expect(page).toHaveURL(/\/master\/daily-reports\/processes\/103$/)
@@ -249,9 +249,18 @@ test.describe("日報の実績のハブと各ページ（Issue #707）", () => {
     const left = await press.getByText("プレス", { exact: true }).first().boundingBox()
     const right = await press.getByText("ﾌﾟﾚｽ加工").boundingBox()
     expect(left && right && Math.abs(left.y - right.y) < 8 && right.x > left.x).toBeTruthy()
-    await expect(page.getByRole("listitem", { name: "2 曲げ" }).getByRole("button", { name: "日報で追わない工程にする" })).toBeVisible()
+    // 日報で追うかはチェックの列（#716）
+    await expect(page.getByRole("listitem", { name: "2 曲げ" }).getByRole("checkbox", { name: "「曲げ」を日報で追う" })).toBeChecked()
+    await expect(page.getByRole("listitem", { name: "3 検査" }).getByRole("checkbox", { name: "「検査」を日報で追う" })).not.toBeChecked()
+    // 最終報告日は日報の工程名と別の列で、同じ行の高さに並ぶ
+    const pressDate = await press.getByText("2026/11/21").boundingBox()
+    expect(pressDate && right && Math.abs(pressDate.y - right.y) < 8 && pressDate.x > right.x + 40).toBeTruthy()
     await expect(page.getByRole("listitem", { name: "溶接" }).getByRole("button", { name: "この製品の工程に足す" })).toBeVisible()
     await screenshot(page, "process-comparison-1920")
+    // 工程を選ぶには、この製品の工程マスタの工程だけを出す（#716）
+    await page.getByRole("combobox", { name: "「ﾊﾞﾚﾙ研磨」に結び付ける工程を選ぶ" }).click()
+    await expect(page.getByRole("option")).toHaveText(["1プレス", "2曲げ", "3検査"])
+    await screenshot(page, "process-comparison-picker-1920")
   })
 
   test("③ 受注の無い製造を確かめる", async ({ page }) => {

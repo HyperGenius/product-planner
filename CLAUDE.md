@@ -292,7 +292,8 @@ cd backend && ruff check . && mypy .
     割り付けの規則を変えたらここも合わせる。**工程ルートだけにある工程は「合わない」に数えない**（#681。画面でも印を付けず操作だけ置く）。ハブの②の件数は
     この一覧の製品の数で、工程の表記・工程に関する未割当は `classifyDailyReportWorklist()` で②に置くが別の行・件数にしない。クエリキーは
     `["daily-report-names"]` 配下（1リクエストなので可）で、工程ルート・日報で追わない工程を変えたら `useInvalidateProductProcesses()` を呼ぶ
-    （工程ルートのフックは製品の画面と共有なので②側で呼ぶ）。`ProductRoutingsDialog` は `initialProcessName`・`onSaved` を受け取る。比較のページの
+    （工程ルートのフックは製品の画面と共有なので②側で呼ぶ）。日報の表記の結び付け先は**この製品の工程ルートの工程だけ**（工程マスタが正。
+    `ProcessPicker` の `options` に `routingProcessOptions()` を渡す。#716）。表は Tailwind の `grid-cols-subgrid` で1工程に複数の書き方を列に揃えている。`ProductRoutingsDialog` は `initialProcessName`・`onSaved` を受け取る。比較のページの
     テストは `next/navigation` のモックに `useParams` が要る。詳細は [docs/features/daily-report-hub.md](docs/features/daily-report-hub.md#-製品の工程を日報に合わせるissue-708)
   - 行ごとに発火するクエリ（製品の類似候補）は、ミューテーション後にまとめて無効化するクエリキー（`["daily-report-names"]`）の
     **配下に置かない**。配下に置くと登録1回ごとに行数分の pg_trgm 検索が再実行される（PR #498 Copilotレビュー）

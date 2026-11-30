@@ -47,6 +47,24 @@ export function routingNamesOf(comparison: Pick<ProductProcessComparison, "routi
   return comparison.routings.map((row) => row.process_name)
 }
 
+/**
+ * 日報の表記を結び付けられる工程（この製品の工程ルートの工程を工程の順に）。工程マスタを正とし、日報（手入力の Excel）の
+ * 書き方に合わせてマスタに無い工程名へは結び付けさせない。同じ工程名の行は最初の行だけ（照合は工程名の単位）
+ */
+export function routingProcessOptions(
+  comparison: Pick<ProductProcessComparison, "routings">,
+): { name: string; order: number }[] {
+  const seen = new Set<string>()
+  return [...comparison.routings]
+    .sort((a, b) => a.sequence_order - b.sequence_order)
+    .flatMap((row) => {
+      const key = normalizeProcessName(row.process_name)
+      if (!key || seen.has(key)) return []
+      seen.add(key)
+      return [{ name: row.process_name, order: row.sequence_order }]
+    })
+}
+
 /** 表記の明細の数を「12明細」の形で（単位は UI文言ガイドラインと揃える） */
 export function formatEntryCount(count: number): string {
   return `${count.toLocaleString()}明細`

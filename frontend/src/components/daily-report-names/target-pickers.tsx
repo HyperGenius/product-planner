@@ -273,6 +273,12 @@ function candidateOrderLabel(candidate: ProductCandidate): string | undefined {
     : "受注なし"
 }
 
+/** 選べる工程を絞るときの選択肢（`order` は工程ルートの順。名前の前に出す） */
+export interface ProcessPickerOption {
+  name: string
+  order?: number
+}
+
 interface ProcessPickerProps {
   /** 現在の対応先（変更時）。日報の表記の一覧では空 */
   initialNames?: string[]
@@ -280,6 +286,11 @@ interface ProcessPickerProps {
   disabled?: boolean
   triggerLabel?: string
   ariaLabel: string
+  /**
+   * 選べる工程（製品の工程ルートの工程など）。渡したときはこの順に出し、マスタ全体の工程名を取得しない。
+   * 省略時はマスタの工程名すべて
+   */
+  options?: readonly ProcessPickerOption[]
 }
 
 /** 工程は1つの表記が複数の工程を指しうる（1:N）ので、複数選択してから登録する */
@@ -289,8 +300,14 @@ export function ProcessPicker({
   disabled = false,
   triggerLabel = "工程を選択",
   ariaLabel,
+  options,
 }: ProcessPickerProps) {
-  const { data: processNames, isLoading } = useMasterProcessNames()
+  const { data: masterNames, isLoading: isMasterLoading } = useMasterProcessNames({
+    enabled: options === undefined,
+  })
+  const items: readonly ProcessPickerOption[] =
+    options ?? (masterNames ?? []).map((name) => ({ name }))
+  const isLoading = options === undefined && isMasterLoading
   const [open, setOpen] = React.useState(false)
   const [selected, setSelected] = React.useState<string[]>(initialNames)
 
@@ -328,7 +345,7 @@ export function ProcessPicker({
           <CommandList>
             <CommandEmpty>工程が見つかりません</CommandEmpty>
             <CommandGroup heading="複数選択できます">
-              {(processNames ?? []).map((name) => (
+              {items.map(({ name, order }) => (
                 <CommandItem key={name} value={name} onSelect={() => toggle(name)}>
                   <Check
                     className={cn(
@@ -336,6 +353,14 @@ export function ProcessPicker({
                       selected.includes(name) ? "opacity-100" : "opacity-0",
                     )}
                   />
+                  {order !== undefined && (
+                    <span
+                      aria-hidden
+                      className="w-5 shrink-0 text-right text-xs tabular-nums text-muted-foreground"
+                    >
+                      {order}
+                    </span>
+                  )}
                   {name}
                 </CommandItem>
               ))}
