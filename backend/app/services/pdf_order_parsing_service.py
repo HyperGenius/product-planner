@@ -44,6 +44,7 @@ from app.services.repair_order_service import (
     REPAIR_ORDER_TYPE,
     build_repair_work_description,
 )
+from app.services.zip_attachment_service import is_zip_attachment
 from app.utils.logger import get_logger
 from supabase import Client
 
@@ -358,6 +359,19 @@ def _parse_one(db: Client, row: dict[str, Any]) -> int:
             db, row["tenant_id"], row.get("customer_id")
         )
         created_count = _process_email_body(db, row, customer_extraction_prompt)
+        if created_count == 0 and is_zip_attachment(
+            row.get("original_filename"), row.get("content_type")
+        ):
+            # 取り込み時に PDF を取り出せなかった zip（壊れている・暗号化・上限超え・
+            # PDF が無い）。本文からも起票できなければ、中の注文書を取りこぼしている
+            # 可能性があるので失敗として残す（Issue #724）
+            _log_parse_event(
+                db,
+                row["tenant_id"],
+                row["id"],
+                "failed_archive",
+                {"original_filename": row.get("original_filename")},
+            )
 
     _log_if_no_order_created(db, row, created_count)
     db.table(table).update({"parse_status": "success"}).eq(

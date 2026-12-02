@@ -15,6 +15,7 @@ from app.services.customer_matching_service import (
     load_internal_sender_emails,
     resolve_customer,
 )
+from app.services.zip_attachment_service import expand_zip_attachments
 from app.utils.logger import get_logger
 from supabase import Client
 
@@ -266,7 +267,17 @@ def _process_message(
         #    ため、複数あればそれぞれを個別のステージング行にする（Issue #384）。
         #    PDFが1件も無い場合のみ、従来どおり最初の添付（または添付なし）を
         #    単一のステージング行として扱う（挙動維持）。
-        attachments = _get_attachments(service, msg_id, msg.get("payload", {}))
+        #    zip にまとめて届いた注文書は中の PDF を取り出し、直接添付された PDF と
+        #    同じく1ファイル1行にする（Issue #724）。PDF を取り出せなかった zip は
+        #    従来どおりの添付として残し、パースで失敗（failed_archive）として記録する
+        attachments, failed_zips = expand_zip_attachments(
+            _get_attachments(service, msg_id, msg.get("payload", {}))
+        )
+        for failed_zip in failed_zips:
+            logger.warning(
+                f"msg {msg_id}: could not extract pdf from zip attachment "
+                f"({len(failed_zip['data'])} bytes)"
+            )
         pdf_attachments = [
             a for a in attachments if a["content_type"] == "application/pdf"
         ]

@@ -10,8 +10,9 @@ from app.services.order_forecast_service import FORECAST_PARSE_LOG_REASON
 # order_parse_log.reason は CHECK 制約のない自由文字列。分類は完全にアプリ側の責務。
 
 # 抽出・処理が完了できなかった（起票に至らない）ことを示す理由
+# failed_archive は PDF を取り出せなかった zip 添付（Issue #724）
 EMAIL_INTAKE_FAIL_REASONS = frozenset(
-    {"failed_encrypted", "failed_image", "failed_no_attachment"}
+    {"failed_encrypted", "failed_image", "failed_no_attachment", "failed_archive"}
 )
 # 起票はされたが運用者の確認が必要なことを示す理由。
 # image_extracted は画像PDF（FAX等）から読み取って起票したもの（数字の読み違いが

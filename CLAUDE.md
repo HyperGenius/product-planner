@@ -387,6 +387,12 @@ cd backend && ruff check . && mypy .
   なので値を足すときはマイグレーションで張り直す。ステージング行へ要確認のログ（`image_extracted`）を残すのは起票1件以上の
   ときだけにする（先に残すと `_log_if_no_order_created()` が「ログあり」と判定して起票0件のログが残らない）。
   詳細は [docs/features/pdf-order-parsing.md](docs/features/pdf-order-parsing.md)
+- **zip 添付（Issue #724）**: 送信元の PC の WinZip が送信時に添付を自動で zip にまとめる（`application/octet-stream`、本文は定型文だけ）。
+  Gmail の取り込みで `zip_attachment_service.expand_zip_attachments()` が中の PDF を直接の PDF 添付と同じく1ファイル1行にする。zip は外部入力として、
+  展開後のサイズは宣言値（`ZipInfo.file_size`）ではなく読んだバイト数で確かめ、入れ子の zip・暗号化は取り出さず、中のファイル名は `original_filename` に
+  だけ使う（UTF-8 のフラグが無ければ cp932 で読む）。PDF を取り出せない zip はパースで `failed_archive`（失敗）。テストで zip を作るとき、`writestr()` は
+  暗号化のフラグを消し、ASCII 以外の名前には UTF-8 のフラグを付けるので、書いた後のバイト列を書き換えて再現する（`test_zip_attachment_service.py`）。
+  詳細は [docs/features/email-order-intake.md](docs/features/email-order-intake.md#zip-添付の展開issue-724)
 - **注文書の再送（Issue #599）**: 顧客によっては注文時の注文書を納期近辺に（庫入伝票付きのスキャンで）送り直してくる。
   読み取りのたびに品名・納期がぶれるので dedupe キー `(顧客, 製品, 希望納期)` だけでは止まらない。再送は
   **顧客注文番号**で見分け、承認依頼以降の受注だけを対象にする（`_find_resent_order_id()`。下書きは RPC の数量改定に任せる）。

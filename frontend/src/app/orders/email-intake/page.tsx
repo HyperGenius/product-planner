@@ -46,6 +46,7 @@ const REASON_LABELS: Record<string, string> = {
   failed_encrypted: "暗号化PDF",
   failed_image: "画像PDF",
   failed_no_attachment: "添付なし",
+  failed_archive: "開けないzip",
 }
 
 interface OutcomeMeta {

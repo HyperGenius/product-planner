@@ -193,7 +193,8 @@ interface OrderCreate {
       │
       ├─ 3. テナント解決（`gmail_label_tenants` テーブルからテナント ID 取得）
       │
-      ├─ 4. 添付ファイル取得（ネストした parts も再帰探索）。PDF添付が
+      ├─ 4. 添付ファイル取得（ネストした parts も再帰探索）。zip 添付は中の PDF に
+      │      置き換える（Issue #724、[zip 添付の展開](#zip-添付の展開issue-724)）。PDF添付が
       │      あれば **その全件** を対象にし、PDFが無ければ最初の添付を使う
       │      （Issue #384。社長が複数顧客の注文書PDFを1通にまとめて転送する運用に対応）
       │
@@ -294,6 +295,7 @@ Gmail ラベルの `{テナント名}` 部分と `tenant_id` の対応は `gmail
 | ファイル | 役割 |
 |---|---|
 | `backend/app/services/gmail_service.py` | Gmail ポーリングメインロジック |
+| `backend/app/services/zip_attachment_service.py` | zip 添付から PDF を取り出す（Issue #724） |
 | `backend/app/services/email_extraction_service.py` | Claude API によるフィールド抽出 |
 | `backend/app/services/product_matching_service.py` | pg_trgm 製品名マッチング |
 | `backend/app/services/customer_matching_service.py` | 送信者メールアドレスによる顧客解決・自動作成 |
@@ -569,6 +571,29 @@ Gmail ラベルの `{テナント名}` 部分と `tenant_id` の対応は `gmail
 | 自動起票時の作業開始日（JST 翌日）設定とシミュ納期の自動算出（詳細は[pdf-order-parsing.md](pdf-order-parsing.md#起票後の自動シミュレーションissue-477)） | ✅ #477 |
 | 処理結果をプラットフォーム管理者の Slack に件数で通知（`GET /api/cron/notify-email-intake-slack`、[処理結果の Slack 通知](#処理結果の-slack-通知issue-574)） | ✅ #574 |
 | 督促・分割納入の依頼メールを注文として起票せず、既存の受注に紐づけて記録・表示（[督促・分割納入依頼メールの扱い](#督促分割納入依頼メールの扱いissue-619)） | ✅ #619 |
+| zip にまとめて届いた注文書の PDF を展開して1ファイル1行でステージング（[zip 添付の展開](#zip-添付の展開issue-724)） | ✅ #724 |
+
+## zip 添付の展開（Issue #724）
+
+社内の PC でメール送信時に添付を自動で zip にまとめる設定（WinZip）が有効だと、受け取った注文書の PDF が
+`WinZip Compressed Attachments.zip`（`application/octet-stream`）に入って届き、本文は WinZip の定型文だけになる。
+以前は zip を展開せず本文だけを読んで `non_order_email`（スキップ）にしていたため、中の注文書が1件も起票されなかった。
+
+- Gmail の取り込み（`gmail_service._process_message()`）で、zip 添付を `zip_attachment_service.expand_zip_attachments()` で
+  中の PDF に置き換えてから、直接添付された PDF と同じく**1ファイル1ステージング行**にする（#384 と同じ扱い）。
+  `original_filename` は zip の中のファイル名、`content_type` は `application/pdf`。以降のパース（画像PDF の読み取り・
+  発行元からの顧客照合など）は通常の PDF と同じ
+- zip の判定は content-type（`application/zip` 等）か拡張子 `.zip`（WinZip は `application/octet-stream` で送る）
+- zip はメールの外部入力として扱う
+  - 中のファイル数（`MAX_ZIP_MEMBERS`）・1ファイル（`MAX_PDF_BYTES`）・合計（`MAX_ZIP_TOTAL_BYTES`）に上限があり、宣言値ではなく
+    実際に展開したバイト数で確かめる。上限を超える zip は一部だけ取り込まず、zip ごと取り出せなかった扱いにする
+  - 入れ子の zip・暗号化されたファイル・PDF 以外は取り出さない
+  - 中のファイル名は `original_filename` にだけ使う（Storage のキーは `_safe_filename()` が UUID で作る。フォルダ部分は捨てる）
+  - ファイル名は UTF-8 のフラグが無ければ cp932 で読む（WinZip は Shift-JIS で書く）
+- PDF を取り出せなかった zip（壊れている・暗号化・上限超え・PDF が無い）は zip のまま1行にし、パースで本文からも起票できなければ
+  `failed_archive` を残して受信メール処理結果で「失敗」に出す（`EMAIL_INTAKE_FAIL_REASONS`。画面のラベルは「開けないzip」）。
+  PDF の添付と一緒に届いた zip が取り出せなかったときは、PDF だけを取り込みログに警告を残す
+- この変更より前に `non_order_email` になった zip のメールは自動では取り込み直さない
 
 ## 督促・分割納入依頼メールの扱い（Issue #619）
 

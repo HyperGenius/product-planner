@@ -1,4 +1,6 @@
 import base64
+import io
+import zipfile
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -12,6 +14,14 @@ from app.services.gmail_service import (
 )
 
 _INTERNAL_SENDERS = frozenset({"president@example.com"})
+
+
+def _zip_bytes(entries: list[tuple[str, bytes]]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in entries:
+            archive.writestr(name, data)
+    return buffer.getvalue()
 
 
 @pytest.fixture(autouse=True)
@@ -669,3 +679,110 @@ class TestProcessMessagePdfStaging:
             and call.args[0].get("notif_type") == "customer_draft_created"
             for call in mock_db.table().insert.call_args_list
         )
+
+    def _stage(self, attachments):
+        """添付を差し替えて _process_message を通し、(アップロードの呼び出し, 挿入した行) を返す。"""
+        mock_service = self._mock_gmail_service()
+        mock_db = MagicMock()
+        with (
+            patch(
+                "app.services.gmail_service._lookup_tenant_id",
+                return_value="tenant-1",
+            ),
+            patch(
+                "app.services.gmail_service._get_attachments",
+                return_value=attachments,
+            ),
+            patch(
+                "app.services.gmail_service.extract_effective_sender_email",
+                return_value=None,
+            ),
+            patch("app.services.gmail_service.resolve_customer", return_value=None),
+            patch(
+                "app.services.gmail_service.upload_staged_attachment",
+                side_effect=lambda _db, _t, _m, filename, *_a: f"path/{filename}",
+            ) as mock_upload_staged,
+        ):
+            _process_message(mock_service, mock_db, "msg-1", "tenantA", {})
+        inserted_rows = [
+            call.args[0]
+            for call in mock_db.table("order_attachments").insert.call_args_list
+        ]
+        return mock_upload_staged.call_args_list, inserted_rows
+
+    def test_pdfs_in_zip_attachment_are_each_staged_as_separate_row(self):
+        """zip にまとめて転送された注文書は、中の PDF を1ファイル1行でステージングする
+        （Issue #724。WinZip が送信時に添付を zip にまとめる）。"""
+        upload_calls, inserted_rows = self._stage(
+            [
+                {
+                    "filename": "WinZip Compressed Attachments.zip",
+                    "content_type": "application/octet-stream",
+                    "data": _zip_bytes(
+                        [
+                            ("注文書A.pdf", b"%PDF-A"),
+                            ("readme.txt", b"hello"),
+                            ("FAX転送_B.pdf", b"%PDF-BB"),
+                        ]
+                    ),
+                }
+            ]
+        )
+
+        assert [(c.args[3], c.args[4], c.args[5]) for c in upload_calls] == [
+            ("注文書A.pdf", b"%PDF-A", "application/pdf"),
+            ("FAX転送_B.pdf", b"%PDF-BB", "application/pdf"),
+        ]
+        assert [
+            (r["original_filename"], r["content_type"], r["size_bytes"])
+            for r in inserted_rows
+        ] == [
+            ("注文書A.pdf", "application/pdf", 6),
+            ("FAX転送_B.pdf", "application/pdf", 7),
+        ]
+        for row in inserted_rows:
+            assert row["parse_status"] == "pending"
+            assert row["gmail_message_id"] == "msg-1"
+
+    def test_pdfs_in_zip_are_staged_together_with_direct_pdf_attachments(self):
+        upload_calls, _ = self._stage(
+            [
+                {
+                    "filename": "direct.pdf",
+                    "content_type": "application/pdf",
+                    "data": b"%PDF-D",
+                },
+                {
+                    "filename": "bundle.zip",
+                    "content_type": "application/zip",
+                    "data": _zip_bytes([("in_zip.pdf", b"%PDF-Z")]),
+                },
+            ]
+        )
+
+        assert [c.args[3] for c in upload_calls] == ["direct.pdf", "in_zip.pdf"]
+
+    def test_zip_without_pdf_is_staged_as_is(self):
+        """PDF を取り出せない zip は従来どおり zip のまま1行にし、パースで失敗
+        （failed_archive）として記録させる。"""
+        zip_data = _zip_bytes([("readme.txt", b"hello")])
+        upload_calls, inserted_rows = self._stage(
+            [
+                {
+                    "filename": "WinZip Compressed Attachments.zip",
+                    "content_type": "application/octet-stream",
+                    "data": zip_data,
+                }
+            ]
+        )
+
+        assert [(c.args[3], c.args[4], c.args[5]) for c in upload_calls] == [
+            (
+                "WinZip Compressed Attachments.zip",
+                zip_data,
+                "application/octet-stream",
+            )
+        ]
+        assert [r["original_filename"] for r in inserted_rows] == [
+            "WinZip Compressed Attachments.zip"
+        ]

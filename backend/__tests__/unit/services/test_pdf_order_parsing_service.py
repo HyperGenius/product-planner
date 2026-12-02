@@ -2,6 +2,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from app.services.email_intake_outcome import derive_email_intake_outcome
 from app.services.pdf_order_extraction_service import PdfDocumentRejectedError
 from app.services.pdf_order_parsing_service import (
     _find_resent_order_id,
@@ -416,6 +417,53 @@ class TestParsePendingOrderPdfs:
         # 既に non_order_email の parse_log があるため no_order_created は二重に
         # 記録しない（Issue #357）
         assert not any(c.get("reason") == "no_order_created" for c in insert_calls)
+
+    @pytest.mark.parametrize(
+        ("filename", "content_type", "expect_failed_archive"),
+        [
+            ("WinZip Compressed Attachments.zip", "application/octet-stream", True),
+            ("orders", "application/zip", True),
+            ("memo.txt", "text/plain", False),
+        ],
+    )
+    def test_unexpandable_zip_with_no_order_is_logged_as_failed_archive(
+        self, filename, content_type, expect_failed_archive
+    ):
+        """取り込みで PDF を取り出せなかった zip は、本文からも起票できなければ
+        failed_archive を残し、受信メール処理結果で「失敗」に出す（Issue #724）。
+        zip 以外の非PDF添付は従来どおり non_order_email だけ（スキップ）。"""
+        mock_db = MagicMock()
+        mock_db.table().select().is_().eq().order().limit().execute.return_value = (
+            MagicMock(
+                data=[
+                    self._staging_row(
+                        storage_path="tenant-1/inbox/msg-1/abc.zip",
+                        original_filename=filename,
+                        content_type=content_type,
+                    )
+                ]
+            )
+        )
+
+        with patch(
+            "app.services.pdf_order_parsing_service.extract_email_order_lines",
+            return_value={"document_order_no": None, "line_items": []},
+        ):
+            result = parse_pending_order_pdfs(mock_db)
+
+        assert result == {"processed": 1, "orders_created": 0, "errors": 0}
+        reasons = [
+            c.args[0]["reason"]
+            for c in mock_db.table().insert.call_args_list
+            if c.args and "reason" in c.args[0]
+        ]
+        expected = ["non_order_email"] + (
+            ["failed_archive"] if expect_failed_archive else []
+        )
+        assert reasons == expected
+        outcome, _, empty_draft = derive_email_intake_outcome("success", 0, reasons)
+        assert outcome == ("failed" if expect_failed_archive else "skipped")
+        assert empty_draft is False
 
     def test_all_lines_deduped_logs_no_order_created(self):
         """自動抽出は成功したが全明細が既存注文と重複し upsert が
