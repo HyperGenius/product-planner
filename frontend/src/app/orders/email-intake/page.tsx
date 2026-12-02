@@ -3,6 +3,7 @@
 import Link from "next/link"
 import {
   AlertTriangle,
+  CalendarClock,
   CheckCircle2,
   ExternalLink,
   FileText,
@@ -65,6 +66,12 @@ const OUTCOME_META: Record<EmailIntakeOutcome, OutcomeMeta> = {
     badgeVariant: "secondary",
     iconClassName: "text-emerald-600",
   },
+  forecast: {
+    label: "内示",
+    icon: CalendarClock,
+    badgeVariant: "outline",
+    iconClassName: "text-sky-600",
+  },
   skipped: {
     label: "スキップ",
     icon: MinusCircle,
@@ -92,7 +99,7 @@ function reasonLabel(reason: string): string {
  * URL: /orders/email-intake
  *
  * 受信した受注メール（order_attachments のステージング行）ごとに、処理結果を
- * 「起票 / スキップ / 失敗」の3値（サーバー導出の `outcome`）に固定して1列で表示する
+ * 「起票 / 内示 / スキップ / 失敗」（サーバー導出の `outcome`）に固定して1列で表示する
  * （Issue #422）。件数・理由・元ファイルは従属情報として同じセル内に添える。
  * 「パース成功なのにスキップ理由あり・起票0件」のような観点のブレをなくすのが主目的。
  */
@@ -108,7 +115,7 @@ export default function EmailIntakeResultsPage() {
       <div>
         <h1 className="text-xl font-bold">受信受注メールの処理結果</h1>
         <p className="text-sm text-muted-foreground">
-          自動パースされた受注メールごとの結果を「起票 / スキップ / 失敗」で確認できます。
+          自動パースされた受注メールごとの結果を「起票 / 内示 / スキップ / 失敗」で確認できます。
           <span className="font-medium text-foreground">失敗</span>
           は手動起票・再送などの対応が必要です。
           <span className="font-medium text-foreground">スキップ</span>
@@ -167,6 +174,19 @@ export default function EmailIntakeResultsPage() {
   )
 }
 
+function outcomeBadgeLabel(row: EmailIntakeResult, label: string): string {
+  if (row.outcome === "created") {
+    const orders = `${label} ${row.created_order_count}件`
+    return row.forecast_count > 0
+      ? `${orders}・内示 ${row.forecast_count}件`
+      : orders
+  }
+  if (row.outcome === "forecast") {
+    return `${label} ${row.forecast_count}件`
+  }
+  return label
+}
+
 function OutcomeCell({ row }: { row: EmailIntakeResult }) {
   const meta = OUTCOME_META[row.outcome]
   const Icon = meta.icon
@@ -177,9 +197,7 @@ function OutcomeCell({ row }: { row: EmailIntakeResult }) {
       <div className="flex flex-wrap items-center gap-1.5">
         <Badge variant={meta.badgeVariant} className="gap-1">
           <Icon className={meta.iconClassName} aria-hidden />
-          {row.outcome === "created"
-            ? `${meta.label} ${row.created_order_count}件`
-            : meta.label}
+          {outcomeBadgeLabel(row, meta.label)}
         </Badge>
         {row.needs_attention && (
           <Badge
@@ -248,6 +266,12 @@ function OutcomeDetail({
           </span>
         )}
       </div>
+    )
+  }
+
+  if (row.outcome === "forecast") {
+    return (
+      <span className="text-xs text-muted-foreground">{reasons.join(" / ")}</span>
     )
   }
 

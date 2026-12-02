@@ -630,6 +630,8 @@ CHECK 制約・型定義・RPC の変更は無い。
   足さない）、`order_parse_log` に `reason='resent_document'`（detail に既存の受注 ID と読み取った値）を
   残す。正常な運用なので通知は出さず、ログがあるので「起票0件」の通知も出ない。受信メール処理結果
   一覧・Slack ではスキップ扱い（`EMAIL_INTAKE_SKIP_REASONS`）
+- 確度が内示の明細も、内示への振り分けより前に同じ再送の判定（`_attach_if_resent()`）を通す。承認依頼以降の受注の再送が
+  「内示注文書」の名前で届いても既存の受注に添付し、内示には記録しない（Issue #722）
 - 既存の受注が `draft` なら対象外（内示の数量改定・確度の昇格は従来どおり RPC に任せる）
 - 製品が一致すれば、読み取った希望納期・数量が違っても再送とみなす（納期変更はホワイトボードが正で、
   注文書の再送で受注を変えない運用。読み取った値は detail に残る）
@@ -660,7 +662,9 @@ CHECK 制約・型定義・RPC の変更は無い。
   `_mark_superseded_orders()` の対象にもならない
 - 内示の明細は `read_line_item()`（受注と同じ製品の照合）で解釈し、RPC `replace_order_forecasts` で**その注文書の内示を丸ごと置き換える**
   （cron が同じステージング行を処理し直しても二重にならない）。`order_parse_log` に `reason='forecast_recorded'`（detail は件数）を残す。
-  受信メール処理結果・Slack では、内示だけの注文書は「スキップ」（`EMAIL_INTAKE_SKIP_REASONS`）、当月の確定分も起票した注文書は「起票」
+  受信メール処理結果・Slack では、内示だけの注文書は独立した区分「内示」（`outcome='forecast'`、`EMAIL_INTAKE_FORECAST_REASONS`。
+  スキップに紛れて取りこぼしに気づけなかったため。Issue #722）、当月の確定分も起票した注文書は「起票」（一覧は「起票 n件・内示 m件」。
+  内示の件数は `order_forecasts` の行数 `forecast_count`）
 - 期間は抽出スキーマの明細に足した `forecast_period_start` / `forecast_period_end`（`YYYY-MM`、PDF とメール本文で共通の
   `FORECAST_PERIOD_PROPERTIES`）で受け取り、`forecast_period()` で月の1日にそろえる。期間が無ければ納期の月、片方だけなら1か月、
   開始が終了より後なら不明（NULL）

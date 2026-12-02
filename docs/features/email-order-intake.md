@@ -445,7 +445,7 @@ Gmail ラベルの `{テナント名}` 部分と `tenant_id` の対応は `gmail
 - 対象は **Gmail から受信したステージング行**（`order_attachments`、`order_id IS NULL AND gmail_message_id IS NOT NULL`）。
   手入力の「メール起票」（Issue #358）は通知しない。件数は受信メール処理結果の一覧と同じくステージング行（PDF 添付ごと）単位で数える
 - 分類は受信メール処理結果と同じ `derive_email_intake_outcome()`（`services/email_intake_outcome.py`）を使い、
-  画面の表示と件数を一致させる。「起票」「うち要確認」「失敗」を載せ、「スキップ」は載せない
+  画面の表示と件数を一致させる。「起票」「内示のみ」「内示の記録（件数）」「うち要確認」「失敗」を載せ、「スキップ」は載せない（内示は Issue #722）
 - **処理待ちの滞留**: 受信（`created_at`）から1時間（`STALLED_AFTER`）以上 `parse_status='pending'` のままの行。
   パース中の例外で `pending` のまま残った行に気づくためのもの
 - 二重通知を防ぐため、`order_attachments` に通知日時を2列持つ（マイグレーション

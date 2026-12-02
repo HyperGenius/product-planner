@@ -2553,6 +2553,19 @@ class TestForecastLines:
             if c.args and isinstance(c.args[0], dict) and "reason" in c.args[0]
         ]
 
+    def test_resent_forecast_line_is_attached_and_not_recorded(self, _no_auto_simulate):
+        """承認依頼以降の受注の再送は、確度が内示でも既存の受注に添付する（Issue #722）。"""
+        mock_db = self._mock_db(self._staging_row())
+        with patch(
+            "app.services.pdf_order_parsing_service._find_resent_order_id",
+            return_value=500,
+        ):
+            self._run_text_pdf(mock_db, [self._NEXT_MONTH])
+
+        assert self._rpc_calls(mock_db, "replace_order_forecasts") == []
+        reasons = [i["reason"] for i in self._parse_log_inserts(mock_db)]
+        assert reasons == ["resent_document"]
+
     def test_forecast_lines_are_recorded_and_not_created_as_orders(
         self, _no_auto_simulate
     ):
