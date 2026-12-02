@@ -51,6 +51,24 @@ class TestSummarizeEmailIntakes:
             )
         }
 
+    def test_forecast_only_email_is_counted_separately(self):
+        # 内示だけの注文書はスキップに紛れず、内示として数える（Issue #722）
+        counts = summarize_email_intakes(
+            [_row("a1"), _row("a2")],
+            [],
+            {"a2": 1},
+            {"a1": ["forecast_recorded"], "a2": ["forecast_recorded"]},
+            {"a1": 3, "a2": 2},
+        )
+        assert counts == {
+            "t1": TenantIntakeCounts(
+                created_emails=1,
+                created_orders=1,
+                forecast_emails=1,
+                forecast_rows=5,
+            )
+        }
+
     def test_empty_draft_is_failed_without_order_count(self):
         # 読み取り不能PDFは空の下書きが1件起票されるが、失敗として数える（受信メール処理結果と同じ）
         counts = summarize_email_intakes(

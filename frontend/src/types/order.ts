@@ -289,10 +289,11 @@ export interface OrderApprovalLog {
  * サーバー側（`_derive_email_intake_outcome`）で導出される。フロントでは再計算しない。
  *
  * - `created`: 1件以上の注文が新規起票された（通常フロー。レビューして確定）
+ * - `forecast`: 内示だけの注文書。受注にせず内示として記録した（スキップに紛れないよう分ける。Issue #722）
  * - `skipped`: 正常に処理されたが意図的に起票しなかった（重複・対象外等。基本対応不要）
  * - `failed`: 抽出・処理が完了できず起票に至らなかった（手動起票・再送など対応必須）
  */
-export type EmailIntakeOutcome = 'created' | 'skipped' | 'failed'
+export type EmailIntakeOutcome = 'created' | 'forecast' | 'skipped' | 'failed'
 
 /**
  * 受信受注メール（order_attachments のステージング行）ごとの処理結果サマリ（Issue #357）
@@ -315,6 +316,8 @@ export interface EmailIntakeResult {
   gmail_url: string | null
   signed_url: string | null
   created_order_count: number
+  /** この注文書から記録した内示の件数（Issue #722） */
+  forecast_count: number
   created_order_ids: number[]
   parse_log_reasons: string[]
   /** parse_status / created_order_count / parse_log_reasons からの導出値（Issue #422） */

@@ -108,6 +108,17 @@ def list_email_intake_results(
             order_row["id"]
         )
 
+    forecast_res = (
+        client.table(SupabaseTableName.ORDER_FORECASTS.value)
+        .select("source_attachment_id")
+        .in_("source_attachment_id", staging_ids)
+        .execute()
+    )
+    forecast_counts: dict[str, int] = {}
+    for forecast_row in cast(list[dict[str, Any]], forecast_res.data or []):
+        key = forecast_row["source_attachment_id"]
+        forecast_counts[key] = forecast_counts.get(key, 0) + 1
+
     log_res = (
         client.table(SupabaseTableName.ORDER_PARSE_LOG.value)
         .select("order_attachment_id, reason, created_at")
@@ -175,6 +186,7 @@ def list_email_intake_results(
                 signed_url=(signed_url_map.get(storage_path) if storage_path else None),
                 created_order_count=len(order_ids),
                 created_order_ids=order_ids,
+                forecast_count=forecast_counts.get(row["id"], 0),
                 parse_log_reasons=reasons,
                 outcome=outcome,
                 needs_attention=needs_attention,

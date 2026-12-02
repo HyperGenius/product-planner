@@ -28,6 +28,7 @@ function makeResult(overrides: Partial<EmailIntakeResult>): EmailIntakeResult {
     gmail_url: "https://mail.google.com/mail/u/0/#all/dummy_message_id_1",
     signed_url: "https://signed/1",
     created_order_count: 0,
+    forecast_count: 0,
     created_order_ids: [],
     parse_log_reasons: [],
     outcome: "skipped",
@@ -83,6 +84,39 @@ describe("EmailIntakeResultsPage", () => {
     expect(within(row).getByText("対象外メール")).toBeInTheDocument()
     // 旧仕様の「パース成功」バッジは出さない
     expect(screen.queryByText("パース成功")).not.toBeInTheDocument()
+  })
+
+  it("内示だけの注文書は『スキップ』ではなく『内示 N件』と表示する（Issue #722）", async () => {
+    mockResults([
+      makeResult({
+        outcome: "forecast",
+        forecast_count: 3,
+        parse_log_reasons: ["forecast_recorded"],
+      }),
+    ])
+
+    render(<EmailIntakeResultsPage />)
+
+    const row = await waitFor(() => getRow(/顧客A社/))
+    expect(within(row).getByText("内示 3件")).toBeInTheDocument()
+    expect(within(row).queryByText("スキップ")).not.toBeInTheDocument()
+  })
+
+  it("起票した注文書に内示もあれば受注と内示の件数を並べる（Issue #722）", async () => {
+    mockResults([
+      makeResult({
+        outcome: "created",
+        created_order_count: 2,
+        created_order_ids: [1, 2],
+        forecast_count: 4,
+        parse_log_reasons: ["forecast_recorded"],
+      }),
+    ])
+
+    render(<EmailIntakeResultsPage />)
+
+    const row = await waitFor(() => getRow(/顧客A社/))
+    expect(within(row).getByText("起票 2件・内示 4件")).toBeInTheDocument()
   })
 
   it("品番未照合でも下書きが起票された行は『起票 N件』＋『要確認』で表示する", async () => {

@@ -324,7 +324,14 @@ class TestOrderRouter:
             ("success", 0, ["draft_conflict_skipped"], ("skipped", False, False)),
             ("success", 0, ["downgrade_skipped"], ("skipped", False, False)),
             # 内示だけの注文書（受注にせず記録: Issue #676）
-            ("success", 0, ["forecast_recorded"], ("skipped", False, False)),
+            # （スキップに紛れないよう独立した区分にする: Issue #722）
+            ("success", 0, ["forecast_recorded"], ("forecast", False, False)),
+            (
+                "success",
+                0,
+                ["forecast_recorded", "resent_document"],
+                ("forecast", False, False),
+            ),
             # 当月の確定分を起票し、内示も記録した注文書
             ("success", 1, ["forecast_recorded"], ("created", False, False)),
             ("success", 0, [], ("skipped", False, False)),

@@ -47,6 +47,7 @@ function makeEmailResult(overrides: Partial<EmailIntakeResult>): EmailIntakeResu
     gmail_url: null,
     signed_url: null,
     created_order_count: 0,
+    forecast_count: 0,
     created_order_ids: [],
     parse_log_reasons: [],
     outcome: "failed",

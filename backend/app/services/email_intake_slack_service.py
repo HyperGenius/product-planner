@@ -5,7 +5,7 @@ Gmail から受信したステージング行（`order_attachments`、`order_id 
 未通知のものを全テナント横断で集計して、Incoming Webhook へ1通にまとめて送る。
 
 * 処理が終わった行（`parse_status <> 'pending'`）は、受信メール処理結果の画面と同じ
-  `derive_email_intake_outcome()` で分類し、起票・要確認・失敗の件数を出す（スキップは出さない）
+  `derive_email_intake_outcome()` で分類し、起票・内示・要確認・失敗の件数を出す（スキップは出さない。内示は Issue #722）
 * 受信から `STALLED_AFTER` 以上 `pending` のままの行は「処理待ちの滞留」として出す
 * 送信に成功したときだけ `slack_notified_at` / `slack_stalled_notified_at` を書く。
   失敗したら書かず、次回の cron でまとめて再送する
@@ -42,12 +42,16 @@ class TenantIntakeCounts:
 
     created_emails: int = 0
     created_orders: int = 0
+    forecast_emails: int = 0
+    forecast_rows: int = 0
     needs_attention: int = 0
     failed: int = 0
     stalled: int = 0
 
     def has_any(self) -> bool:
-        return bool(self.created_emails or self.failed or self.stalled)
+        return bool(
+            self.created_emails or self.forecast_emails or self.failed or self.stalled
+        )
 
 
 def summarize_email_intakes(
@@ -55,8 +59,10 @@ def summarize_email_intakes(
     stalled_rows: list[dict[str, Any]],
     order_counts: dict[str, int],
     reasons_by_attachment: dict[str, list[str]],
+    forecast_counts: dict[str, int] | None = None,
 ) -> dict[str, TenantIntakeCounts]:
     """未通知の行をテナントごとの件数に集計する。載せる件数が無いテナントは含めない。"""
+    forecast_counts = forecast_counts or {}
     counts: dict[str, TenantIntakeCounts] = {}
     for row in finished_rows:
         created_count = order_counts.get(row["id"], 0)
@@ -66,11 +72,16 @@ def summarize_email_intakes(
             reasons_by_attachment.get(row["id"], []),
         )
         tenant_counts = counts.setdefault(row["tenant_id"], TenantIntakeCounts())
+        forecast_count = forecast_counts.get(row["id"], 0)
         if outcome == "created":
             tenant_counts.created_emails += 1
             tenant_counts.created_orders += created_count
+            tenant_counts.forecast_rows += forecast_count
             if needs_attention:
                 tenant_counts.needs_attention += 1
+        elif outcome == "forecast":
+            tenant_counts.forecast_emails += 1
+            tenant_counts.forecast_rows += forecast_count
         elif outcome == "failed":
             tenant_counts.failed += 1
     for row in stalled_rows:
@@ -93,6 +104,10 @@ def build_slack_message(
         parts: list[str] = []
         if c.created_emails:
             parts.append(f"起票 {c.created_emails}通（受注 {c.created_orders}件）")
+        if c.forecast_emails:
+            parts.append(f"内示のみ {c.forecast_emails}通")
+        if c.forecast_rows:
+            parts.append(f"内示の記録 {c.forecast_rows}件")
         if c.needs_attention:
             parts.append(f"うち要確認 {c.needs_attention}通")
         if c.failed:
@@ -150,6 +165,24 @@ def _count_orders_by_attachment(
     result = (
         db.table(SupabaseTableName.ORDERS.value)
         .select("id, source_attachment_id")
+        .in_("source_attachment_id", attachment_ids)
+        .execute()
+    )
+    counts: dict[str, int] = {}
+    for row in cast(list[dict[str, Any]], result.data or []):
+        attachment_id = row["source_attachment_id"]
+        counts[attachment_id] = counts.get(attachment_id, 0) + 1
+    return counts
+
+
+def _count_forecasts_by_attachment(
+    db: Client, attachment_ids: list[str]
+) -> dict[str, int]:
+    if not attachment_ids:
+        return {}
+    result = (
+        db.table(SupabaseTableName.ORDER_FORECASTS.value)
+        .select("source_attachment_id")
         .in_("source_attachment_id", attachment_ids)
         .execute()
     )
@@ -223,6 +256,7 @@ def notify_email_intake_slack(
         stalled_rows,
         _count_orders_by_attachment(db, finished_ids),
         _fetch_reasons_by_attachment(db, finished_ids),
+        _count_forecasts_by_attachment(db, finished_ids),
     )
 
     # 載せる件数が無い（スキップだけ等）ときは送らずに通知済みにする

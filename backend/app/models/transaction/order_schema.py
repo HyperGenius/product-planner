@@ -236,10 +236,11 @@ class OrderAttachmentResponse(BaseModel):
     created_at: str
 
 
-EmailIntakeOutcome = Literal["created", "skipped", "failed"]
+EmailIntakeOutcome = Literal["created", "forecast", "skipped", "failed"]
 """受信受注メール1件の処理結果を固定した3値の観点（Issue #422）。
 
 - ``created``: 1件以上の注文が新規起票された（通常フロー。レビューして確定する）
+- ``forecast``: 内示だけの注文書で、受注にせず内示として記録した（取りこぼしに気づけるようスキップと分ける。Issue #722）
 - ``skipped``: 正常に処理されたが意図的に起票しなかった（重複・対象外等。基本対応不要）
 - ``failed``: 抽出・処理が完了できず起票に至らなかった（手動起票・再送など対応必須）
 
@@ -271,6 +272,8 @@ class EmailIntakeResultResponse(BaseModel):
     signed_url: str | None
     created_order_count: int
     created_order_ids: list[int]
+    # この注文書から記録した内示（order_forecasts）の行数（Issue #722）
+    forecast_count: int = 0
     parse_log_reasons: list[str]
     # 以下は parse_status / created_order_count / parse_log_reasons からの導出値（Issue #422）
     outcome: EmailIntakeOutcome

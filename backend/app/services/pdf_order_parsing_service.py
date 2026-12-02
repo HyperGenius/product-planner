@@ -1102,6 +1102,51 @@ def read_line_item(
     )
 
 
+def _attach_if_resent(
+    db: Client,
+    staging_row: dict[str, Any],
+    reading: LineItemReading,
+    attachment_parse_status: str,
+) -> bool:
+    """同じ注文書の再送なら、既存の受注に添付して `resent_document` を残し True を返す（Issue #599）。
+
+    確度が内示の明細でも先に判定する（承認依頼以降の受注の再送が内示として記録されないように。
+    Issue #722）。
+    """
+    tenant_id = staging_row["tenant_id"]
+    attachment_id = staging_row["id"]
+    resent_order_id = _find_resent_order_id(
+        db,
+        tenant_id,
+        _staging_customer_id(staging_row),
+        reading.customer_order_no,
+        reading.product_id,
+        reading.quantity,
+        reading.deadline_date,
+    )
+    if resent_order_id is None:
+        return False
+    # 同じ注文書の再送は起票・更新せず、届いたPDFを既存の受注に添付するだけにする。
+    # 正常な運用なので要確認にはしない（起票0件のログも、このログがあるので残らない）。
+    # 送品の正は弥生なので、再送を理由に送品済みにはしない（Issue #599）
+    _attach_resent_document(db, staging_row, resent_order_id, attachment_parse_status)
+    _log_parse_event(
+        db,
+        tenant_id,
+        attachment_id,
+        "resent_document",
+        {
+            "order_id": resent_order_id,
+            "customer_order_no": reading.customer_order_no,
+            "product_id": reading.product_id,
+            "product_name_raw": reading.product_name_raw,
+            "quantity": reading.quantity,
+            "deadline_date": reading.deadline_date,
+        },
+    )
+    return True
+
+
 def _process_line_items(
     db: Client,
     staging_row: dict[str, Any],
@@ -1130,22 +1175,28 @@ def _process_line_items(
             attachment_parse_status=attachment_parse_status,
         )
     )
-    forecast_lines = [
-        (index, line) for index, line in enumerate(line_items) if is_forecast_line(line)
-    ]
-    if forecast_lines:
-        _record_forecasts(
-            db, staging_row, forecast_lines, document_order_no, auto_order_no
+    tenant_id = staging_row["tenant_id"]
+    customer_id = _staging_customer_id(staging_row)
+    forecast_readings: list[tuple[int, LineItemReading]] = []
+    for index, line in enumerate(line_items):
+        if not is_forecast_line(line):
+            continue
+        reading = read_line_item(
+            db, tenant_id, customer_id, line, document_order_no, auto_order_no
         )
+        # 再送の判定は内示への振り分けより前に行う（Issue #722）
+        if _attach_if_resent(db, staging_row, reading, attachment_parse_status):
+            continue
+        forecast_readings.append((index, reading))
+    if forecast_readings:
+        _record_forecasts(db, staging_row, forecast_readings)
     return created_count
 
 
 def _record_forecasts(
     db: Client,
     staging_row: dict[str, Any],
-    forecast_lines: list[tuple[int, dict[str, Any]]],
-    document_order_no: str | None,
-    auto_order_no: str | None,
+    forecast_readings: list[tuple[int, LineItemReading]],
 ) -> None:
     """内示の明細を、ステージング行（注文書）の内示として丸ごと保存する（Issue #676）。
 
@@ -1156,10 +1207,7 @@ def _record_forecasts(
     attachment_id = staging_row["id"]
     customer_id = _staging_customer_id(staging_row)
     rows: list[dict[str, Any]] = []
-    for index, line in forecast_lines:
-        reading = read_line_item(
-            db, tenant_id, customer_id, line, document_order_no, auto_order_no
-        )
+    for index, reading in forecast_readings:
         rows.append(
             {
                 "line_index": index,
@@ -1226,36 +1274,7 @@ def _process_line_item(
     product_id = reading.product_id
     deadline_date = reading.deadline_date
 
-    resent_order_id = _find_resent_order_id(
-        db,
-        tenant_id,
-        customer_id,
-        customer_order_no,
-        product_id,
-        reading.quantity,
-        deadline_date,
-    )
-    if resent_order_id is not None:
-        # 同じ注文書の再送は起票・更新せず、届いたPDFを既存の受注に添付するだけにする。
-        # 正常な運用なので要確認にはしない（起票0件のログも、このログがあるので残らない）。
-        # 送品の正は弥生なので、再送を理由に送品済みにはしない（Issue #599）
-        _attach_resent_document(
-            db, staging_row, resent_order_id, attachment_parse_status
-        )
-        _log_parse_event(
-            db,
-            tenant_id,
-            attachment_id,
-            "resent_document",
-            {
-                "order_id": resent_order_id,
-                "customer_order_no": customer_order_no,
-                "product_id": product_id,
-                "product_name_raw": product_name_raw,
-                "quantity": reading.quantity,
-                "deadline_date": deadline_date,
-            },
-        )
+    if _attach_if_resent(db, staging_row, reading, attachment_parse_status):
         return False
 
     extracted_product_name = reading.extracted_product_name

@@ -1,4 +1,4 @@
-"""受信受注メールの処理結果を「起票 / スキップ / 失敗」の3値に固定する（Issue #422）。
+"""受信受注メールの処理結果を「起票 / 内示 / スキップ / 失敗」に固定する（Issue #422）。
 
 受信メール処理結果の一覧（`GET /orders/email-intake-results`）と、Slack への件数通知
 （`email_intake_slack_service`、Issue #574）で同じ分類を使う。
@@ -32,15 +32,17 @@ EMAIL_INTAKE_SKIP_REASONS = frozenset(
         "resent_document",
         # 督促・分割納入の依頼メール（起票せず既存の受注に紐づけて記録。Issue #619）
         "delivery_request",
-        # 内示だけの注文書（受注にせず order_forecasts に記録。Issue #676）。
-        # 当月の確定分も起票した注文書は起票数で「起票」に分類される
-        FORECAST_PARSE_LOG_REASON,
     }
 )
+# 内示だけの注文書（受注にせず order_forecasts に記録。Issue #676）の理由。
+# 「スキップ（基本対応不要）」に紛れて取りこぼしに気づけなかったため、独立した区分にする（Issue #722）。
+# 当月の確定分も起票した注文書は起票数で「起票」に分類される
+EMAIL_INTAKE_FORECAST_REASONS = frozenset({FORECAST_PARSE_LOG_REASON})
 EMAIL_INTAKE_KNOWN_REASONS = (
     EMAIL_INTAKE_FAIL_REASONS
     | EMAIL_INTAKE_ATTENTION_REASONS
     | EMAIL_INTAKE_SKIP_REASONS
+    | EMAIL_INTAKE_FORECAST_REASONS
 )
 
 
@@ -49,7 +51,7 @@ def derive_email_intake_outcome(
 ) -> tuple[EmailIntakeOutcome, bool, bool]:
     """受信受注メール1件の処理結果を (outcome, needs_attention, empty_draft) に導出する。
 
-    - outcome: "created" / "skipped" / "failed"（Issue #422）
+    - outcome: "created" / "forecast" / "skipped" / "failed"（Issue #422 / #722）
     - needs_attention: outcome="created" かつ要確認理由を含む
     - empty_draft: 読み取り不能PDF等で中身が空の下書きだけが起票された（outcome="failed"）
 
@@ -72,6 +74,13 @@ def derive_email_intake_outcome(
     if created_order_count >= 1:
         needs_attention = bool(reason_set & EMAIL_INTAKE_ATTENTION_REASONS)
         return "created", needs_attention, False
+
+    # 内示だけの注文書（起票0件で、失敗・要確認の理由が他に無い）。スキップと分けて見せる
+    if (
+        reason_set & EMAIL_INTAKE_FORECAST_REASONS
+        and not reason_set & EMAIL_INTAKE_ATTENTION_REASONS
+    ):
+        return "forecast", False, False
 
     # 正常に処理され、意図的に起票しなかった(重複・対象外、または理由ログなしの起票0件)
     return "skipped", False, False
