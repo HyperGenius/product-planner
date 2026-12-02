@@ -3,20 +3,25 @@ import { http, HttpResponse } from "msw"
 import { render, screen, userEvent, waitFor, within } from "@/test-utils/render"
 import { server } from "@/test-utils/msw/server"
 import { API_BASE, sampleProducts } from "@/test-utils/msw/handlers"
-import type { ProcessRouting, UntrackedProcessName } from "@/types/process-routing"
+import type { ProcessRouting } from "@/types/process-routing"
 import { ProductRoutingsDialog } from "./product-routings-dialog"
 
 const PRODUCT = sampleProducts[0]
 
-function routing(id: number, sequence_order: number, process_name: string): ProcessRouting {
+function routing(
+  id: number,
+  sequence_order: number,
+  process_name: string,
+  times: { setup?: number; unit?: number } = {},
+): ProcessRouting {
   return {
     id,
     product_id: PRODUCT.id,
     process_name,
     equipment_group_id: null,
     sequence_order,
-    setup_time_seconds: 0,
-    unit_time_seconds: 1,
+    setup_time_seconds: times.setup ?? 0,
+    unit_time_seconds: times.unit ?? 1,
     is_confirmed: true,
     confirmed_by: null,
     confirmed_at: null,
@@ -26,81 +31,142 @@ function routing(id: number, sequence_order: number, process_name: string): Proc
   }
 }
 
-function setup(role: string, initial: UntrackedProcessName[] = []) {
-  let untracked = [...initial]
-  const posted: unknown[] = []
-  const deleted: string[] = []
+function setup(role = "president") {
+  let untrackedRequested = false
   server.use(
     http.get(`${API_BASE}/tenant/members/me`, () =>
       HttpResponse.json({ user_id: "u-1", email: "member@example.com", full_name: "テスト", role }),
     ),
     http.get(`${API_BASE}/process-routings`, () =>
-      HttpResponse.json([routing(11, 1, "プレス"), routing(12, 2, "検査")]),
+      HttpResponse.json([
+        routing(11, 1, "プレス", { setup: 1800, unit: 4 }),
+        routing(12, 2, "検査", { setup: 0, unit: 90 }),
+      ]),
     ),
     http.get(`${API_BASE}/equipment-groups`, () => HttpResponse.json([])),
     http.post(`${API_BASE}/orders/simulate`, () => HttpResponse.json({ process_schedules: [] })),
-    http.get(`${API_BASE}/untracked-process-names`, () => HttpResponse.json(untracked)),
-    http.post(`${API_BASE}/untracked-process-names`, async ({ request }) => {
-      const body = (await request.json()) as { process_name: string }
-      posted.push(body)
-      const row = { id: 9, process_name: body.process_name, created_at: "2026-11-15T00:00:00Z" }
-      untracked = [...untracked, row]
-      return HttpResponse.json(row, { status: 201 })
-    }),
-    http.delete(`${API_BASE}/untracked-process-names/:id`, ({ params }) => {
-      deleted.push(String(params.id))
-      untracked = untracked.filter((u) => String(u.id) !== params.id)
-      return new HttpResponse(null, { status: 204 })
+    http.get(`${API_BASE}/untracked-process-names`, () => {
+      untrackedRequested = true
+      return HttpResponse.json([])
     }),
   )
   render(<ProductRoutingsDialog product={PRODUCT} open onOpenChange={() => {}} />)
-  return { posted, deleted }
+  return { untrackedRequested: () => untrackedRequested }
 }
 
 function rowOf(processName: string): HTMLElement {
-  return screen.getByRole("cell", { name: new RegExp(`^${processName}`) }).closest("tr")!
+  return screen.getByRole("row", { name: `${processName}を編集` })
 }
 
-describe("ProductRoutingsDialog の日報で追わない工程（Issue #681）", () => {
-  it("社長は工程を日報で追わない工程にでき、確認してから登録する", async () => {
-    const { posted } = setup("president")
+describe("ProductRoutingsDialog のレイアウト（Issue #717）", () => {
+  it("工程の表の横に追加のフォームを並べず、仕組みの説明はヘルプに置く", async () => {
+    setup()
     const user = userEvent.setup()
+    const dialog = await screen.findByRole("dialog")
+    await screen.findByRole("cell", { name: "プレス" })
 
-    await user.click(await screen.findByRole("button", { name: "検査を日報で追わない工程にする" }))
-    const dialog = await screen.findByRole("alertdialog")
-    expect(dialog).toHaveTextContent("同じ工程名の工程を持つすべての製品に効きます")
-    expect(posted).toEqual([])
+    // 表・追加のフォーム・目安は縦に並ぶ（表の右に別の列を作らない）
+    const table = within(dialog).getByRole("table")
+    const form = within(dialog).getByRole("region", { name: "工程を追加" })
+    expect(table.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(table.closest(".grid")).toBeNull()
 
-    await user.click(within(dialog).getByRole("button", { name: "日報で追わない" }))
+    // 仕組みの説明はダイアログの本文に書かない
+    for (const text of ["単体換算", "定期集計", "サーバーに反映", "上下ボタン"]) {
+      expect(dialog).not.toHaveTextContent(text)
+    }
 
-    await waitFor(() => expect(posted).toEqual([{ process_name: "検査" }]))
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
-    expect(await within(rowOf("検査")).findByText("日報の対象外")).toBeInTheDocument()
-    expect(within(rowOf("検査")).getByRole("button", { name: "検査を日報で追う工程にする" })).toHaveTextContent(
-      "追わない",
-    )
-    expect(within(screen.getByRole("list", { name: "日報で追わない工程" })).getByText("検査")).toBeInTheDocument()
+    await user.click(within(dialog).getByRole("button", { name: "ヘルプを開く" }))
+    const help = await screen.findByRole("dialog", { name: "工程管理" })
+    expect(help).toHaveTextContent("「変更を保存」を押したときにまとめて反映します")
+    expect(help).toHaveTextContent("行を押すと、表の下のフォームでその工程を編集・削除できます")
   })
 
-  it("一覧から設定を外せる", async () => {
-    const { deleted } = setup("platform_admin", [
-      { id: 3, process_name: "検査", created_at: "2026-11-15T00:00:00Z" },
-    ])
-    const user = userEvent.setup()
+  it("段取り時間・単位時間は分・時間に直して出し、見出しに単位を書かない", async () => {
+    setup()
+    await screen.findByRole("cell", { name: "プレス" })
+    const headers = screen.getAllByRole("columnheader").map((th) => th.textContent)
+    expect(headers).toEqual(["順序", "工程名", "設備グループ", "段取り", "1個あたり", "確定"])
 
-    await user.click(await screen.findByRole("button", { name: "検査を日報で追う工程に戻す" }))
-    const dialog = await screen.findByRole("alertdialog")
-    await user.click(within(dialog).getByRole("button", { name: "日報で追う" }))
-
-    await waitFor(() => expect(deleted).toEqual(["3"]))
-    expect(await screen.findByText("設定した工程はありません")).toBeInTheDocument()
+    const press = within(rowOf("プレス")).getAllByRole("cell").map((td) => td.textContent)
+    expect(press.slice(3, 5)).toEqual(["30分", "4秒"])
+    const inspection = within(rowOf("検査")).getAllByRole("cell").map((td) => td.textContent)
+    expect(inspection.slice(3, 5)).toEqual(["－", "1分30秒"])
   })
 
-  it("受注担当は設定を見るだけで切り替えられない", async () => {
-    setup("order_handler", [{ id: 3, process_name: "検査", created_at: "2026-11-15T00:00:00Z" }])
+  it("日報で追うかの設定は出さず、取得もしない（日報の実績の画面で設定する）", async () => {
+    const { untrackedRequested } = setup()
+    await screen.findByRole("cell", { name: "プレス" })
 
-    expect(await within(await screen.findByRole("list", { name: "日報で追わない工程" })).findByText("検査")).toBeInTheDocument()
-    expect(within(rowOf("検査")).getByText("追わない")).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: /日報で追わない工程にする|日報で追う工程/ })).toBeNull()
+    expect(screen.queryByRole("checkbox")).toBeNull()
+    expect(screen.queryByText(/日報で追わない工程/)).toBeNull()
+    expect(untrackedRequested()).toBe(false)
+  })
+})
+
+describe("ProductRoutingsDialog の行での編集・削除（Issue #717）", () => {
+  it("行を押すと下のフォームが編集に切り替わる", async () => {
+    setup()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole("cell", { name: "プレス" }))
+
+    const form = screen.getByRole("region", { name: "工程を編集" })
+    expect(within(form).getByLabelText("工程名")).toHaveValue("プレス")
+    expect(within(form).getByLabelText("段取り (秒)")).toHaveValue(1800)
+    expect(within(form).getByRole("button", { name: "更新" })).toBeInTheDocument()
+    expect(rowOf("プレス")).toHaveAttribute("aria-selected", "true")
+
+    // キャンセルで追加に戻る
+    await user.click(within(form).getByRole("button", { name: "キャンセル" }))
+    expect(screen.getByRole("region", { name: "工程を追加" })).toBeInTheDocument()
+    expect(rowOf("プレス")).toHaveAttribute("aria-selected", "false")
+  })
+
+  it("行にフォーカスして Enter でも編集に切り替わる", async () => {
+    setup()
+    const user = userEvent.setup()
+    await screen.findByRole("cell", { name: "検査" })
+
+    rowOf("検査").focus()
+    await user.keyboard("{Enter}")
+
+    expect(within(screen.getByRole("region", { name: "工程を編集" })).getByLabelText("工程名")).toHaveValue("検査")
+  })
+
+  it("行の中の並べ替えのボタンを押しても編集に切り替わらない", async () => {
+    setup()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole("button", { name: "検査を上へ移動" }))
+
+    expect(screen.getByRole("region", { name: "工程を追加" })).toBeInTheDocument()
+    const names = screen.getAllByRole("row").slice(1).map((tr) => tr.getAttribute("aria-label"))
+    expect(names).toEqual(["検査を編集", "プレスを編集"])
+  })
+
+  it("編集中のフォームから削除でき、確認してから表から消す", async () => {
+    setup()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole("cell", { name: "検査" }))
+    const form = screen.getByRole("region", { name: "工程を編集" })
+    await user.click(within(form).getByRole("button", { name: "削除" }))
+
+    const confirm = await screen.findByRole("alertdialog")
+    expect(confirm).toHaveTextContent("検査")
+    await user.click(within(confirm).getByRole("button", { name: "削除" }))
+
+    await waitFor(() => expect(screen.queryByRole("row", { name: "検査を編集" })).toBeNull())
+    expect(screen.getByRole("region", { name: "工程を追加" })).toBeInTheDocument()
+    expect(screen.getByText("未保存の変更があります")).toBeInTheDocument()
+  })
+
+  it("追加のフォームには削除を出さない", async () => {
+    setup()
+    await screen.findByRole("cell", { name: "プレス" })
+
+    const form = screen.getByRole("region", { name: "工程を追加" })
+    expect(within(form).queryByRole("button", { name: "削除" })).toBeNull()
   })
 })

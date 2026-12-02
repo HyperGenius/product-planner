@@ -306,7 +306,8 @@ cd backend && ruff check . && mypy .
   加工日が受注日（`order_date` の JST 暦日）より前の実績は充当しない（出荷済みで候補から外れた受注の実績が後の受注を完了に
   見せないため。未割当 `before_order_date` に残る）。詳細は [docs/features/daily-report-agent.md](docs/features/daily-report-agent.md)
   - **日報で追わない工程（Issue #681）**: 検査など日報に書かない工程は工程名の単位（テナント共通）の `untracked_process_names` で設定し、
-    割り付けで**進捗の行を作らない**（ガントは「計画のみ」、受注の最終工程の判定は日報で追う最後の工程になる）。日報の名寄せの「対象外」で
+    割り付けで**進捗の行を作らない**（ガントは「計画のみ」、受注の最終工程の判定は日報で追う最後の工程になる）。
+    設定する画面は日報の実績の製品の工程の比較（#716）だけで、製品の工程管理ダイアログには置かない（全製品に効く設定で、判断の材料の日報がそこにあるため。#717）。日報の名寄せの「対象外」で
     表さない（名寄せの途中の工程と区別できない）。実績が来たら未割当 `untracked_process`（工程ルートの有無より先に判定）。未割当の理由を足すときは
     Backend の `UnallocatedReason`（allocator・models）/`UnallocatedCategory`（coverage・models）、Frontend の型と `CATEGORY_META`・`CATEGORY_ORDER`、
     `daily_report_unallocated_actuals_reason_check` の張り直しを揃える。受注詳細の「工程の進捗」は製品の工程ルートも読むので、描画するテストは
@@ -567,6 +568,12 @@ cd backend && ruff check . && mypy .
   `/{product_id}` と衝突する静的パスは先に登録する
 - **一覧のセルを折り返さず省略するとき**: shadcn の `Table` は自動レイアウトなので、`td` の `truncate` / `max-w-*` は効かない
   （列が文字列の長さまで広がる）。`<Table className="table-fixed">` にして見出しの幅で列幅を決める（Issue #503）
+- **ダイアログで表の横にフォーム・カードの列を並べない**: 工程管理ダイアログ（`ProductRoutingsDialog`）は表の右に追加フォーム等の列を置いていたため、
+  8列の表が残りの幅に押し込まれ、工程名・設備グループが1文字ずつ縦に折り返した（Issue #717）。表は全幅にし、フォーム・補助の情報は表の下に置く
+  （本文の幅で `@container` で折り返す）。固定幅の列の見出しは `whitespace-nowrap`、表には `min-w-*` を付けて縮みすぎたら枠の中で横スクロールさせる。
+  見た目は `e2e/product-routings-dialog-layout.spec.ts` のように3つの幅で列幅・見出しの高さを測って確かめる。
+  このダイアログは行ごとの編集・削除のアイコンを置かず、行を押すと下のフォームが編集に切り替わり、削除もフォームに置く（列を減らすため）。
+  段取り・1個あたりの時間は表だけ `formatRoutingSeconds()` で分・時間に直し、入力・保存は秒のまま
 - **一覧の行全体をクリック可能にするとき**: 行内の `DropdownMenu` / `Popover` の中身はポータルに描画されるが、React の合成イベントは
   ポータルからも React ツリー上の親（行）へ伝播するので、メニュー項目のクリックで行の `onClick` も発火する。行のハンドラでは
   `e.currentTarget.contains(e.target)` で DOM 上の行外（ポータル）のクリックを除外し、行内のボタン・リンク等も `closest()` で除外する

@@ -118,6 +118,8 @@ const displayName = product.name   // 品名として表示（NOT NULL のため
 | `frontend/src/hooks/use-tenant-members.ts` | `useCurrentMember()` フック（権限制御） |
 | `frontend/src/components/master-pagination.tsx` | 共通ページネーション |
 | `frontend/src/components/product-routings-dialog.tsx` | 工程管理ダイアログ |
+| `frontend/src/components/product-routings-help.tsx` | 工程管理ダイアログのヘルプ（#717） |
+| `frontend/src/lib/routing-time-utils.ts` | 工程の段取り・1個あたりの時間（秒）を表の表示用に分・時間に直す（#717） |
 | `frontend/src/components/product-name-alias-history-dialog.tsx` | 表記ゆれ履歴ダイアログ。未確認バッジ・付け替え/削除アクション（#347 / #350 / #351） |
 | `frontend/src/components/product-selector.tsx` | 受注入力の製品選択（有効製品のみ表示） |
 | `backend/app/routers/master/products.py` | REST API エンドポイント（`GET` / `PATCH` / `DELETE /products/{id}/aliases[/{alias_id}]` を含む） |
@@ -167,6 +169,24 @@ admin ロール限定の確定 UI はダイアログに実装済み（✅ Issue 
 工程が 1 件以上登録されていれば `true`。
 
 製品一覧では「工程登録状況」列として表示する。`has_process=false` の製品は、新規注文フォームの製品プルダウンで警告アイコンを表示する（#224）。
+
+### 工程管理ダイアログのレイアウト（Issue #717）
+
+工程の並び・設備グループ・時間をひと目で確かめられるよう、登録済み工程の表を**ダイアログの全幅**で出す
+（以前は右に「個数からの目安」「日報で追わない工程」「工程追加」の列があり、表の工程名・設備グループが1〜2文字幅に圧縮されて縦に折り返していた）。
+
+- 上から「登録済み工程の表」→「工程を追加／工程を編集のフォーム（1行。本文の幅が `52rem` 未満なら2列に折り返す）」→「個数からの目安」の順に縦に並べる。
+  2列にするかは画面の幅ではなく本文の幅（`@container`）で決める
+- 表の列は「順序｜工程名｜設備グループ｜段取り｜1個あたり｜確定」。`table-fixed` で固定幅の列以外の幅を工程名と設備グループで分け、見出しは `whitespace-nowrap` で1行にする。
+  狭い幅でも `min-w-[40rem]` より縮めない（はみ出す分は表の枠の中で横にスクロールする）。sticky の見出しが効くよう、shadcn の `Table`（自前の `overflow-auto` の div を挟む）ではなく素の `<table>` にしている
+- 段取り・1個あたりの時間は、表では `formatRoutingSeconds()`（`lib/routing-time-utils.ts`）で分・時間に直して出す（`1800` → `30分`、`90` → `1分30秒`、0 は `－`）。入力・保存は秒のまま（フォームのラベルは「段取り (秒)」「1個あたり (秒)」）
+- **編集・削除は行を押して表の下のフォームで行う**（行ごとの編集・削除のアイコンは廃止）。行は `tabIndex` と Enter／Space でも選べ、選んだ行は背景と左端の印・`aria-selected` で示す。
+  行の中の上下・確定のボタンは `closest()` で除外して編集に切り替えない。削除はフォームが「工程を編集」のときだけ出し、確認ダイアログを経て下書きから消す。
+  入力途中で別の行を押すと、下書きに入っていないフォームの値は捨てる
+- **日報で追うかの設定（#681）はこのダイアログに置かない**。工程名の単位で全製品に効く設定で、判断の材料（日報の書かれ方）があるのは日報の実績の「製品の工程を日報に合わせる」（`/master/daily-reports/processes/[productId]`）なので、設定はそこだけで行う。
+  ダイアログは `GET /untracked-process-names` も読まない
+- 保存のタイミング・行での編集・時間の単位・目安の前提などの説明はダイアログの本文から外し、タイトルの横の「?」（`ProductRoutingsHelp`、`PageHelp` を使用）に置く
+- 見た目は E2E `e2e/product-routings-dialog-layout.spec.ts`（API は `page.route()` で固定）がデスクトップ・タブレット横・縦の3つの幅で見出しの高さ・列幅・ダイアログが画面に収まるかを確かめ、スクリーンショットを `test-results/product-routings-dialog/` に残す
 
 ---
 
