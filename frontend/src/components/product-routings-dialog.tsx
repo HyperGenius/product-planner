@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { Pencil, Trash2, Plus, Loader2, Lock, ArrowUp, ArrowDown, X } from "lucide-react"
+import { Pencil, Trash2, Plus, Loader2, Lock, ArrowUp, ArrowDown } from "lucide-react"
 import { toast } from "sonner"
 import {
   Dialog,
@@ -23,7 +23,6 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Badge } from "@/components/ui/badge"
 import {
   TableBody,
@@ -46,18 +45,8 @@ import {
 } from "@/lib/hooks/use-equipment-groups"
 import { useSimulateOrder } from "@/hooks/use-orders"
 import { useCurrentMember } from "@/hooks/use-tenant-members"
-import {
-  useAddUntrackedProcessName,
-  useRemoveUntrackedProcessName,
-  useUntrackedProcessNames,
-} from "@/hooks/use-untracked-process-names"
-import { ApiError } from "@/lib/api-client"
+import { formatRoutingSeconds } from "@/lib/routing-time-utils"
 import { cn } from "@/lib/utils"
-import {
-  findUntrackedProcessName,
-  normalizeProcessName,
-} from "@/lib/untracked-process-utils"
-import { UNTRACKED_PROCESS_EDITOR_ROLES } from "@/types/member"
 import type { Product } from "@/types/product"
 import type { ProcessRouting } from "@/types/process-routing"
 
@@ -97,10 +86,8 @@ const toDraft = (routing: ProcessRouting): DraftRouting => ({
   confirmed_at: routing.confirmed_at,
 })
 
-/** 「日報で追わない」の設定・解除の確認中の操作（Issue #681） */
-type PendingUntracked =
-  | { action: "add"; processName: string }
-  | { action: "remove"; processName: string; id: number }
+/** 行のクリックで編集に切り替えない要素（行の中の上下・確定のボタン等） */
+const ROW_CLICK_IGNORE_SELECTOR = "button, a, input, select, textarea, [role='checkbox']"
 
 // 下書きの差分検知用に比較可能な形へ正規化する（並び順・追加・削除・編集・確定状態の変化を検知する）
 const serializeDrafts = (drafts: DraftRouting[]) => JSON.stringify(drafts)
@@ -146,21 +133,12 @@ export function ProductRoutingsDialog({
   // 個数からの目安
   const [estimateQuantity, setEstimateQuantity] = useState<number | "">(1000)
 
-  // 日報で追わない工程の設定・解除の確認（Issue #681）
-  const [pendingUntracked, setPendingUntracked] = useState<PendingUntracked | null>(null)
-
   // データ取得
   const { data: routings, isLoading: isLoadingRoutings } = useProcessRoutings(product?.id ?? null)
   const { data: equipmentGroups, isLoading: isLoadingGroups } = useEquipmentGroups()
   const { data: currentMember } = useCurrentMember()
 
   const isAdmin = currentMember?.role === "president"
-  const canEditUntracked =
-    !!currentMember?.role && UNTRACKED_PROCESS_EDITOR_ROLES.includes(currentMember.role)
-  const { data: untrackedNames } = useUntrackedProcessNames()
-  const addUntracked = useAddUntrackedProcessName()
-  const removeUntracked = useRemoveUntrackedProcessName()
-  const isUntrackedPending = addUntracked.isPending || removeUntracked.isPending
 
   // ミューテーション
   const updateMutation = useUpdateProcessRouting()
@@ -239,11 +217,11 @@ export function ProductRoutingsDialog({
       return
     }
     if (setupTime === "" || setupTime < 0) {
-      toast.error("段取り時間を入力してください")
+      toast.error("段取りの時間を入力してください")
       return
     }
     if (unitTime === "" || unitTime < 0) {
-      toast.error("単位時間を入力してください")
+      toast.error("1個あたりの時間を入力してください")
       return
     }
 
@@ -422,41 +400,12 @@ export function ProductRoutingsDialog({
 
   const isPending = updateMutation.isPending || bulkSaveMutation.isPending
 
-  // 「日報で追わない」の切り替え（確認ダイアログを開く。名前の単位なので未保存の工程でも設定できる）
-  const handleUntrackedToggle = (processName: string) => {
-    const name = normalizeProcessName(processName)
-    if (!name) return
-    const current = findUntrackedProcessName(untrackedNames, name)
-    setPendingUntracked(
-      current
-        ? { action: "remove", processName: name, id: current.id }
-        : { action: "add", processName: name },
-    )
-  }
-
-  // 確認ダイアログの確定。完了を待って閉じ、失敗したら開いたまま知らせる
-  const handleUntrackedConfirm = async () => {
-    if (!pendingUntracked) return
-    const { processName } = pendingUntracked
-    try {
-      if (pendingUntracked.action === "add") {
-        await addUntracked.mutateAsync(processName)
-        toast.success(`工程「${processName}」を日報で追わない工程にしました`)
-      } else {
-        await removeUntracked.mutateAsync(pendingUntracked.id)
-        toast.success(`工程「${processName}」を日報で追う工程に戻しました`)
-      }
-      setPendingUntracked(null)
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
-        // 別の画面で先に設定された
-        toast.info(`工程「${processName}」は既に日報で追わない工程です`)
-        setPendingUntracked(null)
-        return
-      }
-      toast.error("日報で追わない工程の設定に失敗しました")
-      console.error(error)
-    }
+  // 行のクリック・Enter で、その工程を下のフォームで編集する（行の中のボタン等の操作は除く。
+  // 入力途中の値は下書きに入っていないので、別の行に切り替えたら捨てる）
+  const handleRowActivate = (e: React.MouseEvent | React.KeyboardEvent, routing: DraftRouting) => {
+    const control = (e.target as HTMLElement).closest(ROW_CLICK_IGNORE_SELECTOR)
+    if (control && control !== e.currentTarget && e.currentTarget.contains(control)) return
+    handleEdit(routing)
   }
 
   return (
@@ -500,25 +449,31 @@ export function ProductRoutingsDialog({
                     <TableHead className="w-14">順序</TableHead>
                     <TableHead>工程名</TableHead>
                     <TableHead>設備グループ</TableHead>
-                    <TableHead className="w-20 text-right">段取り(秒)</TableHead>
-                    <TableHead className="w-24 text-right">単位時間(秒)</TableHead>
+                    <TableHead className="w-24 text-right">段取り</TableHead>
+                    <TableHead className="w-20 text-right">1個あたり</TableHead>
                     <TableHead className="w-12 text-center">確定</TableHead>
-                    <TableHead className="w-20 text-center">日報で追う</TableHead>
-                    <TableHead className="w-20 text-right">
-                      <span className="sr-only">操作</span>
-                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {draftRoutings.map((routing, index) => {
-                    const untracked = !!findUntrackedProcessName(untrackedNames, routing.process_name)
+                    const isEditing = editingId === routing.id
                     return (
                       <TableRow
                         key={routing.id}
+                        tabIndex={0}
+                        aria-selected={isEditing}
+                        aria-label={`${routing.process_name}を編集`}
+                        onClick={(e) => handleRowActivate(e, routing)}
+                        onKeyDown={(e) => {
+                          if (e.key !== "Enter" && e.key !== " ") return
+                          if (e.target !== e.currentTarget) return
+                          e.preventDefault()
+                          handleRowActivate(e, routing)
+                        }}
                         className={cn(
-                          "[&>td]:px-2 [&>td]:py-2",
+                          "cursor-pointer [&>td]:px-2 [&>td]:py-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
                           // 編集中の行（下のフォームで編集している工程）は左端に印を付ける
-                          editingId === routing.id &&
+                          isEditing &&
                             "bg-muted hover:bg-muted [&>td:first-child]:shadow-[inset_3px_0_0_var(--color-primary)]",
                         )}
                       >
@@ -549,9 +504,7 @@ export function ProductRoutingsDialog({
                         </TableCell>
                         <TableCell>
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <span className={cn("break-words", untracked && "text-muted-foreground")}>
-                              {routing.process_name}
-                            </span>
+                            <span className="break-words">{routing.process_name}</span>
                             {routing.id < 0 && (
                               <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-amber-500 text-amber-600 bg-amber-50">
                                 未保存
@@ -562,8 +515,12 @@ export function ProductRoutingsDialog({
                         <TableCell className="break-words">
                           {getEquipmentGroupName(routing.equipment_group_id)}
                         </TableCell>
-                        <TableCell className="text-right tabular-nums">{routing.setup_time_seconds}</TableCell>
-                        <TableCell className="text-right tabular-nums">{routing.unit_time_seconds}</TableCell>
+                        <TableCell className="text-right tabular-nums whitespace-nowrap">
+                          {formatRoutingSeconds(routing.setup_time_seconds)}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums whitespace-nowrap">
+                          {formatRoutingSeconds(routing.unit_time_seconds)}
+                        </TableCell>
                         <TableCell className="text-center">
                           {isAdmin ? (
                             <button
@@ -589,37 +546,6 @@ export function ProductRoutingsDialog({
                               <Lock className="h-3.5 w-3.5 text-muted-foreground" />
                             </div>
                           )}
-                        </TableCell>
-                        <TableCell className="text-center">
-                          {/* 日報で追う（工程名の単位。名前の単位なので未保存の工程でも切り替えられる。Issue #681） */}
-                          <Checkbox
-                            checked={!untracked}
-                            disabled={!canEditUntracked || isUntrackedPending}
-                            onCheckedChange={() => handleUntrackedToggle(routing.process_name)}
-                            aria-label={`「${routing.process_name}」を日報で追う`}
-                          />
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex justify-end gap-1">
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              onClick={() => handleEdit(routing)}
-                              disabled={isPending}
-                              aria-label={`${routing.process_name}を編集`}
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              onClick={() => handleDeleteClick(routing)}
-                              disabled={isPending}
-                              aria-label={`${routing.process_name}を削除`}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
                         </TableCell>
                       </TableRow>
                     )
@@ -691,7 +617,7 @@ export function ProductRoutingsDialog({
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="setup-time" className="whitespace-nowrap">段取り時間 (秒)</Label>
+              <Label htmlFor="setup-time" className="whitespace-nowrap">段取り (秒)</Label>
               <Input
                 id="setup-time"
                 type="number"
@@ -702,7 +628,7 @@ export function ProductRoutingsDialog({
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="unit-time" className="whitespace-nowrap">単位時間 (秒)</Label>
+              <Label htmlFor="unit-time" className="whitespace-nowrap">1個あたり (秒)</Label>
               <Input
                 id="unit-time"
                 type="number"
@@ -731,109 +657,80 @@ export function ProductRoutingsDialog({
                 )}
               </Button>
               {editingId !== null && (
-                <Button variant="outline" onClick={resetForm}>
-                  キャンセル
-                </Button>
+                <>
+                  <Button variant="outline" onClick={resetForm}>
+                    キャンセル
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      const routing = draftRoutings.find((r) => r.id === editingId)
+                      if (routing) handleDeleteClick(routing)
+                    }}
+                    disabled={isPending}
+                    className="text-destructive hover:text-destructive"
+                  >
+                    <Trash2 className="mr-2 h-4 w-4" />
+                    削除
+                  </Button>
+                </>
               )}
             </div>
           </div>
         </section>
 
-        {/* 個数からの目安・日報で追わない工程（表の横幅を削らないよう下に1行で並べる） */}
-        <div className="@container shrink-0">
-          <div className="grid gap-3 @[52rem]:grid-cols-[auto_minmax(0,1fr)]">
-            <section aria-labelledby="estimate-heading" className="rounded-md border px-3 py-2">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <h3 id="estimate-heading" className="text-xs font-semibold">
-                  個数からの目安
-                </h3>
-                <div className="flex items-center gap-1.5">
-                  <Input
-                    type="number"
-                    min="1"
-                    value={estimateQuantity}
-                    onChange={(e) => {
-                      if (e.target.value === "") {
-                        setEstimateQuantity("")
-                      } else {
-                        const n = Number(e.target.value)
-                        if (Number.isFinite(n)) setEstimateQuantity(n)
-                      }
-                    }}
-                    disabled={!routings || routings.length === 0}
-                    aria-label="目安の個数"
-                    className="h-8 w-24 text-sm [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                    placeholder="個数"
-                    onWheel={(e) => e.currentTarget.blur()}
-                    onKeyDown={(e) => {
-                      if (
-                        e.key === "e" || e.key === "E" ||
-                        e.key === "+" || e.key === "-" ||
-                        e.key === "ArrowUp" || e.key === "ArrowDown"
-                      ) {
-                        e.preventDefault()
-                      }
-                    }}
-                  />
-                  <span className="text-sm text-muted-foreground">個で</span>
-                </div>
-                <div className="min-w-[5rem] text-sm font-medium" aria-live="polite">
-                  {!routings || routings.length === 0 ? (
-                    <span className="text-muted-foreground">工程を登録すると計算できます</span>
-                  ) : simulateMutation.isPending ? (
-                    <span className="flex items-center gap-1 text-muted-foreground">
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                      計算中...
-                    </span>
-                  ) : simulateMutation.isError ? (
-                    <span className="text-destructive">計算に失敗しました</span>
-                  ) : estimateDays !== null && estimateQuantity !== "" && estimateQuantity >= 1 ? (
-                    <strong>{estimateDays}日</strong>
-                  ) : null}
-                </div>
-              </div>
-            </section>
-
-            {/* 日報で追わない工程（工程名の単位、全製品共通。Issue #681） */}
-            <section aria-labelledby="untracked-heading" className="rounded-md border px-3 py-2">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <h3 id="untracked-heading" className="text-xs font-semibold whitespace-nowrap">
-                  日報で追わない工程（全製品共通）
-                </h3>
-                {untrackedNames && untrackedNames.length > 0 ? (
-                  <ul className="flex flex-wrap gap-1.5" aria-label="日報で追わない工程">
-                    {untrackedNames.map((item) => (
-                      <li key={item.id}>
-                        <Badge variant="secondary" className="gap-1 pr-1 text-xs font-normal">
-                          {item.process_name}
-                          {canEditUntracked && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPendingUntracked({
-                                  action: "remove",
-                                  processName: item.process_name,
-                                  id: item.id,
-                                })
-                              }
-                              disabled={isUntrackedPending}
-                              aria-label={`${item.process_name}を日報で追う工程に戻す`}
-                              className="rounded-sm hover:text-destructive disabled:opacity-50"
-                            >
-                              <X className="h-3 w-3" />
-                            </button>
-                          )}
-                        </Badge>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-xs text-muted-foreground">設定した工程はありません</p>
-                )}
-              </div>
-            </section>
+        {/* 個数からの目安（表の横幅を削らないよう下に1行で置く） */}
+        <section aria-labelledby="estimate-heading" className="shrink-0 self-start rounded-md border px-3 py-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h3 id="estimate-heading" className="text-xs font-semibold">
+              個数からの目安
+            </h3>
+            <div className="flex items-center gap-1.5">
+              <Input
+                type="number"
+                min="1"
+                value={estimateQuantity}
+                onChange={(e) => {
+                  if (e.target.value === "") {
+                    setEstimateQuantity("")
+                  } else {
+                    const n = Number(e.target.value)
+                    if (Number.isFinite(n)) setEstimateQuantity(n)
+                  }
+                }}
+                disabled={!routings || routings.length === 0}
+                aria-label="目安の個数"
+                className="h-8 w-24 text-sm [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                placeholder="個数"
+                onWheel={(e) => e.currentTarget.blur()}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "e" || e.key === "E" ||
+                    e.key === "+" || e.key === "-" ||
+                    e.key === "ArrowUp" || e.key === "ArrowDown"
+                  ) {
+                    e.preventDefault()
+                  }
+                }}
+              />
+              <span className="text-sm text-muted-foreground">個で</span>
+            </div>
+            <div className="min-w-[5rem] text-sm font-medium" aria-live="polite">
+              {!routings || routings.length === 0 ? (
+                <span className="text-muted-foreground">工程を登録すると計算できます</span>
+              ) : simulateMutation.isPending ? (
+                <span className="flex items-center gap-1 text-muted-foreground">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  計算中...
+                </span>
+              ) : simulateMutation.isError ? (
+                <span className="text-destructive">計算に失敗しました</span>
+              ) : estimateDays !== null && estimateQuantity !== "" && estimateQuantity >= 1 ? (
+                <strong>{estimateDays}日</strong>
+              ) : null}
+            </div>
           </div>
-        </div>
+        </section>
       </DialogContent>
     </Dialog>
 
@@ -867,34 +764,6 @@ export function ProductRoutingsDialog({
         <AlertDialogFooter>
           <AlertDialogCancel>キャンセル</AlertDialogCancel>
           <AlertDialogAction onClick={handleUnconfirmConfirm}>確定を取り消す</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-
-    {/* 日報で追わない工程の設定・解除の確認（Issue #681） */}
-    <AlertDialog
-      open={pendingUntracked !== null}
-      onOpenChange={(next) => {
-        if (!next && !isUntrackedPending) setPendingUntracked(null)
-      }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            {pendingUntracked?.action === "add"
-              ? "日報で追わない工程にしますか？"
-              : "日報で追う工程に戻しますか？"}
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            工程「{pendingUntracked?.processName ?? ""}」。同じ工程名の工程を持つすべての製品に効きます。
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={isUntrackedPending}>キャンセル</AlertDialogCancel>
-          <Button onClick={handleUntrackedConfirm} disabled={isUntrackedPending}>
-            {isUntrackedPending && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
-            {pendingUntracked?.action === "add" ? "日報で追わない" : "日報で追う"}
-          </Button>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

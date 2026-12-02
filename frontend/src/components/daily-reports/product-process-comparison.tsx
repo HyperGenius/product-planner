@@ -426,7 +426,7 @@ export function ProductProcessComparisonPanel({
           onOpenChange={(open) => {
             if (open) return
             setRoutingEdit(null)
-            // ダイアログの中で日報で追わない工程を切り替えても、比較に反映する
+            // ダイアログで保存した工程ルート・確定の切り替えを比較に反映する
             void invalidate()
           }}
         />

@@ -56,11 +56,6 @@ const ROUTINGS = [
   updated_at: "2026-11-01T00:00:00Z",
 }))
 
-const UNTRACKED = [
-  { id: 1, process_name: "最終検査・梱包", created_at: "2026-11-15T00:00:00Z" },
-  { id: 2, process_name: "外観検査", created_at: "2026-11-15T00:00:00Z" },
-]
-
 const isApi = (pathname: string) => (url: URL) => url.port === API_PORT && url.pathname === pathname
 
 async function login(page: Page) {
@@ -78,7 +73,6 @@ async function openDialog(page: Page) {
   )
   await page.route(isApi("/process-routings"), (route) => route.fulfill({ json: ROUTINGS }))
   await page.route(isApi("/equipment-groups"), (route) => route.fulfill({ json: GROUPS }))
-  await page.route(isApi("/untracked-process-names"), (route) => route.fulfill({ json: UNTRACKED }))
   await page.route(isApi("/orders/simulate"), (route) =>
     route.fulfill({
       json: {
@@ -120,7 +114,7 @@ for (const vp of VIEWPORTS) {
       const dialog = await openDialog(page)
       await page.screenshot({ path: `test-results/product-routings-dialog/${vp.label}.png` })
 
-      // 見出しは1行（「設備グループ」「段取り(秒)」等を折り返さない）
+      // 見出しは1行（「設備グループ」「1個あたり」等を折り返さない）
       for (const th of await dialog.locator("thead th").all()) {
         expect((await th.boundingBox())!.height).toBeLessThanOrEqual(44)
       }
@@ -141,9 +135,13 @@ for (const vp of VIEWPORTS) {
 
     test("工程を編集するとき（撮影のみ）", async ({ page }) => {
       const dialog = await openDialog(page)
-      await dialog.getByRole("button", { name: "バリ取り・面取りを編集" }).click()
-      await expect(dialog.getByRole("region", { name: "工程を編集" })).toBeVisible()
+      // 行を押すと表の下のフォームが編集に切り替わり、削除もそこに出る
+      await dialog.getByRole("cell", { name: "バリ取り・面取り", exact: true }).click()
+      const form = dialog.getByRole("region", { name: "工程を編集" })
+      await expect(form.getByLabel("工程名")).toHaveValue("バリ取り・面取り")
+      await expect(form.getByRole("button", { name: "削除" })).toBeVisible()
       await page.mouse.move(0, 0)
+      await page.waitForTimeout(300) // 行のホバーの色（transition）が消えるのを待つ
       await page.screenshot({ path: `test-results/product-routings-dialog/${vp.label}-editing.png` })
     })
   })
