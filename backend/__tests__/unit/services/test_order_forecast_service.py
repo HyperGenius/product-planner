@@ -2,6 +2,7 @@ from datetime import date
 
 import pytest
 from app.services.order_forecast_service import (
+    forecast_delivery_date,
     forecast_period,
     forecast_quantity,
     is_forecast_line,
@@ -105,3 +106,21 @@ class TestForecastQuantity:
     )
     def test_quantity(self, value, expected):
         assert forecast_quantity(value) == expected
+
+
+@pytest.mark.unit
+class TestForecastDeliveryDate:
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            ("2026-12-15", "2026-12-15"),
+            (" 2026-12-15 ", "2026-12-15"),
+            ("2026-02-30", None),
+            ("2026-12", None),
+            ("12/15", None),
+            (None, None),
+            (20261215, None),
+        ],
+    )
+    def test_delivery_date(self, value, expected):
+        assert forecast_delivery_date(value) == expected
