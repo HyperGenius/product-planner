@@ -4,16 +4,38 @@ import type {
   ForecastCertainty,
   ForecastEvent,
   ForecastEventKind,
+  ForecastLinkMethod,
   ForecastListItem,
+  ForecastOrderState,
 } from "@/types/forecast"
 
 /**
- * 内示の画面の表示規則（Issue #728、Epic #721）。
+ * 内示の画面の表示規則（Issue #728 / #730、Epic #721）。
  */
 
 export const FORECAST_CERTAINTY_LABELS: Record<ForecastCertainty, string> = {
   forecast: "内示",
   forecast_tentative: "内々示",
+}
+
+/** 受注済みの状態。未受注は一覧で印を出さない */
+export const FORECAST_ORDER_STATE_LABELS: Record<ForecastOrderState, string> = {
+  none: "未受注",
+  partial: "一部受注",
+  ordered: "受注済み",
+}
+
+export const FORECAST_LINK_METHOD_LABELS: Record<ForecastLinkMethod, string> = {
+  auto: "自動",
+  manual: "手で結び付け",
+  created_from_forecast: "内示から作成",
+}
+
+/** 結び付けを外した理由（履歴の after.reason） */
+const UNLINK_REASON_LABELS: Record<string, string> = {
+  manual: "手で解除",
+  order_changed: "受注の変更",
+  replaced: "別の内示から作成",
 }
 
 /** 一覧の表示の切り替え */
@@ -60,7 +82,7 @@ export function formatForecastDate(value: string | null | undefined): string {
   return value ? format(parseISO(value), "M月d日") : "－"
 }
 
-/** 内示から受注の作成を開く URL（作ったら内示の一覧へ戻る） */
+/** 内示から受注の作成を開く URL（作った受注を内示に結び付け、内示の一覧へ戻る） */
 export function newOrderHrefForForecast(item: ForecastListItem): string {
   return buildNewOrderHref({
     customerId: item.customer_id,
@@ -68,7 +90,13 @@ export function newOrderHrefForForecast(item: ForecastListItem): string {
     quantity: item.quantity,
     desiredDeadline: item.desired_deadline,
     returnTo: "/orders/forecasts",
+    forecastId: item.id,
   })
+}
+
+/** 受注の表示（注文番号が無ければ ID） */
+export function forecastOrderLabel(order: { order_id: number; order_no?: string | null }): string {
+  return order.order_no ?? `#${order.order_id}`
 }
 
 export const FORECAST_EVENT_LABELS: Record<ForecastEventKind, string> = {
@@ -105,6 +133,9 @@ function formatValue(key: string, value: unknown): string {
 export function describeForecastEventValues(event: ForecastEvent): string[] {
   const before = event.before ?? {}
   const after = event.after ?? {}
+  if (event.kind === "linked" || event.kind === "unlinked") {
+    return describeLinkEvent(event, before, after)
+  }
   return Object.keys(VALUE_LABELS).flatMap((key) => {
     if (!(key in after)) return []
     const label = VALUE_LABELS[key]
@@ -112,4 +143,25 @@ export function describeForecastEventValues(event: ForecastEvent): string[] {
     if (before[key] === after[key]) return []
     return [`${label} ${formatValue(key, before[key])} → ${formatValue(key, after[key])}`]
   })
+}
+
+/** 結び付け・外しの履歴（「受注 R-5（自動）」）。before / after は外部入力なので形を確かめて読む */
+function describeLinkEvent(
+  event: ForecastEvent,
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+): string[] {
+  const orderId = event.kind === "linked" ? after.order_id : before.order_id
+  if (typeof orderId !== "number") return []
+  const order = `受注 ${forecastOrderLabel({ order_id: orderId, order_no: event.order_no })}`
+  if (event.kind === "linked") {
+    const method = after.method
+    const label =
+      method === "auto" || method === "manual" || method === "created_from_forecast"
+        ? FORECAST_LINK_METHOD_LABELS[method]
+        : null
+    return [label ? `${order}（${label}）` : order]
+  }
+  const reason = typeof after.reason === "string" ? UNLINK_REASON_LABELS[after.reason] : undefined
+  return [reason ? `${order}（${reason}）` : order]
 }

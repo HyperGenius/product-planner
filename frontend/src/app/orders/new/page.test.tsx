@@ -215,6 +215,56 @@ describe("NewOrderPage クエリの初期値と戻り先", () => {
     await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/orders"))
   })
 
+  it("内示から開いたときは、作った受注をその内示に結び付けてから戻る（Issue #730）", async () => {
+    searchParams = new URLSearchParams({
+      customer_id: "1",
+      product_id: "1",
+      quantity: "120",
+      return_to: "/orders/forecasts",
+      forecast_id: "12",
+    })
+    captureDraftPost()
+    let linked: unknown = null
+    server.use(
+      http.post(`${API_BASE}/forecasts/12/links`, async ({ request }) => {
+        linked = await request.json()
+        return HttpResponse.json({ id: 12 })
+      }),
+    )
+    const user = userEvent.setup()
+    render(<NewOrderPage />)
+
+    await screen.findByText("P-001 - テスト製品A")
+    await user.click(screen.getByRole("button", { name: /シミュレーション実行/ }))
+    await user.click(await screen.findByRole("button", { name: /下書きで保存する/ }))
+
+    await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/orders/forecasts"))
+    expect(linked).toEqual({ order_id: 99, method: "created_from_forecast" })
+  })
+
+  it("内示への結び付けに失敗しても、作った受注はそのままで戻る", async () => {
+    searchParams = new URLSearchParams({
+      product_id: "1",
+      quantity: "5",
+      return_to: "/orders/forecasts",
+      forecast_id: "12",
+    })
+    captureDraftPost()
+    server.use(
+      http.post(`${API_BASE}/forecasts/12/links`, () =>
+        HttpResponse.json({ detail: "Not found" }, { status: 404 }),
+      ),
+    )
+    const user = userEvent.setup()
+    render(<NewOrderPage />)
+
+    await screen.findByText("P-001 - テスト製品A")
+    await user.click(screen.getByRole("button", { name: /シミュレーション実行/ }))
+    await user.click(await screen.findByRole("button", { name: /下書きで保存する/ }))
+
+    await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/orders/forecasts"))
+  })
+
   it("修理等のフォームには初期値を渡さない", async () => {
     searchParams = new URLSearchParams({ customer_id: "1", quantity: "120" })
     const user = userEvent.setup()

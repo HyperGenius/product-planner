@@ -43,6 +43,7 @@ import {
   useConfirmOrder,
   useCreateEmailOrderIntake,
 } from "@/hooks/use-orders"
+import { useLinkForecastOrder } from "@/hooks/use-forecasts"
 import { useProducts } from "@/hooks/use-products"
 import { useCustomers } from "@/hooks/use-customers"
 import { useCurrentMember } from "@/hooks/use-tenant-members"
@@ -115,6 +116,7 @@ export default function NewOrderPage() {
   const createMutation = useCreateOrder()
   const confirmMutation = useConfirmOrder()
   const emailIntakeMutation = useCreateEmailOrderIntake()
+  const linkForecastMutation = useLinkForecastOrder()
   const { data: products } = useProducts()
   const { data: customers } = useCustomers()
   const { data: currentMember } = useCurrentMember()
@@ -179,6 +181,24 @@ export default function NewOrderPage() {
     }
   }
 
+  /**
+   * 内示の「受注にする」から開いたときは、作った受注をその内示に結び付ける（Issue #730）。
+   * 受注は作成済みなので、結び付けに失敗しても作成は取り消さずに知らせる
+   */
+  const linkCreatedOrderToForecast = async (orderId: number) => {
+    if (prefill.forecastId === null) return
+    try {
+      await linkForecastMutation.mutateAsync({
+        id: prefill.forecastId,
+        orderId,
+        method: "created_from_forecast",
+      })
+    } catch (error) {
+      console.error("Link order to forecast error:", error)
+      toast.error("受注は作成しましたが、内示に結び付けられませんでした")
+    }
+  }
+
   const handleSaveAsDraft = async () => {
     const productIdNum = parseInt(productId)
     const quantityNum = parseInt(quantity)
@@ -194,7 +214,7 @@ export default function NewOrderPage() {
     }
 
     try {
-      await createMutation.mutateAsync({
+      const createdOrder = await createMutation.mutateAsync({
         order_no: orderNo || undefined,
         product_id: productIdNum,
         customer_id: customerId ? parseInt(customerId) : undefined,
@@ -202,6 +222,7 @@ export default function NewOrderPage() {
         desired_deadline: desiredDeadline || undefined,
         scheduling_start_date: schedulingStartDate || undefined,
       })
+      await linkCreatedOrderToForecast(createdOrder.id)
       setNoRoutingDialogOpen(false)
       toast.success("下書き保存しました。工程登録後に専門家キューから確定できます")
       router.push(returnPath)
@@ -249,6 +270,7 @@ export default function NewOrderPage() {
         desired_deadline: desiredDeadline || undefined,
         scheduling_start_date: schedulingStartDate || undefined,
       })
+      await linkCreatedOrderToForecast(createdOrder.id)
 
       await confirmMutation.mutateAsync(createdOrder.id)
 

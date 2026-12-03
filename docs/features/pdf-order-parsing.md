@@ -687,7 +687,7 @@ CHECK 制約・型定義・RPC の変更は無い。
 ### 内示（`forecasts`）への反映（Issue #726、Epic #721）
 
 注文書ごとの明細（`order_forecasts`）は証跡として残し、注文書をまたいだ1件の「内示」（`forecasts`）へ反映する。
-画面（一覧・手での変更・受注にする）は [forecasts.md](forecasts.md)（#728）。受注との結び付けは Epic #721 の後続の Issue。
+画面（一覧・手での変更・受注にする）は [forecasts.md](forecasts.md)（#728）。受注との結び付け（受注・内示のトリガー）は [forecasts.md の「受注との結び付け」](forecasts.md#受注との結び付けissue-730)（#730）。
 
 **単位**（`forecast_dedupe_key()`、`forecasts.dedupe_key` に保存。`(tenant_id, dedupe_key)` UNIQUE）
 

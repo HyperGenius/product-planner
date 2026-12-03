@@ -6,14 +6,17 @@ import { useCurrentMember } from "@/hooks/use-tenant-members"
 import {
   FORECAST_EDITOR_ROLES,
   type ForecastDetail,
+  type ForecastLinkMethod,
   type ForecastListItem,
   type ForecastUpdate,
 } from "@/types/forecast"
 
 /**
- * 内示のフック（Issue #728、Epic #721）。
+ * 内示のフック（Issue #728 / #730、Epic #721）。
  *
- * 内示は取り込み（cron）が注文書から作り・更新する。画面からは数量・希望納期を直す・取り消す・解除するだけ。
+ * 内示は取り込み（cron）が注文書から作り・更新する。画面からは数量・希望納期を直す・取り消す・解除する・
+ * 受注を結び付ける・外す。受注との自動の結び付けは受注の作成・変更で決まるので、受注を変えるミューテーションも
+ * このキーを無効化する（`invalidateOrdersAndShipments()`）
  */
 export const FORECASTS_QUERY_KEY = ["forecasts"]
 
@@ -68,5 +71,31 @@ export function useSetForecastCanceled() {
     apiClient<ForecastDetail>(`/forecasts/${id}/${canceled ? "cancel" : "reopen"}`, {
       method: "POST",
     }),
+  )
+}
+
+/** 受注を内示に結び付ける（「受注にする」で作った受注は method: "created_from_forecast"） */
+export function useLinkForecastOrder() {
+  return useForecastMutation(
+    ({
+      id,
+      orderId,
+      method = "manual",
+    }: {
+      id: number
+      orderId: number
+      method?: Exclude<ForecastLinkMethod, "auto">
+    }) =>
+      apiClient<ForecastDetail>(`/forecasts/${id}/links`, {
+        method: "POST",
+        body: JSON.stringify({ order_id: orderId, method }),
+      }),
+  )
+}
+
+/** 受注との結び付けを外す（手で外した組み合わせは自動で結び付け直さない） */
+export function useUnlinkForecastOrder() {
+  return useForecastMutation(({ id, orderId }: { id: number; orderId: number }) =>
+    apiClient<ForecastDetail>(`/forecasts/${id}/links/${orderId}`, { method: "DELETE" }),
   )
 }

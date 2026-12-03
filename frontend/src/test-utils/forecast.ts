@@ -3,7 +3,7 @@ import { server } from "@/test-utils/msw/server"
 import { API_BASE } from "@/test-utils/msw/handlers"
 import type { ForecastDetail, ForecastListItem } from "@/types/forecast"
 
-/** 内示の画面のテストのフィクスチャ（Issue #728） */
+/** 内示の画面のテストのフィクスチャ（Issue #728 / #730） */
 export function makeForecast(overrides: Partial<ForecastListItem> = {}): ForecastListItem {
   return {
     id: 1,
@@ -23,12 +23,21 @@ export function makeForecast(overrides: Partial<ForecastListItem> = {}): Forecas
     source_received_at: "2026-11-01T00:00:00+00:00",
     pending_document: null,
     is_past: false,
+    ordered_quantity: 0,
+    order_state: "none",
     ...overrides,
   }
 }
 
 export function makeForecastDetail(overrides: Partial<ForecastDetail> = {}): ForecastDetail {
-  return { ...makeForecast(), documents: [], events: [], ...overrides }
+  return {
+    ...makeForecast(),
+    documents: [],
+    events: [],
+    links: [],
+    candidate_orders: [],
+    ...overrides,
+  }
 }
 
 export function mockForecasts(items: ForecastListItem[]): void {

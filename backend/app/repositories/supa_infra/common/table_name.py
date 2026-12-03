@@ -25,6 +25,7 @@ class SupabaseTableName(Enum):
     # 内示と履歴（Issue #726）
     FORECASTS = "forecasts"
     FORECAST_EVENTS = "forecast_events"
+    FORECAST_ORDER_LINKS = "forecast_order_links"
     ORDER_DELIVERY_REQUESTS = "order_delivery_requests"
     ORDER_APPROVAL_LOG = "order_approval_log"
     ORDER_SCHEDULING_START_BACKDATE_LOG = "order_scheduling_start_backdate_log"

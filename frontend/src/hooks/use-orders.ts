@@ -1,6 +1,7 @@
 "use client"
 
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { FORECASTS_QUERY_KEY } from "@/hooks/use-forecasts"
 import { SHIPMENTS_QUERY_KEY } from "@/hooks/use-shipments"
 import { ApiError, apiClient } from "@/lib/api-client"
 import { createClient } from "@/utils/supabase/client"
@@ -36,6 +37,8 @@ const ORDERS_QUERY_KEY = ["orders"]
 function invalidateOrdersAndShipments(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ORDERS_QUERY_KEY })
   queryClient.invalidateQueries({ queryKey: SHIPMENTS_QUERY_KEY })
+  // 内示の受注済み数量は結び付けた受注から都度求め、結び付けは受注の作成・変更で決まる（Issue #730）
+  queryClient.invalidateQueries({ queryKey: FORECASTS_QUERY_KEY })
 }
 
 /**

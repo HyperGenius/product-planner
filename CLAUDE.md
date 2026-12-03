@@ -427,6 +427,13 @@ cd backend && ruff check . && mypy .
     UPDATE・INSERT のポリシーを足さない（直接書けると履歴が残らず、`manually_edited_at` を立てずに直すと次の注文書で戻る）。直せるロールは
     Backend `FORECAST_EDITOR_ROLES`・RPC `require_forecast_editor()`・Frontend `FORECAST_EDITOR_ROLES` の3か所を揃える。「受注にする」は
     `buildNewOrderHref()`（戻り先 `/orders/forecasts`）。詳細は [docs/features/forecasts.md](docs/features/forecasts.md)
+  - **受注との結び付け（Issue #730）**: `forecast_order_links` は受注・内示の**トリガー**（`forecast_auto_link_order()` / `forecast_auto_link_forecast()`）が
+    自動で書くので、受注を作る・変える経路（RPC を含む）を足しても結び付けの呼び出しは要らない。判定に効く `orders` の列（顧客・製品・希望納期・種別・確度・
+    取り消し）を足す・変えるときはトリガーの `UPDATE OF` と `WHEN` を合わせる（cron の `confirmed ⇄ in_progress` で動かさないため状態は取り消しの出入りだけ見る）。
+    受注1件は内示1件まで（外した行を除く部分 UNIQUE。並行した判定は `ON CONFLICT DO NOTHING`）、外した結び付けは行を消さず `unlink_reason` を残し、
+    手で外した組み合わせ（`manual`）は自動で結び付け直さない。受注済み数量・状態は保存せず API で求める（`ordered_summary()`）。受注を変える
+    ミューテーションは `invalidateOrdersAndShipments()` で `["forecasts"]` も無効化する。手での結び付けは SECURITY DEFINER の RPC
+    `link_forecast_order` / `unlink_forecast_order` だけ（P0001 → 409）
   - **抽出の `max_tokens` は思考も含む**: 抽出のモデル（Claude Sonnet 5 等）は `thinking` を省略すると adaptive で思考し、
     思考のトークンも `max_tokens` に数えられる。スキーマの項目や指示を足すと思考が増え、4096 では JSON が1文字も出ずに
     空の結果（＝「明細なし」）になった。上限は `EXTRACTION_MAX_TOKENS`（16000）にそろえ、`stop_reason` が `max_tokens` /

@@ -4,7 +4,10 @@ from typing import Any
 import pytest
 from app.services.forecast_service import (
     is_past_forecast,
+    order_in_forecast_period,
+    ordered_summary,
     pending_document_value,
+    rank_candidate_orders,
     summarize_documents,
 )
 
@@ -138,3 +141,83 @@ class TestIsPastForecast:
         assert (
             is_past_forecast({"period_end": period_end}, date(2026, 12, 3)) is expected
         )
+
+
+@pytest.mark.unit
+class TestOrderedSummary:
+    """受注済み数量・状態（Issue #730）。"""
+
+    def test_no_linked_order_is_none(self):
+        assert ordered_summary(36000, []) == (0, "none")
+
+    def test_partial_and_ordered(self):
+        weekly = [
+            {"status": "confirmed", "quantity": 9000},
+            {"status": "draft", "quantity": 9000},
+        ]
+        assert ordered_summary(36000, weekly) == (18000, "partial")
+        assert ordered_summary(18000, weekly) == (18000, "ordered")
+        assert ordered_summary(10000, weekly) == (18000, "ordered")
+
+    def test_canceled_orders_are_not_counted(self):
+        orders = [
+            {"status": "canceled", "quantity": 36000},
+            {"status": "shipped", "quantity": 1000},
+        ]
+        assert ordered_summary(36000, orders) == (1000, "partial")
+        assert ordered_summary(36000, orders[:1]) == (0, "none")
+
+    @pytest.mark.parametrize("quantity", [None, 0])
+    def test_unknown_quantity_is_ordered_when_linked(self, quantity):
+        assert ordered_summary(
+            quantity, [{"status": "confirmed", "quantity": None}]
+        ) == (
+            0,
+            "ordered",
+        )
+
+
+_QUARTER: dict[str, Any] = {"period_start": "2027-01-01", "period_end": "2027-03-01"}
+
+
+@pytest.mark.unit
+class TestCandidateOrders:
+    @pytest.mark.parametrize(
+        ("deadline", "expected"),
+        [
+            ("2026-12-31", False),
+            ("2027-01-01", True),
+            ("2027-03-31", True),
+            ("2027-04-01", False),
+            (None, False),
+        ],
+    )
+    def test_in_period_by_month_of_deadline(self, deadline, expected):
+        assert (
+            order_in_forecast_period(_QUARTER, {"deadline_date": deadline}) is expected
+        )
+
+    def test_unknown_period_is_not_in_period(self):
+        forecast = {"period_start": None, "period_end": None}
+        assert (
+            order_in_forecast_period(forecast, {"deadline_date": "2027-01-10"}) is False
+        )
+
+    def test_orders_in_period_come_first_then_by_deadline(self):
+        orders: list[dict[str, Any]] = [
+            {"id": 1, "deadline_date": "2027-05-01"},
+            {"id": 2, "deadline_date": None},
+            {"id": 3, "deadline_date": "2027-02-14"},
+            {"id": 4, "deadline_date": "2027-01-10"},
+            {"id": 5, "deadline_date": "2026-11-01"},
+        ]
+
+        ranked = rank_candidate_orders(_QUARTER, orders)
+
+        assert [(o["id"], o["in_period"]) for o in ranked] == [
+            (4, True),
+            (3, True),
+            (5, False),
+            (1, False),
+            (2, False),
+        ]
