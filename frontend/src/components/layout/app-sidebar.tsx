@@ -25,6 +25,7 @@ import {
   BellRing,
   FileUp,
   Link2,
+  CalendarClock,
 } from "lucide-react"
 
 import {
@@ -134,6 +135,12 @@ const menuItems: MenuItem[] = [
         url: "/orders/delivery-requests",
         icon: BellRing,
         badge: { key: "delivery_requests", roles: ["president", "order_handler"] },
+      },
+      {
+        // 注文書の内示・内々示（Issue #728、Epic #721）。見るのは全員、直せるのは事務担当者
+        title: "内示",
+        url: "/orders/forecasts",
+        icon: CalendarClock,
       },
       {
         title: "受信メール処理結果",
