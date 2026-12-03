@@ -687,7 +687,7 @@ CHECK 制約・型定義・RPC の変更は無い。
 ### 内示（`forecasts`）への反映（Issue #726、Epic #721）
 
 注文書ごとの明細（`order_forecasts`）は証跡として残し、注文書をまたいだ1件の「内示」（`forecasts`）へ反映する。
-画面（一覧・手での変更・受注にする）と受注との結び付けは Epic #721 の後続の Issue。
+画面（一覧・手での変更・受注にする）は [forecasts.md](forecasts.md)（#728）。受注との結び付けは Epic #721 の後続の Issue。
 
 **単位**（`forecast_dedupe_key()`、`forecasts.dedupe_key` に保存。`(tenant_id, dedupe_key)` UNIQUE）
 
@@ -716,8 +716,8 @@ CHECK 制約・型定義・RPC の変更は無い。
 - マイグレーション（`20261113000000_add_forecasts.sql`）で既存の `order_forecasts` を受信日時の順に反映した
 
 **`forecast_events`**（追記のみ）: `created_from_document` / `updated_from_document` / `document_not_applied` を取り込みが書く。
-`manually_updated` / `linked` / `unlinked` / `canceled` / `reopened` は画面・結び付けの Issue で書く。
-`forecasts` / `forecast_events` とも RLS は SELECT ポリシー（`is_tenant_member`）のみ（手での変更のポリシーは画面の Issue で足す）。
+`manually_updated` / `canceled` / `reopened` は画面の RPC（#728）、`linked` / `unlinked` は結び付けの Issue で書く。
+`forecasts` / `forecast_events` とも RLS は SELECT ポリシー（`is_tenant_member`）のみで、画面からの書き込みも SECURITY DEFINER の RPC だけ（[forecasts.md](forecasts.md#db20261114000000_add_forecast_manual_editssql)）。
 
 **この顧客の注文書の読み方**（顧客ごとの抽出指示 #602 で指示する）: 当月の週ごとの行は、赤字（内示からの変更数量）・黒字の
 区別なくすべて確定。当月の合計欄は読まない（明細として拾うと当月分が二重に起票される。合計欄は週の行の合計と合わないことがあり、

@@ -42,6 +42,7 @@ from app.routers.master import (
 )
 from app.routers.tenant import internal_sender_router, member_router
 from app.routers.transaction import (
+    forecasts_router,
     orders_router,
     production_schedules_router,
     shipment_files_router,
@@ -108,6 +109,7 @@ app.include_router(daily_reports_router)
 app.include_router(shipment_files_agent_router)
 app.include_router(shipment_files_router)
 app.include_router(shipments_router)
+app.include_router(forecasts_router)
 
 
 @app.get("/health")

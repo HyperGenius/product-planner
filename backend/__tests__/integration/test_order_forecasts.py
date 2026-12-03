@@ -52,8 +52,9 @@ def forecast_fixture(admin_db, auth_user_id):
         )[0]["id"]
         for key in ("own", "other")
     }
+    # 内示を直せるロール（Issue #728）
     admin_db.table("organization_members").insert(
-        {"user_id": auth_user_id, "tenant_id": tenants["own"]}
+        {"user_id": auth_user_id, "tenant_id": tenants["own"], "role": "order_handler"}
     ).execute()
     customer_id = _rows(
         admin_db.table("customers")
@@ -699,3 +700,212 @@ class TestForecastsRls:
                 "reflect_order_forecasts",
                 {"p_tenant_id": own, "p_attachment_id": row["id"]},
             ).execute()
+
+
+@pytest.mark.integration
+class TestForecastManualEdits:
+    """内示を画面から直す・取り消す RPC（Issue #728）。ユーザー JWT で呼ぶ。"""
+
+    def _forecast(self, admin_db, forecast_fixture, received_at: str) -> dict[str, Any]:
+        row = forecast_fixture["staging"](received_at=received_at)
+        _process_line_items(admin_db, row, [_NEXT_MONTH], None, None)
+        return _reflected(admin_db, forecast_fixture["tenants"]["own"])[0]
+
+    def test_manual_values_are_kept_and_next_document_is_shown(
+        self, real_supabase_client, admin_db, auth_user_id, forecast_fixture
+    ):
+        from app.routers.transaction.forecasts import _get_detail, list_forecasts
+
+        own = forecast_fixture["tenants"]["own"]
+        forecast = self._forecast(
+            admin_db, forecast_fixture, "2026-10-01T00:00:00+00:00"
+        )
+
+        updated = _rows(
+            real_supabase_client.rpc(
+                "update_forecast_values",
+                {
+                    "p_tenant_id": own,
+                    "p_forecast_id": forecast["id"],
+                    "p_quantity": 30000,
+                    "p_desired_deadline": "2026-11-20",
+                },
+            ).execute()
+        )
+        assert (updated[0]["quantity"], updated[0]["desired_deadline"]) == (
+            30000,
+            "2026-11-20",
+        )
+        assert updated[0]["manually_edited_by"] == auth_user_id
+
+        later = forecast_fixture["staging"](received_at="2099-01-01T00:00:00+00:00")
+        _process_line_items(
+            admin_db, later, [{**_NEXT_MONTH, "quantity": 32000}], None, None
+        )
+
+        [kept] = _reflected(admin_db, own)
+        assert kept["quantity"] == 30000
+
+        # ルーターの読み出し（列名・埋め込み）を実 DB で確かめる
+        [item] = list_forecasts(tenant_id=own, client=real_supabase_client)
+        assert item["customer_name"] == "integration forecast customer"
+        assert item["pending_document"]["quantity"] == 32000
+        detail = _get_detail(real_supabase_client, own, forecast["id"])
+        assert [e["kind"] for e in detail["events"]] == [
+            "document_not_applied",
+            "manually_updated",
+            "created_from_document",
+        ]
+        assert detail["events"][1]["by_user"] is True
+        assert detail["events"][1]["before"] == {
+            "quantity": 36000,
+            "desired_deadline": None,
+        }
+        assert [d["attachment_id"] for d in detail["documents"]] == [
+            later["id"],
+            forecast["source_attachment_id"],
+        ]
+
+    def test_same_values_do_not_mark_as_edited(
+        self, real_supabase_client, admin_db, forecast_fixture
+    ):
+        forecast = self._forecast(
+            admin_db, forecast_fixture, "2026-10-01T00:00:00+00:00"
+        )
+
+        real_supabase_client.rpc(
+            "update_forecast_values",
+            {
+                "p_tenant_id": forecast_fixture["tenants"]["own"],
+                "p_forecast_id": forecast["id"],
+                "p_quantity": 36000,
+                "p_desired_deadline": None,
+            },
+        ).execute()
+
+        assert [e["kind"] for e in _events(admin_db, forecast["id"])] == [
+            "created_from_document"
+        ]
+
+    def test_cancel_and_reopen(self, real_supabase_client, admin_db, forecast_fixture):
+        forecast = self._forecast(
+            admin_db, forecast_fixture, "2026-10-01T00:00:00+00:00"
+        )
+
+        for new_status in ("canceled", "canceled", "open"):
+            real_supabase_client.rpc(
+                "set_forecast_status",
+                {
+                    "p_tenant_id": forecast_fixture["tenants"]["own"],
+                    "p_forecast_id": forecast["id"],
+                    "p_status": new_status,
+                },
+            ).execute()
+
+        events = _events(admin_db, forecast["id"])
+        assert [e["kind"] for e in events] == [
+            "created_from_document",
+            "canceled",
+            "reopened",
+        ]
+        # 取り消し・解除は手直しではない（解除すれば次の注文書から反映する）
+        [reopened] = _reflected(admin_db, forecast_fixture["tenants"]["own"])
+        assert reopened["status"] == "open"
+        manual = _rows(
+            admin_db.table("forecasts")
+            .select("manually_edited_at")
+            .eq("id", forecast["id"])
+            .execute()
+        )
+        assert manual == [{"manually_edited_at": None}]
+
+    def test_other_tenant_forecast_is_not_found(
+        self, real_supabase_client, admin_db, forecast_fixture
+    ):
+        other = forecast_fixture["tenants"]["other"]
+        row = forecast_fixture["staging"]("other")
+        _replace(
+            admin_db,
+            other,
+            row["id"],
+            [
+                {
+                    "line_index": 0,
+                    "extracted_product_name": "P",
+                    "quantity": 1,
+                    "certainty": "forecast",
+                }
+            ],
+        )
+        [forecast] = _reflected(admin_db, other)
+
+        own = forecast_fixture["tenants"]["own"]
+        calls = (
+            ("update_forecast_values", {"p_quantity": 0, "p_desired_deadline": None}),
+            ("set_forecast_status", {"p_status": "canceled"}),
+        )
+        for name, params in calls:
+            # 所属するテナントを渡しても、別テナントの内示は見つからない
+            with pytest.raises(APIError) as exc:
+                real_supabase_client.rpc(
+                    name,
+                    {"p_tenant_id": own, "p_forecast_id": forecast["id"], **params},
+                ).execute()
+            assert exc.value.code == "P0002"
+            # 所属しないテナントはロールが無い
+            with pytest.raises(APIError) as exc:
+                real_supabase_client.rpc(
+                    name,
+                    {"p_tenant_id": other, "p_forecast_id": forecast["id"], **params},
+                ).execute()
+            assert exc.value.code == "42501"
+        assert _reflected(admin_db, other)[0]["quantity"] == 1
+
+    def test_role_without_permission_cannot_change(
+        self, real_supabase_client, admin_db, auth_user_id, forecast_fixture
+    ):
+        own = forecast_fixture["tenants"]["own"]
+        forecast = self._forecast(
+            admin_db, forecast_fixture, "2026-10-01T00:00:00+00:00"
+        )
+        admin_db.table("organization_members").update({"role": "iso_officer"}).eq(
+            "user_id", auth_user_id
+        ).eq("tenant_id", own).execute()
+
+        with pytest.raises(APIError) as exc:
+            real_supabase_client.rpc(
+                "set_forecast_status",
+                {
+                    "p_tenant_id": own,
+                    "p_forecast_id": forecast["id"],
+                    "p_status": "canceled",
+                },
+            ).execute()
+        assert exc.value.code == "42501"
+
+    def test_user_cannot_write_directly(
+        self, real_supabase_client, admin_db, auth_user_id, forecast_fixture
+    ):
+        """履歴を残さずに値を変えられないよう、書き込みは RPC だけにする。"""
+        own = forecast_fixture["tenants"]["own"]
+        forecast = self._forecast(
+            admin_db, forecast_fixture, "2026-10-01T00:00:00+00:00"
+        )
+
+        updated = _rows(
+            real_supabase_client.table("forecasts")
+            .update({"quantity": 1})
+            .eq("id", forecast["id"])
+            .execute()
+        )
+        assert updated == []
+        with pytest.raises(APIError):
+            real_supabase_client.table("forecast_events").insert(
+                {
+                    "tenant_id": own,
+                    "forecast_id": forecast["id"],
+                    "kind": "manually_updated",
+                    "actor_id": auth_user_id,
+                }
+            ).execute()
+        assert _reflected(admin_db, own)[0]["quantity"] == 36000

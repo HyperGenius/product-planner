@@ -11,6 +11,8 @@ import { format, isValid, parse } from "date-fns"
 /** 作成後に戻れる画面（パス → 戻るリンクの文言） */
 export const NEW_ORDER_RETURN_PATHS = {
   "/orders/shipping/register": "③ 受注を起票する",
+  // 内示から受注にする（Issue #728）
+  "/orders/forecasts": "内示",
 } as const
 
 export type NewOrderReturnPath = keyof typeof NEW_ORDER_RETURN_PATHS

@@ -422,6 +422,11 @@ cd backend && ruff check . && mypy .
     取り消した内示は注文書で更新しない**（`document_not_applied` の履歴だけ残す）ので、内示を書き換える画面の API は必ず `manually_edited_at` を立てる。
     受信が古い注文書は `source_received_at` で弾く。判定は行ロックの後に読むため Python に移さない。詳細は
     [docs/features/pdf-order-parsing.md](docs/features/pdf-order-parsing.md#内示forecastsへの反映issue-726epic-721)
+  - **内示の画面（Issue #728）**: `/orders/forecasts`（一覧）・`/[id]`（詳細）、API `routers/transaction/forecasts.py`。画面からの書き込みは
+    SECURITY DEFINER の RPC（`update_forecast_values` / `set_forecast_status`、`p_tenant_id` 必須）だけで、`forecasts` / `forecast_events` に
+    UPDATE・INSERT のポリシーを足さない（直接書けると履歴が残らず、`manually_edited_at` を立てずに直すと次の注文書で戻る）。直せるロールは
+    Backend `FORECAST_EDITOR_ROLES`・RPC `require_forecast_editor()`・Frontend `FORECAST_EDITOR_ROLES` の3か所を揃える。「受注にする」は
+    `buildNewOrderHref()`（戻り先 `/orders/forecasts`）。詳細は [docs/features/forecasts.md](docs/features/forecasts.md)
   - **抽出の `max_tokens` は思考も含む**: 抽出のモデル（Claude Sonnet 5 等）は `thinking` を省略すると adaptive で思考し、
     思考のトークンも `max_tokens` に数えられる。スキーマの項目や指示を足すと思考が増え、4096 では JSON が1文字も出ずに
     空の結果（＝「明細なし」）になった。上限は `EXTRACTION_MAX_TOKENS`（16000）にそろえ、`stop_reason` が `max_tokens` /
