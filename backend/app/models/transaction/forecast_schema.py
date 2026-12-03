@@ -1,4 +1,4 @@
-"""内示（forecasts、Issue #726 / #728）のスキーマ。日付は "YYYY-MM-DD"、日時は ISO 8601 の文字列。"""
+"""内示（forecasts、Issue #726 / #728 / #730）のスキーマ。日付は "YYYY-MM-DD"、日時は ISO 8601 の文字列。"""
 
 from datetime import date
 from typing import Any, Literal
@@ -17,6 +17,10 @@ ForecastEventKind = Literal[
     "canceled",
     "reopened",
 ]
+# 受注済みの状態（保存せず、結び付けた受注から求める。Issue #730）
+ForecastOrderState = Literal["none", "partial", "ordered"]
+# auto: 自動 / manual: 手で / created_from_forecast: 内示の「受注にする」で作った受注
+ForecastLinkMethod = Literal["auto", "manual", "created_from_forecast"]
 
 
 class ForecastPendingDocument(BaseModel):
@@ -48,6 +52,9 @@ class ForecastListItem(BaseModel):
     pending_document: ForecastPendingDocument | None = None
     # 期間の最後の月が今月より前（JST）
     is_past: bool
+    # 結び付けた受注（取り消したものを除く）の数量の合計と状態（Issue #730）
+    ordered_quantity: int
+    order_state: ForecastOrderState
 
 
 class ForecastDocument(BaseModel):
@@ -71,11 +78,41 @@ class ForecastEvent(BaseModel):
     # 手で操作したか（取り込みは False）
     by_user: bool
     created_at: str
+    # 結び付け・外しの履歴の受注の注文番号（Issue #730。他の履歴は None）
+    order_no: str | None = None
+
+
+class ForecastLinkedOrder(BaseModel):
+    """内示に結び付けた受注（Issue #730）。"""
+
+    order_id: int
+    order_no: str | None = None
+    status: str
+    quantity: int | None = None
+    desired_deadline: str | None = None
+    method: ForecastLinkMethod
+    # 自動の判定に使った規則（手のときは None）
+    rule: str | None = None
+    linked_at: str
+
+
+class ForecastCandidateOrder(BaseModel):
+    """結び付けの候補の受注（同じ顧客・製品で、どの内示にも結び付いていない。Issue #730）。"""
+
+    order_id: int
+    order_no: str | None = None
+    status: str
+    quantity: int | None = None
+    desired_deadline: str | None = None
+    # 希望納期の月が内示の期間に入る（自動の結び付けの条件に合う）
+    in_period: bool
 
 
 class ForecastDetail(ForecastListItem):
     documents: list[ForecastDocument]
     events: list[ForecastEvent]
+    links: list[ForecastLinkedOrder]
+    candidate_orders: list[ForecastCandidateOrder]
 
 
 class ForecastUpdate(BaseModel):
@@ -83,3 +120,10 @@ class ForecastUpdate(BaseModel):
 
     quantity: int | None = Field(..., ge=0, le=2_147_483_647)
     desired_deadline: date | None = Field(...)
+
+
+class ForecastLinkCreate(BaseModel):
+    """受注を内示に結び付ける（Issue #730）。"""
+
+    order_id: int = Field(..., gt=0, le=9_223_372_036_854_775_807)
+    method: Literal["manual", "created_from_forecast"] = "manual"

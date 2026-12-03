@@ -58,6 +58,7 @@ describe("受注作成のクエリの検証（Issue #694）", () => {
           quantity: "120",
           desired_deadline: "2026-02-30",
           return_to: "/orders/shipping/register",
+          forecast_id: "0",
         }),
       ),
     ).toEqual({
@@ -66,6 +67,7 @@ describe("受注作成のクエリの検証（Issue #694）", () => {
       quantity: 120,
       desiredDeadline: null,
       returnTo: "/orders/shipping/register",
+      forecastId: null,
     })
     expect(parseNewOrderPrefill(null)).toEqual({
       customerId: null,
@@ -73,6 +75,7 @@ describe("受注作成のクエリの検証（Issue #694）", () => {
       quantity: null,
       desiredDeadline: null,
       returnTo: null,
+      forecastId: null,
     })
   })
 
@@ -83,6 +86,7 @@ describe("受注作成のクエリの検証（Issue #694）", () => {
       quantity: 120,
       desiredDeadline: "2026-11-30",
       returnTo: "/orders/shipping/register",
+      forecastId: 9,
     })
     const url = new URL(href, "http://localhost")
     expect(url.pathname).toBe("/orders/new")
@@ -92,6 +96,7 @@ describe("受注作成のクエリの検証（Issue #694）", () => {
       quantity: 120,
       desiredDeadline: "2026-11-30",
       returnTo: "/orders/shipping/register",
+      forecastId: 9,
     })
 
     expect(buildNewOrderHref({ customerId: null, quantity: -1, desiredDeadline: "11/30" })).toBe(

@@ -47,7 +47,7 @@ describe("forecastProductLabel", () => {
 })
 
 describe("newOrderHrefForForecast", () => {
-  it("顧客・製品・数量・希望納期を初期値にして内示の一覧へ戻る", () => {
+  it("顧客・製品・数量・希望納期を初期値にし、作った受注を内示に結び付けて内示の一覧へ戻る", () => {
     const href = newOrderHrefForForecast(makeForecast({ desired_deadline: "2026-12-14" }))
     const prefill = parseNewOrderPrefill(new URL(href, "http://localhost").searchParams)
     expect(prefill).toEqual({
@@ -56,6 +56,7 @@ describe("newOrderHrefForForecast", () => {
       quantity: 36000,
       desiredDeadline: "2026-12-14",
       returnTo: "/orders/forecasts",
+      forecastId: 1,
     })
   })
 
@@ -63,7 +64,7 @@ describe("newOrderHrefForForecast", () => {
     const href = newOrderHrefForForecast(
       makeForecast({ customer_id: null, product_id: null, quantity: 0 }),
     )
-    expect(href).toBe("/orders/new?return_to=%2Forders%2Fforecasts")
+    expect(href).toBe("/orders/new?return_to=%2Forders%2Fforecasts&forecast_id=1")
   })
 })
 
@@ -106,6 +107,30 @@ describe("describeForecastEventValues", () => {
         before: { status: "open" },
         after: { status: "canceled" },
       }),
+    ).toEqual([])
+  })
+
+  it("結び付け・外しは受注と方法・理由を出す（Issue #730）", () => {
+    expect(
+      describeForecastEventValues({
+        ...base,
+        kind: "linked",
+        after: { order_id: 5, method: "auto", rule: "customer_product_period" },
+        order_no: "R-5",
+      }),
+    ).toEqual(["受注 R-5（自動）"])
+    expect(
+      describeForecastEventValues({
+        ...base,
+        kind: "unlinked",
+        before: { order_id: 6, method: "auto" },
+        after: { reason: "order_changed" },
+        order_no: null,
+      }),
+    ).toEqual(["受注 #6（受注の変更）"])
+    // 形の合わない値は出さない
+    expect(
+      describeForecastEventValues({ ...base, kind: "linked", after: { order_id: "5" } }),
     ).toEqual([])
   })
 })

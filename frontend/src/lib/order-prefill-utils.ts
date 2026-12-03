@@ -27,6 +27,8 @@ export interface NewOrderPrefill {
   /** 希望納期（"YYYY-MM-DD"） */
   desiredDeadline: string | null
   returnTo: NewOrderReturnPath | null
+  /** 内示の「受注にする」から開いたときの内示（作った受注を結び付ける。Issue #730） */
+  forecastId: number | null
 }
 
 /** クエリの名前（`buildNewOrderHref()` と `parseNewOrderPrefill()` で共有） */
@@ -36,6 +38,7 @@ const PARAM = {
   quantity: "quantity",
   desiredDeadline: "desired_deadline",
   returnTo: "return_to",
+  forecastId: "forecast_id",
 } as const
 
 /** 数量・ID の上限（Postgres の integer に収まる値） */
@@ -74,6 +77,7 @@ export function parseNewOrderPrefill(
     quantity: toPositiveInt(get(PARAM.quantity)),
     desiredDeadline: toValidIsoDate(get(PARAM.desiredDeadline)),
     returnTo: toValidReturnPath(get(PARAM.returnTo)),
+    forecastId: toPositiveInt(get(PARAM.forecastId)),
   }
 }
 
@@ -90,6 +94,7 @@ export function buildNewOrderHref(prefill: Partial<NewOrderPrefill>): string {
   if (deadline) params.set(PARAM.desiredDeadline, deadline)
   const returnTo = toValidReturnPath(prefill.returnTo)
   if (returnTo) params.set(PARAM.returnTo, returnTo)
+  setInt(PARAM.forecastId, prefill.forecastId)
   const query = params.toString()
   return query ? `/orders/new?${query}` : "/orders/new"
 }

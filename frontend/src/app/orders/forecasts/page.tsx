@@ -11,6 +11,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useForecasts } from "@/hooks/use-forecasts"
 import {
   FORECAST_CERTAINTY_LABELS,
+  FORECAST_ORDER_STATE_LABELS,
   FORECAST_VIEWS,
   filterForecasts,
   forecastProductLabel,
@@ -40,8 +41,27 @@ function QuantityCell({ item }: { item: ForecastListItem }) {
   )
 }
 
+/** 受注済みの数量。結び付いた受注があるときだけ出す（受注済みは緑、一部受注は数量だけ） */
+function OrderedCell({ item }: { item: ForecastListItem }) {
+  if (item.order_state === "none") return <div className="text-right text-muted-foreground">－</div>
+  return (
+    <div className="text-right">
+      <div className="tabular-nums">{formatForecastQuantity(item.ordered_quantity)}</div>
+      <div
+        className={
+          item.order_state === "ordered"
+            ? "text-xs text-green-700"
+            : "text-xs text-muted-foreground"
+        }
+      >
+        {FORECAST_ORDER_STATE_LABELS[item.order_state]}
+      </div>
+    </div>
+  )
+}
+
 /**
- * 内示（Issue #728、Epic #721）
+ * 内示（Issue #728 / #730、Epic #721）
  * URL: /orders/forecasts
  *
  * 注文書の内示・内々示から作った内示（#726）を期間の早い順に並べる。行の製品から詳細（/orders/forecasts/[id]）へ移り、
@@ -75,6 +95,7 @@ export default function ForecastsPage() {
             <TableHead>製品</TableHead>
             <TableHead className="w-20">確度</TableHead>
             <TableHead className="w-28 text-right">数量</TableHead>
+            <TableHead className="w-28 text-right">受注済み</TableHead>
             <TableHead className="w-24">希望納期</TableHead>
           </TableRow>
         }
@@ -98,6 +119,9 @@ export default function ForecastsPage() {
             <TableCell>{FORECAST_CERTAINTY_LABELS[item.certainty]}</TableCell>
             <TableCell>
               <QuantityCell item={item} />
+            </TableCell>
+            <TableCell>
+              <OrderedCell item={item} />
             </TableCell>
             <TableCell className="whitespace-nowrap">
               {formatForecastDate(item.desired_deadline)}

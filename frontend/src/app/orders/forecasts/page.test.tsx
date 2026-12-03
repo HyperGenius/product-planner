@@ -65,6 +65,22 @@ describe("ForecastsPage", () => {
     expect(screen.getByText("注文書 32,000")).toBeInTheDocument()
   })
 
+  it("結び付いた受注があれば受注済みの数量と状態を出す（Issue #730）", async () => {
+    mockForecasts([
+      makeForecast({ id: 1, ordered_quantity: 18000, order_state: "partial" }),
+      makeForecast({ id: 2, ordered_quantity: 40000, order_state: "ordered" }),
+      makeForecast({ id: 3 }),
+    ])
+    render(<ForecastsPage />)
+
+    await screen.findAllByRole("link", { name: "フィルター（FC-1）" })
+    const [partial, ordered, none] = bodyRows()
+    expect(within(partial).getByText("18,000")).toBeInTheDocument()
+    expect(within(partial).getByText("一部受注")).toBeInTheDocument()
+    expect(within(ordered).getByText("受注済み")).toBeInTheDocument()
+    expect(within(none).queryByText("未受注")).not.toBeInTheDocument()
+  })
+
   it("表示を切り替えると過去・取り消した内示を出す", async () => {
     mockForecasts([
       makeForecast({ id: 1 }),

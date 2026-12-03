@@ -909,3 +909,379 @@ class TestForecastManualEdits:
                 }
             ).execute()
         assert _reflected(admin_db, own)[0]["quantity"] == 36000
+
+
+def _order(
+    admin_db, forecast_fixture, deadline: str | None, **overrides: Any
+) -> dict[str, Any]:
+    """受注を作る（service role。受注のトリガーは誰が書いても動く）。"""
+    return _rows(
+        admin_db.table("orders")
+        .insert(
+            {
+                "tenant_id": forecast_fixture["tenants"]["own"],
+                "customer_id": forecast_fixture["customer_id"],
+                "product_id": forecast_fixture["product_id"],
+                "quantity": 9000,
+                "deadline_date": deadline,
+                "status": "draft",
+                **overrides,
+            }
+        )
+        .execute()
+    )[0]
+
+
+def _links(admin_db, tenant_id: str) -> list[dict[str, Any]]:
+    return _rows(
+        admin_db.table("forecast_order_links")
+        .select("forecast_id, order_id, method, rule, unlinked_at, unlink_reason")
+        .eq("tenant_id", tenant_id)
+        .order("id")
+        .execute()
+    )
+
+
+def _active(admin_db, tenant_id: str) -> list[tuple[int, int, str]]:
+    return [
+        (link["forecast_id"], link["order_id"], link["method"])
+        for link in _links(admin_db, tenant_id)
+        if link["unlinked_at"] is None
+    ]
+
+
+@pytest.mark.integration
+class TestForecastOrderLinks:
+    """正式な注文を内示に結び付ける（Issue #730）。"""
+
+    def _forecast(
+        self, admin_db, forecast_fixture, line: dict[str, Any] = _NEXT_MONTH
+    ) -> dict[str, Any]:
+        row = forecast_fixture["staging"]()
+        _process_line_items(admin_db, row, [line], None, None)
+        forecasts = _reflected(admin_db, forecast_fixture["tenants"]["own"])
+        return max(forecasts, key=lambda f: f["id"])
+
+    def test_order_from_document_is_linked_to_forecast(
+        self, real_supabase_client, admin_db, forecast_fixture
+    ):
+        """取り込み（upsert_order_by_dedupe_key）で作った受注も結び付く。"""
+        from app.routers.transaction.forecasts import _get_detail, list_forecasts
+
+        own = forecast_fixture["tenants"]["own"]
+        forecast = self._forecast(admin_db, forecast_fixture)
+        row = forecast_fixture["staging"]()
+
+        created = _process_line_items(
+            admin_db,
+            row,
+            [
+                {
+                    **_NEXT_MONTH,
+                    "quantity": 12000,
+                    "delivery_date": "2026-11-20",
+                    "certainty": "confirmed",
+                    "forecast_period_start": None,
+                    "forecast_period_end": None,
+                }
+            ],
+            None,
+            None,
+        )
+
+        assert created == 1
+        [order] = _rows(
+            admin_db.table("orders").select("id").eq("tenant_id", own).execute()
+        )
+        [link] = _links(admin_db, own)
+        assert (link["forecast_id"], link["order_id"], link["method"]) == (
+            forecast["id"],
+            order["id"],
+            "auto",
+        )
+        assert link["rule"] == "customer_product_period"
+
+        [item] = list_forecasts(tenant_id=own, client=real_supabase_client)
+        assert (item["ordered_quantity"], item["order_state"]) == (12000, "partial")
+        detail = _get_detail(real_supabase_client, own, forecast["id"])
+        assert [(lk["order_id"], lk["method"]) for lk in detail["links"]] == [
+            (order["id"], "auto")
+        ]
+        linked_event = detail["events"][0]
+        assert linked_event["kind"] == "linked"
+        assert linked_event["after"]["order_id"] == order["id"]
+        assert detail["candidate_orders"] == []
+
+    def test_weekly_orders_are_linked_to_monthly_forecast(
+        self, admin_db, forecast_fixture
+    ):
+        own = forecast_fixture["tenants"]["own"]
+        forecast = self._forecast(admin_db, forecast_fixture)
+
+        orders = [
+            _order(admin_db, forecast_fixture, f"2026-11-{day:02d}")
+            for day in (7, 14, 21, 28)
+        ]
+        _order(admin_db, forecast_fixture, "2026-12-01")
+
+        assert _active(admin_db, own) == [
+            (forecast["id"], o["id"], "auto") for o in orders
+        ]
+
+    def test_ambiguous_forecasts_are_not_linked(
+        self, real_supabase_client, admin_db, forecast_fixture
+    ):
+        """11月の内示と11〜12月の内示の両方に当たる受注は結び付けず、候補に出す。"""
+        from app.routers.transaction.forecasts import _get_detail
+
+        own = forecast_fixture["tenants"]["own"]
+        monthly = self._forecast(admin_db, forecast_fixture)
+        self._forecast(
+            admin_db,
+            forecast_fixture,
+            {**_NEXT_MONTH, "forecast_period_end": "2026-12"},
+        )
+
+        order = _order(admin_db, forecast_fixture, "2026-11-20")
+
+        assert _links(admin_db, own) == []
+        detail = _get_detail(real_supabase_client, own, monthly["id"])
+        assert [
+            (c["order_id"], c["in_period"]) for c in detail["candidate_orders"]
+        ] == [(order["id"], True)]
+
+    def test_existing_order_is_linked_when_forecast_is_created(
+        self, admin_db, forecast_fixture
+    ):
+        own = forecast_fixture["tenants"]["own"]
+        order = _order(admin_db, forecast_fixture, "2026-11-20")
+        assert _links(admin_db, own) == []
+
+        forecast = self._forecast(admin_db, forecast_fixture)
+
+        assert _active(admin_db, own) == [(forecast["id"], order["id"], "auto")]
+
+    def test_order_changed_out_of_period_is_unlinked_and_relinked(
+        self, real_supabase_client, admin_db, forecast_fixture
+    ):
+        """ユーザー JWT で受注を直しても判定する（トリガーは SECURITY DEFINER）。"""
+        own = forecast_fixture["tenants"]["own"]
+        forecast = self._forecast(admin_db, forecast_fixture)
+        order = _order(admin_db, forecast_fixture, "2026-11-20")
+
+        real_supabase_client.table("orders").update({"deadline_date": "2026-12-05"}).eq(
+            "id", order["id"]
+        ).execute()
+
+        assert _active(admin_db, own) == []
+        assert _links(admin_db, own)[0]["unlink_reason"] == "order_changed"
+
+        real_supabase_client.table("orders").update({"deadline_date": "2026-11-25"}).eq(
+            "id", order["id"]
+        ).execute()
+
+        assert _active(admin_db, own) == [(forecast["id"], order["id"], "auto")]
+        assert [e["kind"] for e in _events(admin_db, forecast["id"])] == [
+            "created_from_document",
+            "linked",
+            "unlinked",
+            "linked",
+        ]
+
+    def test_status_changes_keep_link_and_canceled_order_is_not_counted(
+        self, real_supabase_client, admin_db, forecast_fixture
+    ):
+        from app.routers.transaction.forecasts import list_forecasts
+
+        own = forecast_fixture["tenants"]["own"]
+        forecast = self._forecast(admin_db, forecast_fixture)
+        order = _order(admin_db, forecast_fixture, "2026-11-20", quantity=36000)
+
+        for new_status in ("confirmed", "in_progress", "canceled"):
+            admin_db.table("orders").update({"status": new_status}).eq(
+                "id", order["id"]
+            ).execute()
+
+        assert _active(admin_db, own) == [(forecast["id"], order["id"], "auto")]
+        [item] = list_forecasts(tenant_id=own, client=real_supabase_client)
+        assert (item["ordered_quantity"], item["order_state"]) == (0, "none")
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"status": "canceled"},
+            {"customer_certainty": "forecast"},
+            {"customer_certainty": "forecast_tentative"},
+        ],
+    )
+    def test_orders_not_to_link(self, admin_db, forecast_fixture, overrides):
+        own = forecast_fixture["tenants"]["own"]
+        self._forecast(admin_db, forecast_fixture)
+
+        _order(admin_db, forecast_fixture, "2026-11-20", **overrides)
+
+        assert _links(admin_db, own) == []
+
+    def test_manual_unlink_is_not_relinked_and_manual_link_is_kept(
+        self, real_supabase_client, admin_db, forecast_fixture
+    ):
+        own = forecast_fixture["tenants"]["own"]
+        forecast = self._forecast(admin_db, forecast_fixture)
+        order = _order(admin_db, forecast_fixture, "2026-11-20")
+
+        real_supabase_client.rpc(
+            "unlink_forecast_order",
+            {
+                "p_tenant_id": own,
+                "p_forecast_id": forecast["id"],
+                "p_order_id": order["id"],
+            },
+        ).execute()
+        # 受注を直しても、手で外した組み合わせは結び付け直さない
+        real_supabase_client.table("orders").update({"deadline_date": "2026-11-21"}).eq(
+            "id", order["id"]
+        ).execute()
+
+        assert _active(admin_db, own) == []
+        assert _links(admin_db, own)[0]["unlink_reason"] == "manual"
+
+        # 手で結び付けた受注は、条件に合わなくなっても外さない
+        real_supabase_client.rpc(
+            "link_forecast_order",
+            {
+                "p_tenant_id": own,
+                "p_forecast_id": forecast["id"],
+                "p_order_id": order["id"],
+                "p_method": "manual",
+            },
+        ).execute()
+        real_supabase_client.table("orders").update({"deadline_date": "2027-02-01"}).eq(
+            "id", order["id"]
+        ).execute()
+
+        assert _active(admin_db, own) == [(forecast["id"], order["id"], "manual")]
+
+    def test_link_to_another_forecast(
+        self, real_supabase_client, admin_db, forecast_fixture
+    ):
+        """手での結び付けは別の内示の受注を奪わない。「受注にする」は自動の結び付けを付け替える。"""
+        own = forecast_fixture["tenants"]["own"]
+        monthly = self._forecast(admin_db, forecast_fixture)
+        quarter = self._forecast(admin_db, forecast_fixture, _QUARTER)
+        order = _order(admin_db, forecast_fixture, "2026-11-20")
+        assert _active(admin_db, own) == [(monthly["id"], order["id"], "auto")]
+
+        params = {
+            "p_tenant_id": own,
+            "p_forecast_id": quarter["id"],
+            "p_order_id": order["id"],
+        }
+        with pytest.raises(APIError) as exc:
+            real_supabase_client.rpc(
+                "link_forecast_order", {**params, "p_method": "manual"}
+            ).execute()
+        assert exc.value.code == "P0001"
+
+        real_supabase_client.rpc(
+            "link_forecast_order", {**params, "p_method": "created_from_forecast"}
+        ).execute()
+
+        assert _active(admin_db, own) == [
+            (quarter["id"], order["id"], "created_from_forecast")
+        ]
+        assert [
+            link["unlink_reason"]
+            for link in _links(admin_db, own)
+            if link["unlinked_at"]
+        ] == ["replaced"]
+
+    def test_repair_order_cannot_be_linked(
+        self, real_supabase_client, admin_db, forecast_fixture
+    ):
+        own = forecast_fixture["tenants"]["own"]
+        forecast = self._forecast(admin_db, forecast_fixture)
+        repair = _order(
+            admin_db,
+            forecast_fixture,
+            "2026-11-20",
+            order_type="repair",
+            product_id=None,
+            quantity=None,
+            work_description="修理",
+        )
+
+        with pytest.raises(APIError) as exc:
+            real_supabase_client.rpc(
+                "link_forecast_order",
+                {
+                    "p_tenant_id": own,
+                    "p_forecast_id": forecast["id"],
+                    "p_order_id": repair["id"],
+                    "p_method": "manual",
+                },
+            ).execute()
+        assert exc.value.code == "22023"
+
+    def test_rls_and_other_tenant(
+        self, real_supabase_client, admin_db, auth_user_id, forecast_fixture
+    ):
+        own = forecast_fixture["tenants"]["own"]
+        forecast = self._forecast(admin_db, forecast_fixture)
+        order = _order(admin_db, forecast_fixture, "2026-11-20")
+
+        visible = _rows(
+            real_supabase_client.table("forecast_order_links")
+            .select("order_id")
+            .eq("tenant_id", own)
+            .execute()
+        )
+        assert visible == [{"order_id": order["id"]}]
+
+        # 直接は書けない（履歴を残さずに結び付け・外しができないように）
+        updated = _rows(
+            real_supabase_client.table("forecast_order_links")
+            .update({"unlinked_at": "2026-12-01T00:00:00+00:00"})
+            .eq("tenant_id", own)
+            .execute()
+        )
+        assert updated == []
+        with pytest.raises(APIError):
+            real_supabase_client.table("forecast_order_links").insert(
+                {
+                    "tenant_id": own,
+                    "forecast_id": forecast["id"],
+                    "order_id": order["id"],
+                    "method": "manual",
+                }
+            ).execute()
+        with pytest.raises(APIError):
+            real_supabase_client.rpc(
+                "forecast_auto_link_order", {"p_order_id": order["id"]}
+            ).execute()
+
+        # 別テナントを渡しても、そのテナントのロールが無い
+        with pytest.raises(APIError) as exc:
+            real_supabase_client.rpc(
+                "unlink_forecast_order",
+                {
+                    "p_tenant_id": forecast_fixture["tenants"]["other"],
+                    "p_forecast_id": forecast["id"],
+                    "p_order_id": order["id"],
+                },
+            ).execute()
+        assert exc.value.code == "42501"
+
+        admin_db.table("organization_members").update({"role": "iso_officer"}).eq(
+            "user_id", auth_user_id
+        ).eq("tenant_id", own).execute()
+        with pytest.raises(APIError) as exc:
+            real_supabase_client.rpc(
+                "unlink_forecast_order",
+                {
+                    "p_tenant_id": own,
+                    "p_forecast_id": forecast["id"],
+                    "p_order_id": order["id"],
+                },
+            ).execute()
+        assert exc.value.code == "42501"
+        assert _active(admin_db, own) == [(forecast["id"], order["id"], "auto")]

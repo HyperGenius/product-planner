@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useParams } from "next/navigation"
 import { format } from "date-fns"
 import { toast } from "sonner"
+import { ApiError } from "@/lib/api-client"
 import { ForecastEditDialog } from "@/components/forecasts/forecast-edit-dialog"
 import { ForecastHelp } from "@/components/forecasts/forecast-help"
 import {
@@ -18,11 +19,28 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { useCanEditForecasts, useForecast, useSetForecastCanceled } from "@/hooks/use-forecasts"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import {
+  useCanEditForecasts,
+  useForecast,
+  useLinkForecastOrder,
+  useSetForecastCanceled,
+  useUnlinkForecastOrder,
+} from "@/hooks/use-forecasts"
 import {
   FORECAST_CERTAINTY_LABELS,
   FORECAST_EVENT_LABELS,
+  FORECAST_LINK_METHOD_LABELS,
+  FORECAST_ORDER_STATE_LABELS,
   describeForecastEventValues,
+  forecastOrderLabel,
   forecastProductLabel,
   formatForecastDate,
   formatForecastPeriod,
@@ -30,7 +48,13 @@ import {
   newOrderHrefForForecast,
 } from "@/lib/forecast-utils"
 import { toPositiveInt } from "@/lib/order-prefill-utils"
-import type { ForecastDetail, ForecastUpdate } from "@/types/forecast"
+import { getStatusLabel } from "@/lib/order-utils"
+import type {
+  ForecastCandidateOrder,
+  ForecastDetail,
+  ForecastLinkedOrder,
+  ForecastUpdate,
+} from "@/types/forecast"
 
 const formatDateTime = (value: string | null) =>
   value ? format(new Date(value), "yyyy/M/d H:mm") : "－"
@@ -54,7 +78,203 @@ function Summary({ forecast }: { forecast: ForecastDetail }) {
         <span className="tabular-nums">{formatForecastQuantity(forecast.quantity)}</span>
       </Field>
       <Field label="希望納期">{formatForecastDate(forecast.desired_deadline)}</Field>
+      <Field label="受注済み">
+        {forecast.order_state === "none" ? (
+          FORECAST_ORDER_STATE_LABELS.none
+        ) : (
+          <span>
+            <span className="tabular-nums">
+              {formatForecastQuantity(forecast.ordered_quantity)}
+            </span>
+            <span
+              className={
+                forecast.order_state === "ordered"
+                  ? "ml-2 text-green-700"
+                  : "ml-2 text-muted-foreground"
+              }
+            >
+              {FORECAST_ORDER_STATE_LABELS[forecast.order_state]}
+            </span>
+          </span>
+        )}
+      </Field>
     </dl>
+  )
+}
+
+/** 結び付け・外しの確認で選んだ受注 */
+type PendingLink =
+  { kind: "link"; order: ForecastCandidateOrder } | { kind: "unlink"; order: ForecastLinkedOrder }
+
+function OrderCells({
+  order,
+}: {
+  order: Pick<
+    ForecastLinkedOrder,
+    "order_id" | "order_no" | "status" | "quantity" | "desired_deadline"
+  >
+}) {
+  return (
+    <>
+      <TableCell>
+        <Link href={`/orders/${order.order_id}`} className="text-primary hover:underline">
+          {forecastOrderLabel(order)}
+        </Link>
+      </TableCell>
+      <TableCell>{getStatusLabel(order.status)}</TableCell>
+      <TableCell className="text-right tabular-nums">
+        {formatForecastQuantity(order.quantity)}
+      </TableCell>
+      <TableCell className="whitespace-nowrap">
+        {formatForecastDate(order.desired_deadline)}
+      </TableCell>
+    </>
+  )
+}
+
+function OrderTableHeader({ extra }: { extra?: React.ReactNode }) {
+  return (
+    <TableHeader>
+      <TableRow>
+        <TableHead>注文番号</TableHead>
+        <TableHead className="w-24">状態</TableHead>
+        <TableHead className="w-24 text-right">数量</TableHead>
+        <TableHead className="w-24">希望納期</TableHead>
+        {extra}
+      </TableRow>
+    </TableHeader>
+  )
+}
+
+/** 結び付いた受注と、結び付いていない同じ製品の受注 */
+function Orders({
+  forecast,
+  canEdit,
+  onSelect,
+}: {
+  forecast: ForecastDetail
+  canEdit: boolean
+  onSelect: (pending: PendingLink) => void
+}) {
+  return (
+    <div className="space-y-6">
+      {forecast.links.length === 0 ? (
+        <p className="text-sm text-muted-foreground">結び付いた受注はありません</p>
+      ) : (
+        <Table>
+          <OrderTableHeader
+            extra={
+              <>
+                <TableHead className="w-28">結び付け</TableHead>
+                {canEdit && <TableHead className="w-20" />}
+              </>
+            }
+          />
+          <TableBody>
+            {forecast.links.map((link) => (
+              <TableRow key={link.order_id}>
+                <OrderCells order={link} />
+                <TableCell className="text-muted-foreground">
+                  {FORECAST_LINK_METHOD_LABELS[link.method]}
+                </TableCell>
+                {canEdit && (
+                  <TableCell className="text-right">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => onSelect({ kind: "unlink", order: link })}
+                    >
+                      外す
+                    </Button>
+                  </TableCell>
+                )}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      {forecast.candidate_orders.length > 0 && (
+        <div className="space-y-2">
+          <h3 className="text-sm font-medium">結び付いていない受注</h3>
+          <Table>
+            <OrderTableHeader extra={canEdit && <TableHead className="w-28" />} />
+            <TableBody>
+              {forecast.candidate_orders.map((order) => (
+                <TableRow key={order.order_id}>
+                  <OrderCells order={order} />
+                  {canEdit && (
+                    <TableCell className="text-right">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => onSelect({ kind: "link", order })}
+                      >
+                        結び付ける
+                      </Button>
+                    </TableCell>
+                  )}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 結び付け・外しの確認。完了を待って閉じ、失敗したら開いたままにする */
+function LinkDialog({
+  forecastId,
+  pending,
+  onClose,
+}: {
+  forecastId: number
+  pending: PendingLink | null
+  onClose: () => void
+}) {
+  const link = useLinkForecastOrder()
+  const unlink = useUnlinkForecastOrder()
+  const isPending = link.isPending || unlink.isPending
+  const order = pending ? forecastOrderLabel(pending.order) : ""
+  const linking = pending?.kind === "link"
+  const handleConfirm = async () => {
+    if (!pending) return
+    try {
+      if (pending.kind === "link") {
+        await link.mutateAsync({ id: forecastId, orderId: pending.order.order_id })
+        toast.success(`受注 ${order} を結び付けました`)
+      } else {
+        await unlink.mutateAsync({ id: forecastId, orderId: pending.order.order_id })
+        toast.success(`受注 ${order} を外しました`)
+      }
+      onClose()
+    } catch (error) {
+      if (error instanceof ApiError && error.errorCode === "order_linked_to_another_forecast") {
+        toast.error(`受注 ${order} は別の内示に結び付いています`)
+        return
+      }
+      toast.error(linking ? "結び付けられませんでした" : "外せませんでした")
+    }
+  }
+  return (
+    <AlertDialog open={pending !== null} onOpenChange={(open) => !open && onClose()}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {linking
+              ? `受注 ${order} をこの内示に結び付けますか？`
+              : `受注 ${order} をこの内示から外しますか？`}
+          </AlertDialogTitle>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={isPending}>キャンセル</AlertDialogCancel>
+          <Button onClick={handleConfirm} disabled={isPending}>
+            {linking ? "結び付ける" : "外す"}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }
 
@@ -154,10 +374,11 @@ function CancelDialog({
 }
 
 /**
- * 内示の詳細（Issue #728、Epic #721）
+ * 内示の詳細（Issue #728 / #730、Epic #721）
  * URL: /orders/forecasts/[id]
  *
- * 内示の値・反映した注文書・履歴を出し、数量・希望納期を直す・取り消す（解除する）・受注にする。
+ * 内示の値・結び付いた受注・反映した注文書・履歴を出し、数量・希望納期を直す・取り消す（解除する）・受注にする・
+ * 受注を結び付ける・外す。
  * 手で直した後に届いた注文書の値が違えば並べ、その値で直せるようにする
  */
 export default function ForecastDetailPage() {
@@ -167,6 +388,7 @@ export default function ForecastDetailPage() {
   const canEdit = useCanEditForecasts()
   const [editValues, setEditValues] = useState<ForecastUpdate | null>(null)
   const [cancelOpen, setCancelOpen] = useState(false)
+  const [pendingLink, setPendingLink] = useState<PendingLink | null>(null)
 
   const back = (
     <Link href="/orders/forecasts" className="text-primary hover:underline">
@@ -260,6 +482,15 @@ export default function ForecastDetailPage() {
 
       <Card>
         <CardHeader>
+          <CardTitle className="text-base">受注</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Orders forecast={forecast} canEdit={canEdit} onSelect={setPendingLink} />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
           <CardTitle className="text-base">注文書</CardTitle>
         </CardHeader>
         <CardContent>
@@ -283,6 +514,11 @@ export default function ForecastDetailPage() {
         onOpenChange={(open) => !open && setEditValues(null)}
       />
       <CancelDialog forecast={forecast} open={cancelOpen} onOpenChange={setCancelOpen} />
+      <LinkDialog
+        forecastId={forecast.id}
+        pending={pendingLink}
+        onClose={() => setPendingLink(null)}
+      />
     </div>
   )
 }
