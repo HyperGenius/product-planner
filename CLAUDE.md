@@ -416,6 +416,12 @@ cd backend && ruff check . && mypy .
   `forecast_period_start` / `forecast_period_end`（`order_forecast_service.FORECAST_PERIOD_PROPERTIES`。PDF とメール本文で共有し、
   strict な構造化出力なので `required` にも入れる）。古い注文書の内示は前回比のために残す。製品・顧客の FK は ON DELETE SET NULL で、
   統合 RPC の付け替え対象に入れていない。詳細は [docs/features/pdf-order-parsing.md](docs/features/pdf-order-parsing.md#内示は受注にせず記録するissue-676)
+  - **内示（`forecasts`、Issue #726・Epic #721）**: `replace_order_forecasts` が同じトランザクションで SQL 関数 `reflect_order_forecasts()` を呼び、
+    顧客 × 製品（未照合なら品名）× 期間の内示へ反映する。単位は `forecast_dedupe_key()` の値を `dedupe_key` に**保存**して UNIQUE にする
+    （列から求める部分 UNIQUE だと、FK の SET NULL で別の内示と同じキーになり製品・顧客の統合が失敗しうる）。**手で直した（`manually_edited_at`）・
+    取り消した内示は注文書で更新しない**（`document_not_applied` の履歴だけ残す）ので、内示を書き換える画面の API は必ず `manually_edited_at` を立てる。
+    受信が古い注文書は `source_received_at` で弾く。判定は行ロックの後に読むため Python に移さない。詳細は
+    [docs/features/pdf-order-parsing.md](docs/features/pdf-order-parsing.md#内示forecastsへの反映issue-726epic-721)
   - **抽出の `max_tokens` は思考も含む**: 抽出のモデル（Claude Sonnet 5 等）は `thinking` を省略すると adaptive で思考し、
     思考のトークンも `max_tokens` に数えられる。スキーマの項目や指示を足すと思考が増え、4096 では JSON が1文字も出ずに
     空の結果（＝「明細なし」）になった。上限は `EXTRACTION_MAX_TOKENS`（16000）にそろえ、`stop_reason` が `max_tokens` /

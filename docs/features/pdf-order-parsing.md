@@ -682,6 +682,42 @@ CHECK 制約・型定義・RPC の変更は無い。
 - 製品・顧客の FK は ON DELETE SET NULL。重複製品・重複顧客の統合で統合元が消えても内示は残り、表記から辿れる。
   統合 RPC の付け替え対象には入れていない（次の注文書からは統合先に照合される）
 - 書き込みは cron（service role）だけ。RLS は SELECT ポリシー（`is_tenant_member`）のみで、RPC の実行権限も service role に絞る
+- 反映先の内示（`forecast_id`）と明細の納期（`delivery_date`、`forecast_delivery_date()` で検証した `YYYY-MM-DD`）を持つ（#726）
+
+### 内示（`forecasts`）への反映（Issue #726、Epic #721）
+
+注文書ごとの明細（`order_forecasts`）は証跡として残し、注文書をまたいだ1件の「内示」（`forecasts`）へ反映する。
+画面（一覧・手での変更・受注にする）と受注との結び付けは Epic #721 の後続の Issue。
+
+**単位**（`forecast_dedupe_key()`、`forecasts.dedupe_key` に保存。`(tenant_id, dedupe_key)` UNIQUE）
+
+| 明細 | 単位 |
+|---|---|
+| 顧客・期間あり、製品を照合できた | 顧客 × 製品 × 期間（開始月〜終了月） |
+| 顧客・期間あり、製品が未照合 | 顧客 × 品名（前後・連続の空白（全角を含む）を詰めて小文字）× 期間 |
+| 顧客不明（#521）・期間が読めない・品名も無い | 注文書の明細ごと（`line:<注文書>:<行>`。別の顧客の内示かもしれないのでまとめない） |
+
+- 「1月〜3月 内示」のように複数の月をまとめた内示は月に分けない（数量を月に分ける根拠が無い）
+- キーを列から求める部分 UNIQUE にしないのは、製品・顧客の FK（ON DELETE SET NULL）で統合元が消えたときに別の内示と同じキーに
+  なって統合が一意制約で失敗しうるため。統合 RPC の付け替え対象にも入れない（次の注文書からは統合先の製品の内示になる）
+
+**反映**（`reflect_order_forecasts()`。`replace_order_forecasts` が明細を置き換えた後に同じトランザクションで呼ぶ）
+
+- 同じ注文書の同じ単位の明細はまとめる: 数量は合計（1行でも数量不明なら不明）、希望納期は最も早い日（月単位の内示は空）、
+  確度は内示を内々示より優先
+- 同じ単位の内示が無ければ作る（`created_from_document`）。**数量0（内示なし）からは作らない**（既存の内示は0に更新する）
+- あれば注文書の値で更新する（値が変わったときだけ `updated_from_document` に前後を残す）。ただし
+  - **手で直した（`manually_edited_at` あり）・取り消した（`status='canceled'`）内示は更新しない**。値が違えば
+    `document_not_applied`（前＝今の値、後＝注文書の値）を残す。同じ注文書を処理し直しても1回だけ
+  - 反映済みの注文書（`source_received_at`＝`order_attachments.created_at`）より受信が古い注文書では更新しない（処理し直しで値が戻らない）
+- 反映しなかった明細も `order_forecasts.forecast_id` で内示に結び付ける（画面で注文書の値を並べて見せるため）
+- 手修正の判定は行ロック（`FOR UPDATE`）の後に読むので、画面からの変更と取り込みが競合しても上書きしない。そのため反映は
+  Python ではなく SQL 関数に置いている
+- マイグレーション（`20261113000000_add_forecasts.sql`）で既存の `order_forecasts` を受信日時の順に反映した
+
+**`forecast_events`**（追記のみ）: `created_from_document` / `updated_from_document` / `document_not_applied` を取り込みが書く。
+`manually_updated` / `linked` / `unlinked` / `canceled` / `reopened` は画面・結び付けの Issue で書く。
+`forecasts` / `forecast_events` とも RLS は SELECT ポリシー（`is_tenant_member`）のみ（手での変更のポリシーは画面の Issue で足す）。
 
 **この顧客の注文書の読み方**（顧客ごとの抽出指示 #602 で指示する）: 当月の週ごとの行は、赤字（内示からの変更数量）・黒字の
 区別なくすべて確定。当月の合計欄は読まない（明細として拾うと当月分が二重に起票される。合計欄は週の行の合計と合わないことがあり、

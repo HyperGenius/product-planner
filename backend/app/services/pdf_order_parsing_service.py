@@ -23,6 +23,7 @@ from app.services.order_delivery_request_service import (
 from app.services.order_forecast_service import (
     FORECAST_CERTAINTIES,
     FORECAST_PARSE_LOG_REASON,
+    forecast_delivery_date,
     forecast_period,
     forecast_quantity,
     is_forecast_line,
@@ -1216,6 +1217,8 @@ def _record_forecasts(
 
     同じステージング行を処理し直しても二重にならないよう、RPC `replace_order_forecasts` が
     その注文書の内示を置き換える。製品は受注と同じ照合（`read_line_item`）で引く。
+    RPC は同じトランザクションで、顧客 × 製品 × 期間の内示（`forecasts`）へ反映する
+    （手で直した内示は更新しない。Issue #726）。
     """
     tenant_id = staging_row["tenant_id"]
     attachment_id = staging_row["id"]
@@ -1233,6 +1236,7 @@ def _record_forecasts(
                 "period_end": _iso_or_none(reading.forecast_period_end),
                 "quantity": forecast_quantity(reading.quantity),
                 "certainty": reading.certainty,
+                "delivery_date": forecast_delivery_date(reading.deadline_date),
             }
         )
     db.rpc(

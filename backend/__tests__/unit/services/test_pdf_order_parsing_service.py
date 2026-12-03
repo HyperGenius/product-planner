@@ -2644,6 +2644,7 @@ class TestForecastLines:
                 "period_end": "2026-11-01",
                 "quantity": 36000,
                 "certainty": "forecast",
+                "delivery_date": None,
             },
             {
                 "line_index": 2,
@@ -2655,6 +2656,7 @@ class TestForecastLines:
                 "period_end": "2027-03-01",
                 "quantity": 39600,
                 "certainty": "forecast_tentative",
+                "delivery_date": None,
             },
         ]
         logs = self._parse_log_inserts(mock_db)
@@ -2717,6 +2719,11 @@ class TestForecastLines:
         assert [
             (row["period_start"], row["period_end"]) for row in forecast_call["p_rows"]
         ] == [("2026-12-01", "2026-12-01"), (None, None)]
+        # 日付付きの内示の納期は内示の希望納期になる（Issue #726）
+        assert [row["delivery_date"] for row in forecast_call["p_rows"]] == [
+            "2026-12-15",
+            None,
+        ]
 
     def test_unknown_customer_forecast_is_recorded_with_null_customer(self):
         """顧客不明（Issue #521）の注文書の内示も、顧客 NULL で残す。"""

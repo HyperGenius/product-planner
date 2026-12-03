@@ -1,5 +1,5 @@
 """
-Integration テスト: 注文書の内示を受注にせず保存する (Issue #676)
+Integration テスト: 注文書の内示を受注にせず保存する (Issue #676)、内示へ反映する (Issue #726)
 
 取り込みの `_process_line_items()` を実 Supabase に対して呼び、内示の明細が `orders` に
 起票されず、RPC `replace_order_forecasts` で注文書ごとに `order_forecasts` へ保存されることを
@@ -68,14 +68,23 @@ def forecast_fixture(admin_db, auth_user_id):
         .execute()
     )[0]["id"]
 
-    def staging(tenant_key: str = "own") -> dict[str, Any]:
+    def staging(
+        tenant_key: str = "own",
+        *,
+        with_customer: bool = True,
+        received_at: str | None = None,
+    ) -> dict[str, Any]:
         tenant_id = tenants[tenant_key]
+        extra = {"created_at": received_at} if received_at else {}
         return _rows(
             admin_db.table("order_attachments")
             .insert(
                 {
+                    **extra,
                     "tenant_id": tenant_id,
-                    "customer_id": customer_id if tenant_key == "own" else None,
+                    "customer_id": (
+                        customer_id if tenant_key == "own" and with_customer else None
+                    ),
                     "order_id": None,
                     "storage_path": f"{tenant_id}/inbox/{uuid.uuid4()}/order.pdf",
                     "original_filename": "order.pdf",
@@ -96,7 +105,8 @@ def forecast_fixture(admin_db, auth_user_id):
     }
 
     for tenant_id in tenants.values():
-        # order_forecasts は order_attachments の ON DELETE CASCADE で消える
+        # forecast_events は forecasts の、order_forecasts は order_attachments の ON DELETE CASCADE で消える
+        admin_db.table("forecasts").delete().eq("tenant_id", tenant_id).execute()
         admin_db.table("order_parse_log").delete().eq("tenant_id", tenant_id).execute()
         admin_db.table("orders").delete().eq("tenant_id", tenant_id).execute()
         admin_db.table("order_attachments").delete().eq(
@@ -310,3 +320,382 @@ class TestOrderForecastsRls:
         row = forecast_fixture["staging"]()
         with pytest.raises(APIError):
             _replace(real_supabase_client, own, row["id"], [])
+
+
+_FORECAST_COLUMNS = (
+    "id, customer_id, product_id, extracted_product_name, period_start, period_end, "
+    "quantity, desired_deadline, certainty, status, source_attachment_id"
+)
+
+
+def _reflected(admin_db, tenant_id: str) -> list[dict[str, Any]]:
+    return _rows(
+        admin_db.table("forecasts")
+        .select(_FORECAST_COLUMNS)
+        .eq("tenant_id", tenant_id)
+        .order("id")
+        .execute()
+    )
+
+
+def _events(admin_db, forecast_id: int) -> list[dict[str, Any]]:
+    return _rows(
+        admin_db.table("forecast_events")
+        .select("kind, source_attachment_id, before, after")
+        .eq("forecast_id", forecast_id)
+        .order("id")
+        .execute()
+    )
+
+
+def _line_links(admin_db, attachment_id: str) -> list[int | None]:
+    return [
+        r["forecast_id"]
+        for r in _rows(
+            admin_db.table("order_forecasts")
+            .select("forecast_id")
+            .eq("source_attachment_id", attachment_id)
+            .order("line_index")
+            .execute()
+        )
+    ]
+
+
+@pytest.mark.integration
+class TestReflectForecasts:
+    """注文書の明細を顧客 × 製品 × 期間の内示へ反映する（Issue #726）。"""
+
+    def test_documents_are_reflected_into_one_forecast_per_unit(
+        self, admin_db, forecast_fixture
+    ):
+        own = forecast_fixture["tenants"]["own"]
+        first = forecast_fixture["staging"](received_at="2026-10-01T00:00:00+00:00")
+        second = forecast_fixture["staging"](received_at="2026-11-01T00:00:00+00:00")
+
+        _process_line_items(admin_db, first, [_NEXT_MONTH, _QUARTER], None, None)
+        _process_line_items(
+            admin_db, second, [{**_NEXT_MONTH, "quantity": 32000}], None, None
+        )
+
+        next_month, quarter = _reflected(admin_db, own)
+        assert next_month == {
+            "id": next_month["id"],
+            "customer_id": forecast_fixture["customer_id"],
+            "product_id": forecast_fixture["product_id"],
+            "extracted_product_name": "FILTER COMP",
+            "period_start": "2026-11-01",
+            "period_end": "2026-11-01",
+            "quantity": 32000,
+            "desired_deadline": None,
+            "certainty": "forecast",
+            "status": "open",
+            "source_attachment_id": second["id"],
+        }
+        # 複数の月をまとめた内示は月に分けない
+        assert (
+            quarter["period_start"],
+            quarter["period_end"],
+            quarter["quantity"],
+        ) == (
+            "2027-01-01",
+            "2027-03-01",
+            39600,
+        )
+        assert _events(admin_db, next_month["id"]) == [
+            {
+                "kind": "created_from_document",
+                "source_attachment_id": first["id"],
+                "before": None,
+                "after": {
+                    "quantity": 36000,
+                    "desired_deadline": None,
+                    "certainty": "forecast",
+                },
+            },
+            {
+                "kind": "updated_from_document",
+                "source_attachment_id": second["id"],
+                "before": {
+                    "quantity": 36000,
+                    "desired_deadline": None,
+                    "certainty": "forecast",
+                },
+                "after": {
+                    "quantity": 32000,
+                    "desired_deadline": None,
+                    "certainty": "forecast",
+                },
+            },
+        ]
+        assert _line_links(admin_db, first["id"]) == [next_month["id"], quarter["id"]]
+        assert _line_links(admin_db, second["id"]) == [next_month["id"]]
+
+    def test_reprocessing_the_same_document_does_not_add_events(
+        self, admin_db, forecast_fixture
+    ):
+        own = forecast_fixture["tenants"]["own"]
+        row = forecast_fixture["staging"]()
+
+        _process_line_items(admin_db, row, [_NEXT_MONTH], None, None)
+        _process_line_items(admin_db, row, [_NEXT_MONTH], None, None)
+
+        [forecast] = _reflected(admin_db, own)
+        assert [e["kind"] for e in _events(admin_db, forecast["id"])] == [
+            "created_from_document"
+        ]
+        assert _line_links(admin_db, row["id"]) == [forecast["id"]]
+
+    def test_manually_edited_forecast_is_not_overwritten(
+        self, admin_db, forecast_fixture
+    ):
+        own = forecast_fixture["tenants"]["own"]
+        first = forecast_fixture["staging"](received_at="2026-10-01T00:00:00+00:00")
+        second = forecast_fixture["staging"](received_at="2026-11-01T00:00:00+00:00")
+        _process_line_items(admin_db, first, [_NEXT_MONTH], None, None)
+        [forecast] = _reflected(admin_db, own)
+        admin_db.table("forecasts").update(
+            {"quantity": 30000, "manually_edited_at": "2026-10-15T00:00:00+00:00"}
+        ).eq("id", forecast["id"]).execute()
+
+        for _ in range(2):  # 処理し直しても履歴を重ねない
+            _process_line_items(
+                admin_db, second, [{**_NEXT_MONTH, "quantity": 32000}], None, None
+            )
+
+        [kept] = _reflected(admin_db, own)
+        assert (kept["quantity"], kept["source_attachment_id"]) == (30000, first["id"])
+        assert _events(admin_db, forecast["id"])[1:] == [
+            {
+                "kind": "document_not_applied",
+                "source_attachment_id": second["id"],
+                "before": {
+                    "quantity": 30000,
+                    "desired_deadline": None,
+                    "certainty": "forecast",
+                },
+                "after": {
+                    "quantity": 32000,
+                    "desired_deadline": None,
+                    "certainty": "forecast",
+                },
+            }
+        ]
+        # 反映しなかった注文書の明細も内示に結び付ける（画面で並べて見せるため）
+        assert _line_links(admin_db, second["id"]) == [forecast["id"]]
+
+    def test_canceled_forecast_is_not_updated(self, admin_db, forecast_fixture):
+        own = forecast_fixture["tenants"]["own"]
+        first = forecast_fixture["staging"](received_at="2026-10-01T00:00:00+00:00")
+        second = forecast_fixture["staging"](received_at="2026-11-01T00:00:00+00:00")
+        _process_line_items(admin_db, first, [_NEXT_MONTH], None, None)
+        [forecast] = _reflected(admin_db, own)
+        admin_db.table("forecasts").update({"status": "canceled"}).eq(
+            "id", forecast["id"]
+        ).execute()
+
+        _process_line_items(
+            admin_db, second, [{**_NEXT_MONTH, "quantity": 32000}], None, None
+        )
+
+        [kept] = _reflected(admin_db, own)
+        assert (kept["status"], kept["quantity"]) == ("canceled", 36000)
+        assert _events(admin_db, forecast["id"])[-1]["kind"] == "document_not_applied"
+
+    def test_older_document_does_not_overwrite_newer_values(
+        self, admin_db, forecast_fixture
+    ):
+        own = forecast_fixture["tenants"]["own"]
+        older = forecast_fixture["staging"](received_at="2026-10-01T00:00:00+00:00")
+        newer = forecast_fixture["staging"](received_at="2026-11-01T00:00:00+00:00")
+
+        _process_line_items(
+            admin_db, newer, [{**_NEXT_MONTH, "quantity": 32000}], None, None
+        )
+        _process_line_items(admin_db, older, [_NEXT_MONTH], None, None)
+
+        [forecast] = _reflected(admin_db, own)
+        assert (forecast["quantity"], forecast["source_attachment_id"]) == (
+            32000,
+            newer["id"],
+        )
+
+    def test_lines_of_the_same_unit_are_summed(self, admin_db, forecast_fixture):
+        """同じ注文書の同じ単位の明細は数量を合計し、希望納期は最も早い日にする。"""
+        own = forecast_fixture["tenants"]["own"]
+        row = forecast_fixture["staging"]()
+        december = {
+            **_NEXT_MONTH,
+            "forecast_period_start": "2026-12",
+            "forecast_period_end": "2026-12",
+        }
+
+        _process_line_items(
+            admin_db,
+            row,
+            [
+                {
+                    **december,
+                    "quantity": 200,
+                    "delivery_date": "2026-12-14",
+                    "certainty": "forecast_tentative",
+                },
+                {**december, "quantity": 100, "delivery_date": "2026-12-07"},
+            ],
+            None,
+            None,
+        )
+
+        [forecast] = _reflected(admin_db, own)
+        assert (
+            forecast["quantity"],
+            forecast["desired_deadline"],
+            forecast["certainty"],
+        ) == (300, "2026-12-07", "forecast")
+        assert _line_links(admin_db, row["id"]) == [forecast["id"], forecast["id"]]
+
+    def test_zero_quantity_does_not_create_but_updates(
+        self, admin_db, forecast_fixture
+    ):
+        own = forecast_fixture["tenants"]["own"]
+        first = forecast_fixture["staging"](received_at="2026-10-01T00:00:00+00:00")
+        second = forecast_fixture["staging"](received_at="2026-11-01T00:00:00+00:00")
+
+        _process_line_items(
+            admin_db, first, [{**_QUARTER, "quantity": 0}, _NEXT_MONTH], None, None
+        )
+        _process_line_items(
+            admin_db, second, [{**_NEXT_MONTH, "quantity": 0}], None, None
+        )
+
+        [forecast] = _reflected(admin_db, own)
+        assert (forecast["period_start"], forecast["quantity"]) == ("2026-11-01", 0)
+        assert _line_links(admin_db, first["id"]) == [None, forecast["id"]]
+
+    def test_unmatched_product_is_keyed_by_normalized_name(
+        self, admin_db, forecast_fixture
+    ):
+        own = forecast_fixture["tenants"]["own"]
+        first = forecast_fixture["staging"](received_at="2026-10-01T00:00:00+00:00")
+        second = forecast_fixture["staging"](received_at="2026-11-01T00:00:00+00:00")
+        unmatched = {
+            **_NEXT_MONTH,
+            "product_name_raw": "Unknown  Part 726",
+            "product_number_raw": None,
+        }
+
+        _process_line_items(admin_db, first, [unmatched], None, None)
+        _process_line_items(
+            admin_db,
+            second,
+            [{**unmatched, "product_name_raw": " UNKNOWN　part 726", "quantity": 1}],
+            None,
+            None,
+        )
+
+        [forecast] = _reflected(admin_db, own)
+        assert forecast["product_id"] is None
+        assert (forecast["extracted_product_name"], forecast["quantity"]) == (
+            "UNKNOWN　part 726",
+            1,
+        )
+
+    def test_unknown_customer_forecasts_are_not_merged(
+        self, admin_db, forecast_fixture
+    ):
+        """顧客不明の注文書は別の顧客の内示かもしれないので、注文書の明細ごとの内示にする。"""
+        own = forecast_fixture["tenants"]["own"]
+        first = forecast_fixture["staging"](with_customer=False)
+        second = forecast_fixture["staging"](with_customer=False)
+
+        _process_line_items(admin_db, first, [_NEXT_MONTH], None, None)
+        _process_line_items(admin_db, second, [_NEXT_MONTH], None, None)
+        _process_line_items(admin_db, second, [_NEXT_MONTH], None, None)
+
+        forecasts = _reflected(admin_db, own)
+        assert [f["customer_id"] for f in forecasts] == [None, None]
+        assert {f["source_attachment_id"] for f in forecasts} == {
+            first["id"],
+            second["id"],
+        }
+
+    def test_deleting_product_and_customer_keeps_forecast(
+        self, admin_db, forecast_fixture
+    ):
+        """重複製品・重複顧客の統合で統合元が消えても内示は残る（ON DELETE SET NULL）。"""
+        own = forecast_fixture["tenants"]["own"]
+        row = forecast_fixture["staging"]()
+        _process_line_items(admin_db, row, [_NEXT_MONTH], None, None)
+
+        admin_db.table("products").delete().eq(
+            "id", forecast_fixture["product_id"]
+        ).execute()
+
+        [forecast] = _reflected(admin_db, own)
+        assert forecast["product_id"] is None
+        assert forecast["extracted_product_name"] == "FILTER COMP"
+
+
+@pytest.mark.integration
+class TestForecastsRls:
+    def _seed(self, admin_db, forecast_fixture) -> None:
+        for key in ("own", "other"):
+            row = forecast_fixture["staging"](key)
+            _replace(
+                admin_db,
+                forecast_fixture["tenants"][key],
+                row["id"],
+                [
+                    {
+                        "line_index": 0,
+                        "extracted_product_name": f"P-{key}",
+                        "quantity": 1,
+                        "certainty": "forecast",
+                    }
+                ],
+            )
+
+    def test_user_jwt_sees_only_own_tenant(
+        self, real_supabase_client, admin_db, forecast_fixture
+    ):
+        self._seed(admin_db, forecast_fixture)
+        tenants = forecast_fixture["tenants"]
+
+        visible = _rows(
+            real_supabase_client.table("forecasts")
+            .select("tenant_id, extracted_product_name")
+            .in_("tenant_id", [tenants["own"], tenants["other"]])
+            .execute()
+        )
+        events = _rows(
+            real_supabase_client.table("forecast_events")
+            .select("tenant_id")
+            .in_("tenant_id", [tenants["own"], tenants["other"]])
+            .execute()
+        )
+
+        assert visible == [
+            {"tenant_id": tenants["own"], "extracted_product_name": "P-own"}
+        ]
+        assert events == [{"tenant_id": tenants["own"]}]
+
+    def test_user_jwt_cannot_write(
+        self, real_supabase_client, admin_db, forecast_fixture
+    ):
+        self._seed(admin_db, forecast_fixture)
+        own = forecast_fixture["tenants"]["own"]
+
+        updated = _rows(
+            real_supabase_client.table("forecasts")
+            .update({"quantity": 999})
+            .eq("tenant_id", own)
+            .execute()
+        )
+        assert updated == []
+        assert [f["quantity"] for f in _reflected(admin_db, own)] == [1]
+
+        row = forecast_fixture["staging"]()
+        with pytest.raises(APIError):
+            real_supabase_client.rpc(
+                "reflect_order_forecasts",
+                {"p_tenant_id": own, "p_attachment_id": row["id"]},
+            ).execute()

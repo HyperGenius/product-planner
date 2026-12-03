@@ -5,7 +5,8 @@
 改めて注文が来るため起票は要らないが、前もって着手・材料を手配するために数量を見せる。
 
 このモジュールは抽出スキーマの項目定義と、抽出結果の解釈（純粋関数）だけを持つ。
-保存は取り込み（`pdf_order_parsing_service`）が RPC `replace_order_forecasts` で行う。
+保存は取り込み（`pdf_order_parsing_service`）が RPC `replace_order_forecasts` で行い、同じ RPC が
+注文書をまたいだ顧客 × 製品 × 期間の内示（`forecasts`）へ反映する（Issue #726）。
 """
 
 import re
@@ -45,6 +46,7 @@ FORECAST_INSTRUCTION = (
     "内示・内々示は数量が0でも明細として返してください。"
 )
 
+_DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _MONTH_PATTERN = re.compile(r"^\s*(\d{4})-(\d{1,2})(?:-(\d{1,2}))?\s*$")
 
 
@@ -96,3 +98,20 @@ def forecast_quantity(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int):
         return None
     return value if value >= 0 else None
+
+
+def forecast_delivery_date(value: Any) -> str | None:
+    """内示の明細の納期（`YYYY-MM-DD`）。月単位の内示・読めない値は None。
+
+    内示の希望納期（`forecasts.desired_deadline`）になる。RPC が date に変換するので、
+    実在しない日付を渡すと注文書の内示がまとめて保存できなくなる（Issue #726）。
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not _DATE_PATTERN.match(text):
+        return None
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError:
+        return None
