@@ -191,7 +191,35 @@ class TestDailyReportProgressRouter:
                     "last_work_date": "2026-09-03",
                     "customer_names": ["顧客A"],
                     "other_customer_orders": [],
-                }
+                    "forecasts": [],
+                },
+                {
+                    "product_id": 100,
+                    "product_name": "ピン",
+                    "product_code": None,
+                    "product_has_routings": True,
+                    "process_name": "プレス",
+                    "reason": "no_candidate_order",
+                    "category": "no_order",
+                    "row_count": 1,
+                    "qty": 10,
+                    "first_work_date": "2026-09-02",
+                    "last_work_date": "2026-09-02",
+                    "customer_names": ["顧客A"],
+                    "other_customer_orders": [],
+                    "forecasts": [
+                        {
+                            "forecast_id": 7,
+                            "customer_id": None,
+                            "customer_name": None,
+                            "period_start": None,
+                            "period_end": None,
+                            "quantity": None,
+                            "ordered_quantity": 0,
+                            "order_state": "none",
+                        }
+                    ],
+                },
             ],
         }
         with patch(

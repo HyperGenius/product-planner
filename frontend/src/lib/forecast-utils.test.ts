@@ -6,6 +6,7 @@ import type { ForecastEvent } from "@/types/forecast"
 import {
   describeForecastEventValues,
   filterForecasts,
+  forecastMarkLabel,
   forecastProductLabel,
   formatForecastPeriod,
   newOrderHrefForForecast,
@@ -143,5 +144,37 @@ describe("parseQuantityInput", () => {
     expect(parseQuantityInput("-1")).toBeUndefined()
     expect(parseQuantityInput("1.5")).toBeUndefined()
     expect(parseQuantityInput("99999999999")).toBeUndefined()
+  })
+})
+
+describe("forecastMarkLabel（Issue #732）", () => {
+  const mark = {
+    forecast_id: 1,
+    customer_id: 1,
+    customer_name: "顧客A",
+    period_start: "2027-01-01",
+    period_end: "2027-03-01",
+    quantity: 1200,
+    ordered_quantity: 0,
+    order_state: "none" as const,
+  }
+
+  it("顧客・期間・数量。一部受注なら受注済みの数を添える", () => {
+    expect(forecastMarkLabel(mark)).toBe("顧客A・2027年1月〜3月・1,200個")
+    expect(forecastMarkLabel({ ...mark, ordered_quantity: 400, order_state: "partial" })).toBe(
+      "顧客A・2027年1月〜3月・1,200個（受注済み 400個）",
+    )
+  })
+
+  it("分からない値は省き、顧客不明だけは書く", () => {
+    expect(
+      forecastMarkLabel({
+        ...mark,
+        customer_name: null,
+        period_start: null,
+        period_end: null,
+        quantity: null,
+      }),
+    ).toBe("顧客不明")
   })
 })

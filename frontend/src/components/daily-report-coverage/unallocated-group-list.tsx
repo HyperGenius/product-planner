@@ -15,6 +15,7 @@ import {
 } from "@/lib/daily-report-coverage-utils"
 import { formatWorkDate } from "@/lib/daily-report-name-utils"
 import type { UnallocatedGroup } from "@/types/daily-report-progress"
+import { ProductForecastMarks } from "./product-forecast-marks"
 import { UnallocatedActualsTable } from "./unallocated-actuals-table"
 
 /** 一度に描画する行数。残りは「さらに表示」で出す */
@@ -172,6 +173,7 @@ export function UnallocatedGroupRow({
                 ))}
               </span>
             )}
+            <ProductForecastMarks forecasts={group.forecasts} />
             <span className="block text-xs text-muted-foreground">
               {formatRange(group)}
               {group.customer_names.length > 0 && `・${group.customer_names.join("、")}`}

@@ -4,9 +4,11 @@ from typing import Any
 import pytest
 from app.services.forecast_service import (
     is_past_forecast,
+    marks_for_customers,
     order_in_forecast_period,
     ordered_summary,
     pending_document_value,
+    product_forecast_marks,
     rank_candidate_orders,
     summarize_documents,
 )
@@ -221,3 +223,113 @@ class TestCandidateOrders:
             (1, False),
             (2, False),
         ]
+
+
+_TODAY = date(2026, 12, 4)
+
+
+def _forecast(forecast_id: int, **extra: Any) -> dict[str, Any]:
+    return {
+        "id": forecast_id,
+        "customer_id": 10,
+        "product_id": 100,
+        "period_start": "2026-12-01",
+        "period_end": "2026-12-01",
+        "quantity": 100,
+        "status": "open",
+        **extra,
+    }
+
+
+@pytest.mark.unit
+class TestProductForecastMarks:
+    def test_open_forecasts_not_yet_ordered_by_product(self):
+        forecasts = [
+            _forecast(1, period_start="2027-01-01", period_end="2027-01-01"),
+            _forecast(2),
+            _forecast(3, product_id=200, customer_id=None, quantity=None),
+        ]
+
+        marks = product_forecast_marks(forecasts, {}, {10: "顧客A"}, _TODAY)
+
+        # 期間の早い順
+        assert [m["forecast_id"] for m in marks[100]] == [2, 1]
+        assert marks[100][0] == {
+            "forecast_id": 2,
+            "customer_id": 10,
+            "customer_name": "顧客A",
+            "period_start": "2026-12-01",
+            "period_end": "2026-12-01",
+            "quantity": 100,
+            "ordered_quantity": 0,
+            "order_state": "none",
+        }
+        assert marks[200][0]["customer_name"] is None
+        assert marks[200][0]["quantity"] is None
+
+    def test_excludes_canceled_unmatched_past_and_ordered(self):
+        forecasts = [
+            _forecast(1, status="canceled"),
+            _forecast(2, product_id=None),
+            # 期間の最後の月が今月より前
+            _forecast(3, period_start="2026-10-01", period_end="2026-11-01"),
+            # 受注済み
+            _forecast(4),
+            # 一部受注は出す
+            _forecast(5),
+        ]
+        linked = {
+            4: [{"status": "confirmed", "quantity": 100}],
+            5: [
+                {"status": "confirmed", "quantity": 30},
+                # 取り消した受注は数えない
+                {"status": "canceled", "quantity": 70},
+            ],
+        }
+
+        marks = product_forecast_marks(forecasts, linked, {}, _TODAY)
+
+        assert [
+            (m["forecast_id"], m["ordered_quantity"], m["order_state"])
+            for m in marks[100]
+        ] == [(5, 30, "partial")]
+
+    def test_unknown_period_comes_last(self):
+        forecasts = [
+            _forecast(1, period_start=None, period_end=None),
+            _forecast(2, period_start="2027-03-01", period_end="2027-03-01"),
+        ]
+
+        marks = product_forecast_marks(forecasts, {}, {}, _TODAY)
+
+        assert [m["forecast_id"] for m in marks[100]] == [2, 1]
+
+    def test_forecast_linked_only_to_canceled_orders_is_not_ordered(self):
+        linked = {1: [{"status": "canceled", "quantity": 100}]}
+
+        marks = product_forecast_marks([_forecast(1)], linked, {}, _TODAY)
+
+        assert marks[100][0]["order_state"] == "none"
+
+
+@pytest.mark.unit
+class TestMarksForCustomers:
+    def test_same_customer_first_keeping_order(self):
+        marks: list[dict[str, Any]] = [
+            {"forecast_id": 1, "customer_id": 20},
+            {"forecast_id": 2, "customer_id": 10},
+            {"forecast_id": 3, "customer_id": None},
+            {"forecast_id": 4, "customer_id": 10},
+        ]
+
+        ordered = marks_for_customers(marks, [10])
+
+        assert [m["forecast_id"] for m in ordered] == [2, 4, 1, 3]
+
+    def test_no_customer_keeps_order(self):
+        marks = [
+            {"forecast_id": 1, "customer_id": 20},
+            {"forecast_id": 2, "customer_id": 10},
+        ]
+
+        assert marks_for_customers(marks, []) == marks

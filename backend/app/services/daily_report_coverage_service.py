@@ -23,6 +23,8 @@ from app.services.daily_report_coverage import (
     period_start,
 )
 from app.services.daily_report_name_matching_service import fetch_all_rows
+from app.services.forecast_mark_service import load_product_forecast_marks
+from app.services.forecast_service import marks_for_customers
 from app.utils.calendar import JST
 from supabase import Client  # type: ignore
 
@@ -158,7 +160,8 @@ def get_coverage(
 
     `months` は直近何か月（今月を含む、JST）の加工日で絞り込むか。None ならすべての期間。
     """
-    since = period_start(today or datetime.now(JST).date(), months)
+    today = today or datetime.now(JST).date()
+    since = period_start(today, months)
     computed_at, coverage = _fetch_run(db, tenant_id)
     customer_rows = _fetch_by_id(
         db, SupabaseTableName.CUSTOMERS.value, "id, name, alias", tenant_id
@@ -183,6 +186,12 @@ def get_coverage(
         )
     }
     routed = _fetch_routed_product_ids(db, tenant_id)
+    # 受注の無い実績に、その製品のまだ受注になっていない内示を並べる（Issue #732）
+    forecast_marks = (
+        load_product_forecast_marks(db, tenant_id, today)
+        if any(g.reason == "no_candidate_order" for g in groups)
+        else {}
+    )
 
     return {
         "computed_at": computed_at,
@@ -222,6 +231,13 @@ def get_coverage(
                     }
                     for o in g.other_customer_orders
                 ],
+                "forecasts": (
+                    marks_for_customers(
+                        forecast_marks.get(g.product_id, []), g.customer_ids
+                    )
+                    if g.reason == "no_candidate_order"
+                    else []
+                ),
             }
             for g in groups
         ],

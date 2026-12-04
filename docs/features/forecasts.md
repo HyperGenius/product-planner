@@ -69,6 +69,12 @@ Frontend `FORECAST_EDITOR_ROLES` を揃える）。
   `rank_candidate_orders()`）。取り消した内示には結び付いていない受注を出さない
 - 受注を変えるミューテーションは `invalidateOrdersAndShipments()` で `["forecasts"]` も無効化する（受注済み数量が受注から決まるため）
 
+## 日報の実績に並べる（Issue #732）
+
+日報の実績のハブの「③ 受注の無い製造を確かめる」と「作り置き（推定）」に、その製品のまだ受注になっていない内示（未受注・一部受注）を印として並べ、
+内示の詳細へ移れるようにした。判定はこの画面と同じ `forecast_service` の関数（`ordered_summary()` / `is_past_forecast()`）で行う。
+詳細は [daily-report-hub.md](daily-report-hub.md) の「③・作り置きに並べる内示」。
+
 ## API
 
 | メソッド | パス | 内容 |

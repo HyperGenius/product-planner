@@ -11,13 +11,24 @@ OTHER_TENANT = "tenant-2"
 TODAY = date(2026, 10, 21)
 
 
+class _FakeNot:
+    def __init__(self, query: _FakeQuery):
+        self._query = query
+
+    def is_(self, column, value):
+        # `.not_.is_(column, "null")` のみ使う
+        assert value == "null"
+        self._query._rows = [r for r in self._query._rows if r.get(column) is not None]
+        return self._query
+
+
 class _FakeQuery:
     """PostgREST のクエリチェーンを受け、絞り込みを行に適用して `.range()` の範囲を返す。"""
 
     def __init__(self, rows: list[dict[str, Any]]):
         self._rows = list(rows)
         self._range: tuple[int, int] | None = None
-        self.not_ = self
+        self.not_ = _FakeNot(self)
 
     def select(self, *_args, **_kwargs):
         return self
@@ -31,9 +42,8 @@ class _FakeQuery:
         return self
 
     def is_(self, column, value):
-        # `.not_.is_(column, "null")` のみ使う
         assert value == "null"
-        self._rows = [r for r in self._rows if r.get(column) is not None]
+        self._rows = [r for r in self._rows if r.get(column) is None]
         return self
 
     def or_(self, filters):
@@ -283,3 +293,72 @@ class TestGetCoverage:
         assert result["computed_at"] is None
         assert result["summary"]["total_qty"] == 0
         assert result["groups"] == []
+
+
+class TestCoverageForecastMarks:
+    """受注の無い実績に、その製品のまだ受注になっていない内示を並べる（Issue #732）。"""
+
+    @staticmethod
+    def _forecast(forecast_id, customer_id, **extra):
+        return {
+            "tenant_id": TENANT,
+            "id": forecast_id,
+            "customer_id": customer_id,
+            "product_id": 100,
+            "period_start": "2026-11-01",
+            "period_end": "2026-11-01",
+            "quantity": 100,
+            "status": "open",
+            **extra,
+        }
+
+    def test_marks_on_no_candidate_order_groups_only(self):
+        tables = _tables(
+            forecasts=[
+                # 別の顧客の内示も出す（明細の顧客の内示が先）
+                self._forecast(
+                    1, 20, period_start="2026-10-01", period_end="2026-10-01"
+                ),
+                self._forecast(2, 10),
+                # 受注済み・取り消し・他テナントは出さない
+                self._forecast(3, 10),
+                self._forecast(4, 10, status="canceled"),
+                {**self._forecast(5, 10), "tenant_id": OTHER_TENANT},
+            ],
+            forecast_order_links=[
+                {
+                    "tenant_id": TENANT,
+                    "id": 1,
+                    "forecast_id": 3,
+                    "unlinked_at": None,
+                    "orders": {"status": "confirmed", "quantity": 100},
+                },
+                # 外した結び付けは数えない
+                {
+                    "tenant_id": TENANT,
+                    "id": 2,
+                    "forecast_id": 2,
+                    "unlinked_at": "2026-10-20T00:00:00+00:00",
+                    "orders": {"status": "confirmed", "quantity": 100},
+                },
+            ],
+        )
+        tables["customers"] += [
+            {"tenant_id": TENANT, "id": 20, "name": "株式会社顧客B", "alias": "顧客B"}
+        ]
+
+        result = service.get_coverage(_fake_db(tables), TENANT, None, TODAY)
+
+        groups = {g["category"]: g for g in result["groups"]}
+        assert [
+            (m["forecast_id"], m["customer_name"], m["order_state"])
+            for m in groups["closed_order_only"]["forecasts"]
+        ] == [(2, "顧客A", "none"), (1, "顧客B", "none")]
+        # 受注が無い以外の理由には出さない
+        assert groups["no_work_date"]["forecasts"] == []
+        assert groups["no_routing_process"]["forecasts"] == []
+
+    def test_no_forecasts(self):
+        result = service.get_coverage(_fake_db(_tables()), TENANT, None, TODAY)
+
+        assert all(g["forecasts"] == [] for g in result["groups"])

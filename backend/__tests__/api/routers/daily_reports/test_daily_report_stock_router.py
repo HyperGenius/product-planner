@@ -115,9 +115,22 @@ class TestDailyReportStockRouter:
                 "baseline_date": None,
             },
         ]
+        mark = {
+            "forecast_id": 7,
+            "customer_id": 10,
+            "customer_name": "顧客A",
+            "period_start": "2026-12-01",
+            "period_end": "2026-12-01",
+            "quantity": 300,
+            "ordered_quantity": 100,
+            "order_state": "partial",
+        }
         with (
             patch(f"{ROUTER}.fetch_all_rows", side_effect=[estimates, feedback]),
             patch(f"{ROUTER}.fetch_last_computed_at", return_value=COMPUTED_AT),
+            patch(
+                f"{ROUTER}.load_product_forecast_marks", return_value={100: [mark]}
+            ) as load_marks,
         ):
             response = client.get("/daily-reports/stock-estimates")
 
@@ -130,11 +143,26 @@ class TestDailyReportStockRouter:
             ("プレス", 20),
         ]
         assert body["items"][0]["product_name"] == "ピン"
+        # 推定の製品ごとに、まだ受注になっていない内示を並べる（Issue #732）
+        load_marks.assert_called_once_with(mock_client, TENANT)
+        assert [i["forecasts"] for i in body["items"]] == [[mark], [mark]]
         # 指摘日時の新しい順。マスタに無い製品は名前が None
         assert [(f["product_id"], f["product_name"]) for f in body["feedback"]] == [
             (999, None),
             (100, "ピン"),
         ]
+
+    def test_get_stock_estimates_without_estimates_skips_forecasts(self, mock_client):
+        with (
+            patch(f"{ROUTER}.fetch_all_rows", side_effect=[[], []]),
+            patch(f"{ROUTER}.fetch_last_computed_at", return_value=None),
+            patch(f"{ROUTER}.load_product_forecast_marks") as load_marks,
+        ):
+            response = client.get("/daily-reports/stock-estimates")
+
+        assert response.status_code == 200
+        assert response.json()["items"] == []
+        load_marks.assert_not_called()
 
     # --- 指摘の登録 -----------------------------------------------------------
 

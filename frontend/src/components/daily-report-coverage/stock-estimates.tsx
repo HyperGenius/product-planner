@@ -17,6 +17,7 @@ import {
   stockPlaceLabel,
 } from "@/lib/daily-report-stock-utils"
 import type { StockFeedback } from "@/types/daily-report-stock"
+import { ProductForecastMarks } from "./product-forecast-marks"
 import { StockFeedbackDialog, type StockFeedbackTarget } from "./stock-feedback-dialog"
 
 /**
@@ -97,6 +98,7 @@ export function StockEstimates({ canEdit }: { canEdit: boolean }) {
                         <p className="text-xs text-muted-foreground">
                           最後の動き {formatWorkDate(item.last_movement_date)}
                         </p>
+                        <ProductForecastMarks forecasts={item.forecasts} />
                         {feedback && <FeedbackNote feedback={feedback} />}
                       </div>
                       <span className="text-sm tabular-nums">{item.qty.toLocaleString()} 個</span>
