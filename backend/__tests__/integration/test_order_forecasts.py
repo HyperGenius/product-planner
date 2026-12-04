@@ -1285,3 +1285,91 @@ class TestForecastOrderLinks:
             ).execute()
         assert exc.value.code == "42501"
         assert _active(admin_db, own) == [(forecast["id"], order["id"], "auto")]
+
+
+@pytest.mark.integration
+class TestProductForecastMarks:
+    """日報の実績に並べる、まだ受注になっていない内示（Issue #732）。"""
+
+    def test_marks_follow_linked_orders(
+        self, real_supabase_client, admin_db, forecast_fixture
+    ):
+        from datetime import date
+
+        from app.services.forecast_mark_service import load_product_forecast_marks
+
+        own = forecast_fixture["tenants"]["own"]
+        product_id = forecast_fixture["product_id"]
+        row = forecast_fixture["staging"]()
+        _process_line_items(admin_db, row, [_NEXT_MONTH], None, None)
+        [forecast] = _reflected(admin_db, own)
+        # 2026年11月の内示を、11月の時点で見る
+        today = date(2026, 11, 2)
+
+        marks = load_product_forecast_marks(real_supabase_client, own, today)
+        assert [
+            (m["forecast_id"], m["customer_name"], m["quantity"], m["order_state"])
+            for m in marks[product_id]
+        ] == [
+            (forecast["id"], "integration forecast customer", 36000, "none"),
+        ]
+
+        # 正式な注文が結び付くと一部受注、内示の数量に届くと出さない
+        _order(admin_db, forecast_fixture, "2026-11-20", status="confirmed")
+        [mark] = load_product_forecast_marks(real_supabase_client, own, today)[
+            product_id
+        ]
+        assert (mark["ordered_quantity"], mark["order_state"]) == (9000, "partial")
+
+        _order(
+            admin_db,
+            forecast_fixture,
+            "2026-11-27",
+            status="confirmed",
+            quantity=27000,
+        )
+        assert load_product_forecast_marks(real_supabase_client, own, today) == {}
+
+        # 受注を取り消すと未受注に戻る
+        admin_db.table("orders").update({"status": "canceled"}).eq(
+            "tenant_id", own
+        ).execute()
+        assert product_id in load_product_forecast_marks(
+            real_supabase_client, own, today
+        )
+        # 期間が過ぎた内示は出さない
+        assert (
+            load_product_forecast_marks(real_supabase_client, own, date(2026, 12, 4))
+            == {}
+        )
+
+    def test_other_tenant_forecasts_are_not_visible(
+        self, real_supabase_client, admin_db, forecast_fixture
+    ):
+        """ユーザー JWT で読むので、所属していないテナントの内示は RLS で見えない。"""
+        from datetime import date
+
+        from app.services.forecast_mark_service import load_product_forecast_marks
+
+        other = forecast_fixture["tenants"]["other"]
+        row = forecast_fixture["staging"]("other")
+        _replace(
+            admin_db,
+            other,
+            row["id"],
+            [
+                {
+                    "line_index": 0,
+                    "product_id": forecast_fixture["product_id"],
+                    "period_start": "2026-11-01",
+                    "period_end": "2026-11-01",
+                    "quantity": 1,
+                    "certainty": "forecast",
+                }
+            ],
+        )
+
+        assert (
+            load_product_forecast_marks(real_supabase_client, other, date(2026, 11, 2))
+            == {}
+        )

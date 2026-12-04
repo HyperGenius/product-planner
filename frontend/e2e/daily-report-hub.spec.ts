@@ -68,6 +68,7 @@ function group(fields: Record<string, unknown>) {
     last_work_date: "2026-11-20",
     customer_names: ["サンプル"],
     other_customer_orders: [],
+    forecasts: [],
     ...fields,
   }
 }
@@ -94,7 +95,7 @@ const COVERAGE = {
     group({ qty: 500, row_count: 6 }),
     group({ product_id: 104, product_name: "ピンD", product_code: "DW-104", category: "other_customer_order", qty: 240, other_customer_orders: [{ id: 7, order_number: "S-0007", customer_name: "テスト精機" }] }),
     group({ product_id: 104, product_name: "ピンD", product_code: "DW-104", process_name: "カシメ", reason: "before_order_date", category: "stocked", qty: 120 }),
-    group({ product_id: 103, product_name: "カバーC", product_code: "DW-103", category: "closed_order_only", qty: 80 }),
+    group({ product_id: 103, product_name: "カバーC", product_code: "DW-103", category: "closed_order_only", qty: 80, forecasts: [{ forecast_id: 21, customer_id: 1, customer_name: "サンプル", period_start: "2026-12-01", period_end: "2026-12-01", quantity: 600, ordered_quantity: 200, order_state: "partial" }] }),
   ],
 }
 
@@ -126,8 +127,8 @@ const COMPARISON = {
 const STOCK = {
   computed_at: "2026-11-25T00:15:00Z",
   items: [
-    { product_id: 104, product_name: "ピンD", product_code: "DW-104", process_name: "カシメ", next_process_name: "検査", qty: 120, last_movement_date: "2026-11-20" },
-    { product_id: 101, product_name: "ブラケットA", product_code: "DW-101", process_name: "プレス", next_process_name: null, qty: 300, last_movement_date: "2026-11-18" },
+    { product_id: 104, product_name: "ピンD", product_code: "DW-104", process_name: "カシメ", next_process_name: "検査", qty: 120, last_movement_date: "2026-11-20", forecasts: [{ forecast_id: 22, customer_id: 1, customer_name: "テスト精機", period_start: "2027-01-01", period_end: "2027-03-01", quantity: 900, ordered_quantity: 0, order_state: "none" }] },
+    { product_id: 101, product_name: "ブラケットA", product_code: "DW-101", process_name: "プレス", next_process_name: null, qty: 300, last_movement_date: "2026-11-18", forecasts: [] },
   ],
   feedback: [],
 }
@@ -267,12 +268,21 @@ test.describe("日報の実績のハブと各ページ（Issue #707）", () => {
     await open(page, "/master/daily-reports/unordered")
     await expect(page.getByRole("heading", { level: 1 })).toContainText("4件", { timeout: 30000 })
     await expect(page.getByRole("region", { name: "受注の無い製造" }).getByRole("listitem")).toHaveCount(4)
+    // その製品のまだ受注になっていない内示（#732）
+    await expect(page.getByRole("link", { name: "サンプル・2026年12月・600個（受注済み 200個）" })).toHaveAttribute(
+      "href",
+      "/orders/forecasts/21",
+    )
     await screenshot(page, "unordered-1920")
   })
 
   test("作り置き（推定）", async ({ page }) => {
     await open(page, "/master/daily-reports/stock")
     await expect(page.getByRole("heading", { level: 1 })).toContainText("2製品", { timeout: 30000 })
+    await expect(page.getByRole("link", { name: "テスト精機・2027年1月〜3月・900個" })).toHaveAttribute(
+      "href",
+      "/orders/forecasts/22",
+    )
     await screenshot(page, "stock-1920")
   })
 

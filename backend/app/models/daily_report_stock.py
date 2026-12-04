@@ -5,6 +5,8 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.models.daily_report_progress import ProductForecastMark
+
 StockFeedbackKind = Literal["not_stocked", "stock_process"]
 
 _NOTE_MAX_LENGTH = 500
@@ -21,6 +23,8 @@ class StockEstimateResponse(BaseModel):
     qty: int
     # 最後に増減した加工日（指摘の基準日の方が新しければ基準日）
     last_movement_date: date | None
+    # その製品のまだ受注になっていない内示（期間の早い順。Issue #732）
+    forecasts: list[ProductForecastMark]
 
 
 class StockFeedbackResponse(BaseModel):

@@ -3,6 +3,8 @@
  * Backend の `app/models/daily_report_progress.py` と一致させること。
  */
 
+import type { ForecastOrderState } from "@/types/forecast"
+
 export type ProgressStatus = "not_started" | "in_progress" | "completed"
 
 /** completed の根拠（quantity: 良品数が受注数量以上 / later_process: 後の工程に実績がある） */
@@ -119,6 +121,25 @@ export interface OtherCustomerOrder {
   customer_name: string | null
 }
 
+/**
+ * その製品のまだ受注になっていない内示（Issue #732）。日報の実績の画面に印として並べる。
+ * Backend の `ProductForecastMark`（`app/models/daily_report_progress.py`）と揃える
+ */
+export interface ProductForecastMark {
+  forecast_id: number
+  customer_id: number | null
+  /** 顧客の通称（無ければ名称）。顧客不明の内示は null */
+  customer_name: string | null
+  /** 対象期間の開始月・終了月（月の1日、日付のみ）。読めなかった内示は null */
+  period_start: string | null
+  period_end: string | null
+  quantity: number | null
+  /** 結び付けた受注（取り消しを除く）の数量の合計 */
+  ordered_quantity: number
+  /** 受注済みの内示は出さない */
+  order_state: Exclude<ForecastOrderState, "ordered">
+}
+
 /** 未割当の (製品, 工程名, 理由) ごとのまとめ */
 export interface UnallocatedGroup {
   product_id: number
@@ -138,6 +159,11 @@ export interface UnallocatedGroup {
   customer_names: string[]
   /** `other_customer_order` のときの該当の受注（それ以外は空） */
   other_customer_orders: OtherCustomerOrder[]
+  /**
+   * reason が `no_candidate_order` のとき、その製品のまだ受注になっていない内示
+   * （明細の顧客と同じ顧客の内示が先。それ以外の理由は空。Issue #732）
+   */
+  forecasts: ProductForecastMark[]
 }
 
 /** GET /daily-reports/coverage */

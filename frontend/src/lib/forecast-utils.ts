@@ -1,5 +1,6 @@
 import { format, parseISO } from "date-fns"
 import { buildNewOrderHref } from "@/lib/order-prefill-utils"
+import type { ProductForecastMark } from "@/types/daily-report-progress"
 import type {
   ForecastCertainty,
   ForecastEvent,
@@ -164,4 +165,20 @@ function describeLinkEvent(
   }
   const reason = typeof after.reason === "string" ? UNLINK_REASON_LABELS[after.reason] : undefined
   return [reason ? `${order}（${reason}）` : order]
+}
+
+/**
+ * 日報の実績の画面に並べる内示の印の表示（Issue #732）。「顧客A・2026年12月・300個（受注済み 100個）」。
+ * 分からない値は省く（顧客不明だけは書く）
+ */
+export function forecastMarkLabel(mark: ProductForecastMark): string {
+  const parts = [mark.customer_name ?? "顧客不明"]
+  if (mark.period_start && mark.period_end) {
+    parts.push(formatForecastPeriod(mark.period_start, mark.period_end))
+  }
+  if (mark.quantity !== null) parts.push(`${mark.quantity.toLocaleString()}個`)
+  const label = parts.join("・")
+  return mark.order_state === "partial"
+    ? `${label}（受注済み ${mark.ordered_quantity.toLocaleString()}個）`
+    : label
 }

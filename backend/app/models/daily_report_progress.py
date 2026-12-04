@@ -113,6 +113,23 @@ class OtherCustomerOrder(BaseModel):
     customer_name: str | None
 
 
+class ProductForecastMark(BaseModel):
+    """その製品のまだ受注になっていない内示（Issue #732）。日報の実績の画面に印として並べる"""
+
+    forecast_id: int
+    customer_id: int | None
+    # 顧客の通称（無ければ名称）。顧客不明の内示は None
+    customer_name: str | None
+    # 対象期間の開始月・終了月（月の1日）。読めなかった内示は None
+    period_start: date | None
+    period_end: date | None
+    quantity: int | None
+    # 結び付けた受注（取り消しを除く）の数量の合計
+    ordered_quantity: int
+    # none: 未受注 / partial: 一部受注（受注済みの内示は出さない）
+    order_state: Literal["none", "partial"]
+
+
 class UnallocatedGroupResponse(BaseModel):
     product_id: int
     product_name: str | None
@@ -130,6 +147,9 @@ class UnallocatedGroupResponse(BaseModel):
     customer_names: list[str]
     # other_customer_order のときの該当の受注（それ以外は空）
     other_customer_orders: list[OtherCustomerOrder]
+    # reason が no_candidate_order のとき、その製品のまだ受注になっていない内示（明細の顧客と同じ顧客の内示が先。
+    # それ以外の理由は空。Issue #732）
+    forecasts: list[ProductForecastMark]
 
 
 class DailyReportCoverageResponse(BaseModel):

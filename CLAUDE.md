@@ -434,6 +434,12 @@ cd backend && ruff check . && mypy .
     手で外した組み合わせ（`manual`）は自動で結び付け直さない。受注済み数量・状態は保存せず API で求める（`ordered_summary()`）。受注を変える
     ミューテーションは `invalidateOrdersAndShipments()` で `["forecasts"]` も無効化する。手での結び付けは SECURITY DEFINER の RPC
     `link_forecast_order` / `unlink_forecast_order` だけ（P0001 → 409）
+  - **日報の実績に並べる内示（Issue #732）**: ③（未割当の理由が `no_candidate_order` のまとまり）と作り置きの行に、その製品のまだ受注になっていない内示を
+    `GET /daily-reports/coverage` の `groups[].forecasts`・`GET /daily-reports/stock-estimates` の `items[].forecasts` で載せる（API は足さない）。判定は内示の画面と同じ
+    `forecast_service.product_forecast_marks()`（`ordered_summary()` / `is_past_forecast()`）で、読み出しは `forecast_mark_service.load_product_forecast_marks()`。
+    顧客は問わない（#625・商流）。印だけで**分類・ハブの件数・要確認は変えない**。内示・受注を変えるミューテーションは `["daily-report-coverage"]` / `["daily-report-stock"]` も
+    無効化する。③・作り置きを描画するテストのフィクスチャには `forecasts: []` が要る。照合状況のサービスの unit テストの `_FakeQuery` は `.is_()`（IS NULL）と
+    `.not_.is_()`（IS NOT NULL）を区別する
   - **抽出の `max_tokens` は思考も含む**: 抽出のモデル（Claude Sonnet 5 等）は `thinking` を省略すると adaptive で思考し、
     思考のトークンも `max_tokens` に数えられる。スキーマの項目や指示を足すと思考が増え、4096 では JSON が1文字も出ずに
     空の結果（＝「明細なし」）になった。上限は `EXTRACTION_MAX_TOKENS`（16000）にそろえ、`stop_reason` が `max_tokens` /

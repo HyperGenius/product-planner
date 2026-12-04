@@ -60,6 +60,7 @@ function group(overrides: Partial<UnallocatedGroup>): UnallocatedGroup {
     last_work_date: "2026-09-10",
     customer_names: ["顧客A社"],
     other_customer_orders: [],
+    forecasts: [],
     ...overrides,
   }
 }
@@ -158,6 +159,7 @@ beforeEach(() => {
             next_process_name: "溶接",
             qty: 40,
             last_movement_date: "2026-11-20",
+            forecasts: [],
           },
           {
             product_id: 1,
@@ -167,6 +169,7 @@ beforeEach(() => {
             next_process_name: null,
             qty: 10,
             last_movement_date: "2026-11-21",
+            forecasts: [],
           },
         ],
         feedback: [],
@@ -433,6 +436,51 @@ describe("日報の実績の各ページ（Issue #707）", () => {
       "href",
       "/orders/78",
     )
+  })
+
+  it("③: 受注の無い実績に、その製品のまだ受注になっていない内示を出し、内示の詳細へ移れる（#732）", async () => {
+    mockSources({
+      coverage: {
+        ...COVERAGE,
+        groups: [
+          group({
+            category: "closed_order_only",
+            forecasts: [
+              {
+                forecast_id: 41,
+                customer_id: 1,
+                customer_name: "顧客A社",
+                period_start: "2026-12-01",
+                period_end: "2026-12-01",
+                quantity: 300,
+                ordered_quantity: 100,
+                order_state: "partial",
+              },
+              {
+                forecast_id: 42,
+                customer_id: null,
+                customer_name: null,
+                period_start: null,
+                period_end: null,
+                quantity: null,
+                ordered_quantity: 0,
+                order_state: "none",
+              },
+            ],
+          }),
+        ],
+      },
+    })
+    render(<DailyReportUnorderedPage />)
+
+    expect(
+      await screen.findByRole("link", { name: "顧客A社・2026年12月・300個（受注済み 100個）" }),
+    ).toHaveAttribute("href", "/orders/forecasts/41")
+    expect(screen.getByRole("link", { name: "顧客不明" })).toHaveAttribute(
+      "href",
+      "/orders/forecasts/42",
+    )
+    expect(document.body.textContent).not.toMatch(DAILY_REPORT_FORBIDDEN_UI_TEXT)
   })
 
   it("③: 行を開くと、製品・工程名・理由・期間で絞り込んだ元の日報の行を出す", async () => {

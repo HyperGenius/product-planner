@@ -249,6 +249,27 @@ UI文言ガイドライン（[docs/ui-writing-guidelines.md](../ui-writing-guide
   （ダイアログの中の「日報で追わない」の切り替えを反映する）
 - 比較のページの URL の製品 ID・期間は外部入力として `parseProductIdParam()`・`parsePeriodParam()` で検証する
 
+## ③・作り置きに並べる内示（Issue #732、Epic #721）
+
+内示に向けて先に作った実績・作り置きが、どの内示の分かを見て分かるように、その製品の**まだ受注になっていない内示**を印として並べる。
+割り付けの規則・分類・ハブの件数・③の絞り込み（「要確認」を含む）・作り置きの推定の数は変えない（内示のある行を要確認から外すかは #706 で決める）。
+
+| 並べる場所 | 対象 | 並び |
+|---|---|---|
+| ③ 受注の無い製造 | 未割当の理由が `no_candidate_order` のまとまり（分類は `other_customer_order` / `unapproved_order` / `closed_order_only` / `no_order`） | 明細の顧客と同じ顧客の内示が先（`marks_for_customers()`）、その中は期間の早い順 |
+| 参考: 作り置き | 推定の (製品, 工程) の行ごと（同じ製品の工程の行には同じ内示が並ぶ） | 期間の早い順（期間の分からない内示は後ろ） |
+
+- 並べる内示: 取り消していない・製品が決まっている・過去でない（`is_past_forecast()`。期間の分からない内示は含める）・受注済みの状態が未受注か一部受注
+  （`ordered_summary()`）。判定は内示の画面と同じ関数（`forecast_service.product_forecast_marks()`）
+- 顧客は問わない。日報の顧客先の書き間違い（#625）・商流（請求先≠注文元）で、日報の顧客先と内示の顧客が違うことがあるため
+- 印の表示は「顧客A・2026年12月・300個（受注済み 100個）」（`forecastMarkLabel()`、`lib/forecast-utils.ts`）で、内示の詳細 `/orders/forecasts/[id]` へのリンク。
+  部品は `ProductForecastMarks`（`components/daily-report-coverage/product-forecast-marks.tsx`）を③・作り置きで共有する。並べる条件はヘルプ（`DailyReportHelp`）に置く
+- API は足さず、`GET /daily-reports/coverage` の `groups[].forecasts`（対象外の理由は空）と `GET /daily-reports/stock-estimates` の `items[].forecasts` に載せる
+  （応答の型は `ProductForecastMark`）。DB の読み出しは `services/forecast_mark_service.load_product_forecast_marks()`（内示・外していない結び付けと受注・顧客の通称）で、
+  照合状況は対象のまとまりがあるときだけ、作り置きは推定があるときだけ読む。印は保存しない
+- 内示を変えるミューテーション（`use-forecasts.ts`）と受注を変えるミューテーション（`invalidateOrdersAndShipments()`）は、照合状況・作り置きのクエリ
+  （`["daily-report-coverage"]` / `["daily-report-stock"]`）も無効化する（受注済みかどうかが変わるため）
+
 ## テスト
 
 - 振り分け: `lib/daily-report-worklist-utils.test.ts`
@@ -265,4 +286,8 @@ UI文言ガイドライン（[docs/ui-writing-guidelines.md](../ui-writing-guide
   `test_daily_report_product_process_service.py`（DB 入出力）・`__tests__/api/routers/daily_reports/test_daily_report_product_process_router.py`・
   integration `test_daily_report_name_matching.py` の `TestDailyReportProductProcessStats`（RPC）。Frontend `lib/product-process-utils.test.ts`・
   `app/master/daily-reports/processes/[productId]/page.test.tsx`（左右の並び・ロールごとの操作・確認と揃ったトースト）
+- ③・作り置きの内示（#732）: Backend `__tests__/unit/services/test_forecast_service.py`（`product_forecast_marks()` / `marks_for_customers()`）・
+  `test_daily_report_coverage_service.py`・`__tests__/api/routers/daily_reports/test_daily_report_stock_router.py`、integration `test_order_forecasts.py` の
+  `TestProductForecastMarks`（ユーザー JWT での読み出し・結び付けた受注で状態が変わる）。Frontend `lib/forecast-utils.test.ts`・`pages.test.tsx`・
+  `components/daily-report-coverage/stock-estimates.test.tsx`
 - 見た目: `e2e/daily-report-hub.spec.ts`（API は `page.route()` の固定応答。スクリーンショットは `frontend/test-results/daily-report-hub/`）

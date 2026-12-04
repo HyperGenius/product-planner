@@ -1,6 +1,8 @@
 "use client"
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { DAILY_REPORT_COVERAGE_QUERY_KEY } from "@/hooks/use-daily-report-coverage"
+import { DAILY_REPORT_STOCK_QUERY_KEY } from "@/hooks/use-daily-report-stock"
 import { apiClient } from "@/lib/api-client"
 import { useCurrentMember } from "@/hooks/use-tenant-members"
 import {
@@ -51,6 +53,9 @@ function useForecastMutation<TVariables>(
     onSuccess: (detail) => {
       queryClient.setQueryData([...FORECASTS_QUERY_KEY, detail.id], detail)
       queryClient.invalidateQueries({ queryKey: FORECASTS_QUERY_KEY })
+      // 日報の実績の受注の無い製造・作り置きに、まだ受注になっていない内示を並べている（Issue #732）
+      queryClient.invalidateQueries({ queryKey: DAILY_REPORT_COVERAGE_QUERY_KEY })
+      queryClient.invalidateQueries({ queryKey: DAILY_REPORT_STOCK_QUERY_KEY })
     },
   })
 }

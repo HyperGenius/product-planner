@@ -70,6 +70,7 @@ describe("daily-report-stock-utils", () => {
       next_process_name: next,
       qty,
       last_movement_date: null,
+      forecasts: [],
     })
     const groups = groupStockByConsumer([
       item(1, null, 500),
@@ -106,6 +107,7 @@ describe("daily-report-stock-utils", () => {
           next_process_name: null,
           qty: 10,
           last_movement_date: "2026-10-01",
+          forecasts: [],
         },
       ],
       feedback: [feedback({ product_id: 1 }), feedback({ product_id: 2, kind: "not_stocked" })],

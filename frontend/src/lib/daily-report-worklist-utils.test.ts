@@ -42,6 +42,7 @@ function group(overrides: Partial<UnallocatedGroup>): UnallocatedGroup {
     last_work_date: "2026-11-01",
     customer_names: [],
     other_customer_orders: [],
+    forecasts: [],
     ...overrides,
   }
 }
@@ -269,6 +270,7 @@ describe("countStockProducts", () => {
       next_process_name: null,
       qty: 1,
       last_movement_date: null,
+      forecasts: [],
     })
     expect(countStockProducts({ items: [item(1, "プレス"), item(1, "溶接"), item(2, "プレス")] })).toBe(2)
   })

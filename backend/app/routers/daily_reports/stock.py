@@ -27,6 +27,7 @@ from app.repositories.supa_infra.common.table_name import SupabaseTableName
 from app.routers.daily_reports.name_matching import _require_alias_editor
 from app.services.daily_report_allocation_service import fetch_last_computed_at
 from app.services.daily_report_name_matching_service import fetch_all_rows
+from app.services.forecast_mark_service import load_product_forecast_marks
 from app.utils.calendar import JST
 from supabase import Client  # type: ignore
 
@@ -101,7 +102,10 @@ def get_stock_estimates(
     tenant_id: str = Depends(get_current_tenant_id),
     client: Client = Depends(get_supabase_client),
 ):
-    """作り置きの推定数（多い順）と、現場の指摘。"""
+    """作り置きの推定数（多い順）と、現場の指摘。
+
+    推定の製品ごとに、まだ受注になっていない内示を並べる（作り置きの行き先の見込み。Issue #732）。
+    """
     estimates = fetch_all_rows(
         lambda: (
             client.table(SupabaseTableName.DAILY_REPORT_STOCK_ESTIMATES.value)
@@ -126,9 +130,16 @@ def get_stock_estimates(
         key=lambda r: (-int(r["qty"]), int(r["product_id"]), r["process_name"])
     )
     feedback.sort(key=lambda r: str(r["updated_at"]), reverse=True)
+    forecast_marks = load_product_forecast_marks(client, tenant_id) if estimates else {}
     return {
         "computed_at": fetch_last_computed_at(client, tenant_id),
-        "items": [_with_product(r, products) for r in estimates],
+        "items": [
+            {
+                **_with_product(r, products),
+                "forecasts": forecast_marks.get(int(r["product_id"]), []),
+            }
+            for r in estimates
+        ],
         "feedback": [_with_product(r, products) for r in feedback],
     }
 

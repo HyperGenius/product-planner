@@ -1,6 +1,8 @@
 "use client"
 
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { DAILY_REPORT_COVERAGE_QUERY_KEY } from "@/hooks/use-daily-report-coverage"
+import { DAILY_REPORT_STOCK_QUERY_KEY } from "@/hooks/use-daily-report-stock"
 import { FORECASTS_QUERY_KEY } from "@/hooks/use-forecasts"
 import { SHIPMENTS_QUERY_KEY } from "@/hooks/use-shipments"
 import { ApiError, apiClient } from "@/lib/api-client"
@@ -39,6 +41,9 @@ function invalidateOrdersAndShipments(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: SHIPMENTS_QUERY_KEY })
   // 内示の受注済み数量は結び付けた受注から都度求め、結び付けは受注の作成・変更で決まる（Issue #730）
   queryClient.invalidateQueries({ queryKey: FORECASTS_QUERY_KEY })
+  // 日報の実績の受注の無い製造・作り置きに並べる内示も、受注済みかどうかが変わる（Issue #732）
+  queryClient.invalidateQueries({ queryKey: DAILY_REPORT_COVERAGE_QUERY_KEY })
+  queryClient.invalidateQueries({ queryKey: DAILY_REPORT_STOCK_QUERY_KEY })
 }
 
 /**

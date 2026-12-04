@@ -35,6 +35,7 @@ const DATA: StockEstimatesData = {
       next_process_name: "カシメ",
       qty: 1200,
       last_movement_date: "2026-10-20",
+      forecasts: [],
     },
   ],
   feedback: [FEEDBACK],
@@ -80,6 +81,34 @@ describe("StockEstimates", () => {
     expect(within(section()).getByText("テスト製品B")).toBeInTheDocument()
     expect(within(section()).getByText("作り置きしていない")).toBeInTheDocument()
     expect(within(section()).getByText("（試作の残り）")).toBeInTheDocument()
+  })
+
+  it("製品のまだ受注になっていない内示を出し、内示の詳細へ移れる（#732）", async () => {
+    mockStock({
+      ...DATA,
+      items: [
+        {
+          ...DATA.items[0],
+          forecasts: [
+            {
+              forecast_id: 51,
+              customer_id: 1,
+              customer_name: "顧客A",
+              period_start: "2027-01-01",
+              period_end: "2027-01-01",
+              quantity: 500,
+              ordered_quantity: 0,
+              order_state: "none",
+            },
+          ],
+        },
+      ],
+    })
+    render(<StockEstimates canEdit />)
+
+    const link = await screen.findByRole("link", { name: "顧客A・2027年1月・500個" })
+    expect(link).toHaveAttribute("href", "/orders/forecasts/51")
+    expect(section()).toContainElement(link)
   })
 
   it("同じ消費先の推定は見出しに1回だけ出し、行では繰り返さない", async () => {

@@ -142,3 +142,71 @@ def rank_candidate_orders(
         )
     )
     return ranked
+
+
+# ---------------------------------------------------------------------------
+# 日報の実績に並べる内示の印（Issue #732）
+# ---------------------------------------------------------------------------
+
+# まだ受注になっていない内示の状態（受注済みは印に出さない）
+_OPEN_ORDER_STATES: tuple[ForecastOrderState, ...] = ("none", "partial")
+
+
+def product_forecast_marks(
+    forecasts: Iterable[dict[str, Any]],
+    linked_orders_by_forecast: dict[int, list[dict[str, Any]]],
+    customer_labels: dict[int, str],
+    today: date,
+) -> dict[int, list[dict[str, Any]]]:
+    """製品ごとの、まだ受注になっていない内示の印（期間の早い順。期間の分からない内示は後ろ）。
+
+    出すのは、取り消していない・製品が決まっている・過去でない（`is_past_forecast()`）・受注済みの状態が
+    未受注か一部受注（`ordered_summary()`）の内示。内示の画面と同じ関数で判定する。
+    顧客は問わない（日報の顧客先の書き間違い #625・商流で、日報の顧客先と内示の顧客が違うことがある）。
+    """
+    marks: dict[int, list[dict[str, Any]]] = {}
+    for forecast in forecasts:
+        if forecast.get("status") != "open" or forecast.get("product_id") is None:
+            continue
+        if is_past_forecast(forecast, today):
+            continue
+        ordered_quantity, order_state = ordered_summary(
+            forecast.get("quantity"),
+            linked_orders_by_forecast.get(int(forecast["id"]), []),
+        )
+        if order_state not in _OPEN_ORDER_STATES:
+            continue
+        customer_id = forecast.get("customer_id")
+        marks.setdefault(int(forecast["product_id"]), []).append(
+            {
+                "forecast_id": int(forecast["id"]),
+                "customer_id": customer_id,
+                "customer_name": (
+                    customer_labels.get(int(customer_id))
+                    if customer_id is not None
+                    else None
+                ),
+                "period_start": forecast.get("period_start"),
+                "period_end": forecast.get("period_end"),
+                "quantity": forecast.get("quantity"),
+                "ordered_quantity": ordered_quantity,
+                "order_state": order_state,
+            }
+        )
+    for items in marks.values():
+        items.sort(
+            key=lambda m: (
+                m["period_start"] is None,
+                str(m["period_start"] or ""),
+                m["forecast_id"],
+            )
+        )
+    return marks
+
+
+def marks_for_customers(
+    marks: Iterable[dict[str, Any]], customer_ids: Iterable[int]
+) -> list[dict[str, Any]]:
+    """内示の印を、日報の明細の顧客と同じ顧客の内示を先にして並べる（その中は元の順）。"""
+    preferred = set(customer_ids)
+    return sorted(marks, key=lambda m: m.get("customer_id") not in preferred)

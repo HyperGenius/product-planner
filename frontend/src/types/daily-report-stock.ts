@@ -3,6 +3,8 @@
  * Backend の `app/models/daily_report_stock.py` と一致させること。
  */
 
+import type { ProductForecastMark } from "@/types/daily-report-progress"
+
 /**
  * 指摘の種別。
  * `not_stocked`: この製品は作り置きしていない / `stock_process`: 作り置きしているのは指定の工程の後
@@ -20,6 +22,8 @@ export interface StockEstimate {
   qty: number
   /** 最後に増減した加工日（日付のみ） */
   last_movement_date: string | null
+  /** その製品のまだ受注になっていない内示（期間の早い順。Issue #732） */
+  forecasts: ProductForecastMark[]
 }
 
 export interface StockFeedback {
