@@ -15,6 +15,7 @@ import type { DeliveryRequestKind } from "@/types/order-delivery-request"
 export const DELIVERY_REQUEST_KIND_LABELS: Record<DeliveryRequestKind, string> = {
   delivery_chase: "督促",
   split_delivery: "分納の依頼",
+  order_change: "変更か追加か",
 }
 
 /**
@@ -38,7 +39,7 @@ export function OrderDeliveryRequests({ orderId }: { orderId: number }) {
     <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 shadow-sm">
       <p className="flex items-center gap-1.5 text-sm font-medium text-amber-800">
         <BellRing className="h-4 w-4 shrink-0" />
-        顧客から督促・分納の依頼が届いています
+        顧客から対応の要る連絡が届いています
       </p>
       <p className="mt-1 text-xs text-amber-700">
         メールの内容を確認し、対応したら「対応済み」にしてください。納期・数量は自動では変わりません。
@@ -62,6 +63,7 @@ export function OrderDeliveryRequests({ orderId }: { orderId: number }) {
                     </span>
                   )}
                   {request.quantity !== null && <span>{request.quantity.toLocaleString()}個</span>}
+                  {request.customer_order_no && <span>注文番号: {request.customer_order_no}</span>}
                   <span className="text-xs text-muted-foreground">
                     受信: {format(new Date(request.created_at), "M月d日 HH:mm", { locale: ja })}
                   </span>

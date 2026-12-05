@@ -47,7 +47,14 @@ class TestOrderDeliveryRequestsRouter:
             "created_at": "2026-11-01T00:00:00+00:00",
         }
         requests = [
-            {**base, "id": "r1", "order_id": 5, "order_attachment_id": "a1"},
+            {
+                **base,
+                "id": "r1",
+                "order_id": 5,
+                "order_attachment_id": "a1",
+                "kind": "order_change",
+                "customer_order_no": "PO-2",
+            },
             {**base, "id": "r2", "order_id": None, "order_attachment_id": "a2"},
         ]
         by_table = {
@@ -62,6 +69,7 @@ class TestOrderDeliveryRequestsRouter:
                         "deadline_date": "2026-10-20",
                         "confirmed_deadline": "2026-11-10",
                         "simulated_deadline": None,
+                        "customer_order_no": "PO-1",
                     }
                 ]
             ),
@@ -85,6 +93,12 @@ class TestOrderDeliveryRequestsRouter:
         assert linked["desired_deadline"] == "2026-10-20"
         assert linked["confirmed_deadline"] == "2026-11-10"
         assert linked["simulated_deadline"] is None
+        # 依頼の注文番号と受注の注文番号を並べて見比べる（Issue #734）
+        assert linked["kind"] == "order_change"
+        assert linked["customer_order_no"] == "PO-2"
+        assert linked["order_customer_order_no"] == "PO-1"
+        assert unlinked["customer_order_no"] is None
+        assert unlinked["order_customer_order_no"] is None
         assert unlinked["order_quantity"] is None
         assert unlinked["desired_deadline"] is None
 

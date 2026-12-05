@@ -1,6 +1,8 @@
 """顧客からの督促・分割納入の依頼メールを、既存の受注に紐づけて記録する（Issue #619）。
 
 督促は注文ではないので起票せず、`order_delivery_requests` に残して受注詳細に表示する。
+承認依頼以降の受注と製品・希望納期が同じで数量・注文番号の違う注文書の明細（数量の変更か追加の
+注文かを顧客に確かめるもの。Issue #734）も、同じテーブルに `kind='order_change'` で残す。
 受注の納期・数量・ステータスは書き換えない（納期変更はホワイトボード、送品は弥生が正典）。
 取り込み（cron）は service role で書くため、`tenant_id` で明示的に絞り込む。
 """
@@ -104,6 +106,86 @@ def find_target_order_id(
     )
     candidates = cast(list[dict[str, Any]], result.data or [])
     return pick_target_order_id(candidates, datetime.now(JST).date(), customer_order_no)
+
+
+ORDER_CHANGE_KIND = "order_change"
+ORDER_CHANGE_PARSE_LOG_REASON = "order_change_suspected"
+
+# 数量の違いを確かめる受注。出荷済み・完了・取消は対象外
+_ORDER_CHANGE_TARGET_STATUSES = ("pending_approval", "confirmed", "in_progress")
+
+
+def _normalized_order_no(value: Any) -> str:
+    return str(value).strip() if value is not None else ""
+
+
+def is_order_change_suspected(
+    existing_order: dict[str, Any],
+    quantity: int | None,
+    customer_order_no: str | None,
+) -> bool:
+    """製品・希望納期が同じ既存の受注と、届いた明細の中身が違うか（Issue #734）。
+
+    数量が違うか、両方に注文番号があって違えば True。数量の変更か同じ納期の追加の注文かは
+    顧客に確かめるしかないので、どちらでも確認の作業として残す。承認依頼・確定・生産中の
+    生産の受注だけを対象にする。
+    """
+    if existing_order.get("order_type", "production") != "production":
+        return False
+    if existing_order.get("status") not in _ORDER_CHANGE_TARGET_STATUSES:
+        return False
+    if quantity is not None and existing_order.get("quantity") != quantity:
+        return True
+    new_no = _normalized_order_no(customer_order_no)
+    existing_no = _normalized_order_no(existing_order.get("customer_order_no"))
+    return bool(new_no and existing_no and new_no != existing_no)
+
+
+def record_order_change_request(
+    db: Client,
+    tenant_id: str,
+    attachment_id: str,
+    order_id: int,
+    line_index: int,
+    extracted_product_name: str | None,
+    quantity: int | None,
+    requested_date: date | None,
+    customer_order_no: str | None,
+) -> bool:
+    """既存の受注と数量・注文番号の違う明細を、受注に紐づけて依頼として記録する（Issue #734）。
+
+    同じ注文書を再処理しても二重に記録しない（記録済みなら False）。
+    """
+    table = SupabaseTableName.ORDER_DELIVERY_REQUESTS.value
+    existing = (
+        db.table(table)
+        .select("id")
+        .eq("tenant_id", tenant_id)
+        .eq("order_attachment_id", attachment_id)
+        .eq("line_index", line_index)
+        .limit(1)
+        .execute()
+    )
+    if existing.data:
+        return False
+    db.table(table).insert(
+        {
+            "tenant_id": tenant_id,
+            "order_id": order_id,
+            "order_attachment_id": attachment_id,
+            "line_index": line_index,
+            "kind": ORDER_CHANGE_KIND,
+            "extracted_product_name": extracted_product_name,
+            "quantity": quantity,
+            "requested_date": requested_date.isoformat() if requested_date else None,
+            "customer_order_no": _normalized_order_no(customer_order_no) or None,
+        }
+    ).execute()
+    logger.info(
+        f"order_delivery_request: attachment {attachment_id} line {line_index} "
+        f"kind={ORDER_CHANGE_KIND} order={order_id}"
+    )
+    return True
 
 
 def record_delivery_requests(

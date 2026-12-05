@@ -9,6 +9,7 @@ from app.services.pdf_order_parsing_service import (
     _normalize_order_no_digits,
     _pick_resent_order_id,
     _process_line_item,
+    _process_line_items,
     _resolve_customer_order_no,
     generate_auto_customer_order_no,
     parse_pending_order_pdfs,
@@ -755,6 +756,131 @@ class TestProcessLineItem:
         insert_calls = mock_db.table().insert.call_args_list
         log_insert = insert_calls[0].args[0]
         assert log_insert["reason"] == "downgrade_skipped"
+
+    def _downgrade_db(self, existing_order, recorded_requests=()):
+        """skipped_downgrade を返す RPC と、既存の受注・記録済みの依頼を返すテーブルのモック。"""
+        mock_db = MagicMock()
+        mock_db.rpc().execute.return_value = MagicMock(
+            data=[{"order_id": 42, "action": "skipped_downgrade"}]
+        )
+        tables: dict[str, MagicMock] = {}
+
+        def table(name):
+            if name not in tables:
+                q = MagicMock()
+                for method in ("select", "eq", "limit"):
+                    getattr(q, method).return_value = q
+                q.execute.return_value = MagicMock(data=[])
+                tables[name] = q
+            return tables[name]
+
+        mock_db.table.side_effect = table
+        table("orders").execute.return_value = MagicMock(data=[existing_order])
+        table("order_delivery_requests").execute.return_value = MagicMock(
+            data=list(recorded_requests)
+        )
+        return mock_db, tables
+
+    _CONFIRMED_ORDER = {
+        "id": 42,
+        "status": "confirmed",
+        "order_type": "production",
+        "quantity": 60,
+        "customer_order_no": "PO-1",
+    }
+    _CHANGED_LINE = {
+        "product_name_raw": "製品A",
+        "product_number_raw": "CODE-1",
+        "quantity": 40,
+        "delivery_date": "2027-01-08",
+        "certainty": "confirmed",
+    }
+
+    def test_quantity_differs_from_protected_order_is_recorded_as_request(self):
+        """承認依頼以降の受注と製品・納期が同じで数量の違う明細は、依頼として残す（Issue #734）。"""
+        mock_db, tables = self._downgrade_db(self._CONFIRMED_ORDER)
+
+        with patch(
+            "app.services.pdf_order_parsing_service.match_product_by_code",
+            return_value=100,
+        ):
+            created = _process_line_item(
+                mock_db,
+                self._staging_row(),
+                self._CHANGED_LINE,
+                document_order_no="PO-2",
+                line_index=3,
+            )
+
+        assert created is False
+        request = tables["order_delivery_requests"].insert.call_args.args[0]
+        assert request["kind"] == "order_change"
+        assert request["order_id"] == 42
+        assert request["order_attachment_id"] == "att-1"
+        assert request["line_index"] == 3
+        assert request["quantity"] == 40
+        assert request["requested_date"] == "2027-01-08"
+        assert request["customer_order_no"] == "PO-2"
+        logs = [c.args[0] for c in tables["order_parse_log"].insert.call_args_list]
+        assert [log["reason"] for log in logs] == ["order_change_suspected"]
+        assert logs[0]["detail"]["order_quantity"] == 60
+        assert logs[0]["detail"]["quantity"] == 40
+        assert logs[0]["detail"]["order_customer_order_no"] == "PO-1"
+        # 受注は書き換えない
+        tables["orders"].update.assert_not_called()
+
+    def test_reprocessing_recorded_change_logs_nothing_more(self):
+        mock_db, tables = self._downgrade_db(
+            self._CONFIRMED_ORDER, recorded_requests=[{"id": "req-1"}]
+        )
+
+        with patch(
+            "app.services.pdf_order_parsing_service.match_product_by_code",
+            return_value=100,
+        ):
+            created = _process_line_item(
+                mock_db, self._staging_row(), self._CHANGED_LINE, line_index=3
+            )
+
+        assert created is False
+        tables["order_delivery_requests"].insert.assert_not_called()
+        # 1回目の処理で order_change_suspected を残しているので、ログを重ねない
+        assert "order_parse_log" not in tables
+
+    def test_same_quantity_and_order_no_keeps_downgrade_skipped(self):
+        mock_db, tables = self._downgrade_db(self._CONFIRMED_ORDER)
+
+        with patch(
+            "app.services.pdf_order_parsing_service.match_product_by_code",
+            return_value=100,
+        ):
+            _process_line_item(
+                mock_db,
+                self._staging_row(),
+                {**self._CHANGED_LINE, "quantity": 60},
+                document_order_no="PO-1",
+            )
+
+        tables["order_delivery_requests"].insert.assert_not_called()
+        logs = [c.args[0] for c in tables["order_parse_log"].insert.call_args_list]
+        assert [log["reason"] for log in logs] == ["downgrade_skipped"]
+
+    def test_process_line_items_passes_line_index(self):
+        """依頼の重複防止キー (注文書, 明細の位置) に使うため、明細の位置を渡す。"""
+        mock_db, tables = self._downgrade_db(self._CONFIRMED_ORDER)
+        lines = [
+            {**self._CHANGED_LINE, "quantity": 60},
+            self._CHANGED_LINE,
+        ]
+
+        with patch(
+            "app.services.pdf_order_parsing_service.match_product_by_code",
+            return_value=100,
+        ):
+            _process_line_items(mock_db, self._staging_row(), lines, "PO-1", None)
+
+        request = tables["order_delivery_requests"].insert.call_args.args[0]
+        assert request["line_index"] == 1
 
     def test_draft_conflict_logs_and_skips(self):
         mock_db = MagicMock()

@@ -22,11 +22,13 @@ function makeRequest(
     quantity: null,
     requested_date: null,
     body_snippet: "至急お願いします",
+    customer_order_no: null,
     resolved_at: null,
     created_at: "2026-11-01T00:00:00+00:00",
     order_number: "O-5",
     customer_name: "顧客A",
     order_quantity: null,
+    order_customer_order_no: null,
     desired_deadline: null,
     confirmed_deadline: null,
     simulated_deadline: null,
@@ -35,6 +37,31 @@ function makeRequest(
 }
 
 describe("DeliveryRequestsPage", () => {
+  it("受注と数量・注文番号の違う注文書は、注文書と受注の注文番号・数量を並べる（Issue #734）", async () => {
+    server.use(
+      http.get(`${API_BASE}/orders/delivery-requests`, () =>
+        HttpResponse.json([
+          makeRequest({
+            kind: "order_change",
+            extracted_product_name: "テスト製品A",
+            quantity: 40,
+            requested_date: "2027-01-08",
+            body_snippet: null,
+            customer_order_no: "PO-2",
+            order_customer_order_no: "PO-1",
+            order_quantity: 60,
+          }),
+        ]),
+      ),
+    );
+    render(<DeliveryRequestsPage />);
+    expect(await screen.findByText("変更か追加か")).toBeInTheDocument();
+    expect(screen.getByText("注文番号: PO-2")).toBeInTheDocument();
+    expect(screen.getByText("注文番号: PO-1")).toBeInTheDocument();
+    expect(screen.getByText(/数量: 40/)).toBeInTheDocument();
+    expect(screen.getByText(/受注数量: 60/)).toBeInTheDocument();
+  });
+
   it("紐づけ済みは受注へのリンク、未紐づけはその旨を表示する", async () => {
     server.use(
       http.get(`${API_BASE}/orders/delivery-requests`, () =>

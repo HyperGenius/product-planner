@@ -85,6 +85,23 @@ class TestSummarizeEmailIntakes:
         )
         assert set(counts) == {"t2"}
 
+    def test_order_change_is_counted_even_without_created_orders(self):
+        """受注と数量・注文番号の違う注文書は、起票0件でも件数に載せる（Issue #734）。"""
+        counts = summarize_email_intakes(
+            [_row("a1"), _row("a2")],
+            [],
+            {"a2": 2},
+            {
+                "a1": ["order_change_suspected"],
+                "a2": ["image_extracted", "order_change_suspected"],
+            },
+        )
+        assert counts["t1"] == TenantIntakeCounts(
+            created_emails=1, created_orders=2, needs_attention=1, order_changes=2
+        )
+        message = build_slack_message(counts, {"t1": "テナントA"}, APP_BASE_URL, NOW)
+        assert "受注と数量・注文番号の違う注文書 2通" in message
+
     def test_stalled_only_tenant_is_included(self):
         counts = summarize_email_intakes(
             [], [_row("p1", tenant_id="t2", parse_status="pending")], {}, {}

@@ -142,6 +142,27 @@ describe("EmailIntakeResultsPage", () => {
     )
   })
 
+  it("受注と数量・注文番号が違う明細のある注文書は、起票0件でも『要確認』と依頼の一覧へのリンクを出す（Issue #734）", async () => {
+    mockResults([
+      makeResult({
+        outcome: "skipped",
+        needs_attention: true,
+        parse_log_reasons: ["order_change_suspected"],
+      }),
+    ])
+
+    render(<EmailIntakeResultsPage />)
+
+    const row = await waitFor(() => getRow(/顧客A社/))
+    expect(within(row).getByText("スキップ")).toBeInTheDocument()
+    expect(within(row).getByText("要確認")).toBeInTheDocument()
+    expect(within(row).getByText("受注と数量・注文番号が違う")).toBeInTheDocument()
+    expect(within(row).getByRole("link", { name: "顧客に確認する" })).toHaveAttribute(
+      "href",
+      "/orders/delivery-requests",
+    )
+  })
+
   it("読み取り不能PDFの行は『失敗』＋空の下書きの注意書きを表示する", async () => {
     mockResults([
       makeResult({
