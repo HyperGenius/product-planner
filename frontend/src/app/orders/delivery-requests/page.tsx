@@ -47,6 +47,11 @@ function RequestContent({ request }: { request: OpenDeliveryRequestListItem }) {
         {" / "}要望日:{" "}
         {request.requested_date ? formatDate(request.requested_date) : "－"}
       </p>
+      {request.customer_order_no && (
+        <p className="text-xs text-muted-foreground">
+          注文番号: {request.customer_order_no}
+        </p>
+      )}
       {request.body_snippet && (
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer">本文の抜粋</summary>
@@ -83,6 +88,9 @@ function OrderStatus({
       <p>
         完成見込み: {completion ? formatDate(completion) : "－"}
       </p>
+      {request.customer_order_no && (
+        <p>注文番号: {request.order_customer_order_no ?? "－"}</p>
+      )}
       <p>
         受注数量: {quantity !== null ? quantity.toLocaleString() : "－"}
         {progress && (
@@ -145,7 +153,7 @@ export default function DeliveryRequestsPage() {
       <div className="mb-6">
         <h1 className="text-3xl font-bold">督促・分納の依頼</h1>
         <p className="text-muted-foreground mt-2">
-          顧客から届いた督促・分割納入の依頼のうち、未対応のものを表示します
+          顧客から届いた依頼・注文書のうち、未対応のものを表示します
         </p>
       </div>
 

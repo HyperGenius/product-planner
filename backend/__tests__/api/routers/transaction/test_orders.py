@@ -345,6 +345,20 @@ class TestOrderRouter:
             ("pending", 0, [], ("failed", False, False)),
             # 分類外の理由は skipped にフォールバックする
             ("success", 0, ["some_new_reason"], ("skipped", False, False)),
+            # 承認依頼以降の受注と数量・注文番号の違う明細（Issue #734）は起票の有無によらず要確認
+            (
+                "success",
+                2,
+                ["image_extracted", "order_change_suspected"],
+                ("created", True, False),
+            ),
+            ("success", 0, ["order_change_suspected"], ("skipped", True, False)),
+            (
+                "success",
+                0,
+                ["forecast_recorded", "order_change_suspected"],
+                ("forecast", True, False),
+            ),
         ],
     )
     def test_derive_email_intake_outcome_matrix(

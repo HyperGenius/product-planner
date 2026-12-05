@@ -33,6 +33,7 @@ import type { EmailIntakeOutcome, EmailIntakeResult } from "@/types/order"
 const REASON_LABELS: Record<string, string> = {
   no_product_match: "品番照合失敗",
   downgrade_skipped: "格下げスキップ",
+  order_change_suspected: "受注と数量・注文番号が違う",
   draft_conflict_skipped: "重複競合スキップ",
   multi_order_suspected: "複数受注の疑い",
   no_order_created: "起票0件（全明細が重複）",
@@ -212,6 +213,14 @@ function OutcomeCell({ row }: { row: EmailIntakeResult }) {
       </div>
 
       <OutcomeDetail row={row} reasons={reasons} />
+      {row.parse_log_reasons.includes("order_change_suspected") && (
+        <Link
+          href="/orders/delivery-requests"
+          className="text-xs text-primary underline-offset-2 hover:underline"
+        >
+          顧客に確認する
+        </Link>
+      )}
     </div>
   )
 }

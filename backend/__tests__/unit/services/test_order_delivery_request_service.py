@@ -6,9 +6,11 @@ import pytest
 from app.services.order_delivery_request_service import (
     DeliveryRequestEntry,
     find_target_order_id,
+    is_order_change_suspected,
     parse_requested_date,
     pick_target_order_id,
     record_delivery_requests,
+    record_order_change_request,
 )
 
 TODAY = date(2026, 11, 1)
@@ -178,3 +180,91 @@ class TestRecordDeliveryRequests:
         assert len(linked) == 2
         inserts = tables["order_delivery_requests"].insert.call_args_list
         assert [c.args[0]["line_index"] for c in inserts] == [0, 2]
+
+
+@pytest.mark.unit
+class TestIsOrderChangeSuspected:
+    """承認依頼以降の受注と製品・納期が同じで、数量・注文番号の違う明細（Issue #734）。"""
+
+    _ORDER = {
+        "order_type": "production",
+        "status": "confirmed",
+        "quantity": 60,
+        "customer_order_no": "PO-1",
+    }
+
+    def test_different_quantity_is_suspected(self):
+        assert is_order_change_suspected(self._ORDER, 40, "PO-2") is True
+
+    def test_different_quantity_without_order_no_is_suspected(self):
+        assert is_order_change_suspected(self._ORDER, 40, None) is True
+
+    def test_same_quantity_different_order_no_is_suspected(self):
+        assert is_order_change_suspected(self._ORDER, 60, "PO-2") is True
+
+    def test_same_quantity_and_order_no_is_not_suspected(self):
+        assert is_order_change_suspected(self._ORDER, 60, " PO-1 ") is False
+
+    def test_same_quantity_without_order_no_is_not_suspected(self):
+        """注文番号が片方にしか無いときは、番号では比べない（読み取れなかっただけかもしれない）。"""
+        assert is_order_change_suspected(self._ORDER, 60, None) is False
+        order = {**self._ORDER, "customer_order_no": None}
+        assert is_order_change_suspected(order, 60, "PO-2") is False
+
+    def test_unknown_quantity_is_compared_by_order_no_only(self):
+        assert is_order_change_suspected(self._ORDER, None, "PO-1") is False
+        assert is_order_change_suspected(self._ORDER, None, "PO-2") is True
+
+    @pytest.mark.parametrize("status", ["pending_approval", "in_progress"])
+    def test_open_statuses_are_targets(self, status):
+        order = {**self._ORDER, "status": status}
+        assert is_order_change_suspected(order, 40, None) is True
+
+    @pytest.mark.parametrize("status", ["draft", "shipped", "completed", "canceled"])
+    def test_other_statuses_are_not_targets(self, status):
+        order = {**self._ORDER, "status": status}
+        assert is_order_change_suspected(order, 40, None) is False
+
+    def test_repair_order_is_not_target(self):
+        order = {**self._ORDER, "order_type": "repair"}
+        assert is_order_change_suspected(order, 40, None) is False
+
+
+@pytest.mark.unit
+class TestRecordOrderChangeRequest:
+    def _db(self, existing: list[dict[str, Any]] | None = None):
+        db = MagicMock()
+        q = MagicMock()
+        for method in ("select", "eq", "limit"):
+            getattr(q, method).return_value = q
+        q.execute.return_value = MagicMock(data=existing or [])
+        db.table.return_value = q
+        return db, q
+
+    def test_records_request_linked_to_order(self):
+        db, q = self._db()
+        recorded = record_order_change_request(
+            db, "t1", "att-1", 42, 2, "製品A", 40, date(2027, 1, 8), " PO-2 "
+        )
+        assert recorded is True
+        db.table.assert_called_with("order_delivery_requests")
+        insert = q.insert.call_args.args[0]
+        assert insert == {
+            "tenant_id": "t1",
+            "order_id": 42,
+            "order_attachment_id": "att-1",
+            "line_index": 2,
+            "kind": "order_change",
+            "extracted_product_name": "製品A",
+            "quantity": 40,
+            "requested_date": "2027-01-08",
+            "customer_order_no": "PO-2",
+        }
+
+    def test_reprocessing_does_not_duplicate(self):
+        db, q = self._db(existing=[{"id": "req-1"}])
+        recorded = record_order_change_request(
+            db, "t1", "att-1", 42, 2, "製品A", 40, None, None
+        )
+        assert recorded is False
+        q.insert.assert_not_called()

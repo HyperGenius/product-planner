@@ -1,5 +1,5 @@
 # routers/transaction/orders/delivery_requests.py
-"""顧客からの督促・分割納入の依頼（Issue #619）。
+"""顧客からの督促・分割納入の依頼（Issue #619）と、受注と数量・注文番号の違う注文書（Issue #734）。
 
 - GET   /orders/delivery-requests?status=open: 未対応の依頼の一覧（紐づけ済み・未紐づけ。Issue #622）
 - GET   /orders/delivery-requests/open-counts: 受注ごとの未対応の依頼件数（一覧の印用）
@@ -34,7 +34,7 @@ router = APIRouter()
 _TABLE = SupabaseTableName.ORDER_DELIVERY_REQUESTS.value
 _COLUMNS = (
     "id, order_id, kind, extracted_product_name, quantity, requested_date, "
-    "body_snippet, resolved_at, created_at"
+    "body_snippet, customer_order_no, resolved_at, created_at"
 )
 
 
@@ -67,7 +67,7 @@ def list_delivery_requests(
             client.table(SupabaseTableName.ORDERS.value)
             .select(
                 "id, order_number, customer_id, quantity, deadline_date, "
-                "confirmed_deadline, simulated_deadline"
+                "confirmed_deadline, simulated_deadline, customer_order_no"
             )
             .eq("tenant_id", tenant_id)
             .in_("id", order_ids)
@@ -130,6 +130,9 @@ def list_delivery_requests(
                 **r,
                 "order_number": order.get("order_number") if order else None,
                 "order_quantity": order.get("quantity") if order else None,
+                "order_customer_order_no": (
+                    order.get("customer_order_no") if order else None
+                ),
                 # 受注の希望納期の DB 列は deadline_date（API では desired_deadline）
                 "desired_deadline": order.get("deadline_date") if order else None,
                 "confirmed_deadline": (

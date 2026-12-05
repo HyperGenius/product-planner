@@ -491,6 +491,13 @@ cd backend && ruff check . && mypy .
   受注一覧の行は `useOpenDeliveryRequestCounts()`（1リクエストの共有キャッシュ）で印を付けるため、`OrderTableRow` を描画するテストでは
   MSW の既定ハンドラ（`test-utils/msw/handlers.ts`）が無いと `onUnhandledRequest: "error"` で落ちる。詳細は
   [docs/features/email-order-intake.md](docs/features/email-order-intake.md#督促分割納入依頼メールの扱いissue-619)
+- **受注と数量・注文番号の違う注文書（Issue #734）**: `upsert_order_by_dedupe_key` は `(顧客, 製品, 希望納期)` が一致した承認依頼以降の受注を
+  **数量が違っても** `skipped_downgrade` で守る（同じ納期の追加の注文も UNIQUE で起票できない）。`_process_line_item()` はそのとき受注を読み、
+  `is_order_change_suspected()` が真なら `order_delivery_requests` に `kind='order_change'`（注文書の注文番号は `customer_order_no`）で残し、
+  `order_parse_log.reason='order_change_suspected'` を記録する。この理由は起票の有無によらず要確認（`EMAIL_INTAKE_ALWAYS_ATTENTION_REASONS`）。
+  **受注の数量は自動で変えない**（変更か追加かは顧客に確かめる）。依頼の重複防止キーは `(order_attachment_id, line_index)` なので、
+  明細を `_process_line_item()` に渡す経路は `line_index` を渡す。`order_delivery_requests.kind` を足すときは CHECK・Backend の
+  `DeliveryRequestKind`・Frontend の型と `DELIVERY_REQUEST_KIND_LABELS` を揃える
 - **返信メールの引用と督促の抽出**: 本文だけを抽出に渡す（件名は渡さない）ので、返信の引用（過去の注文・督促の明細）を
   モデルが明細として拾い、新規注文として起票したり過去の明細を督促として記録したりしうる。引用の除去はコードでやらず
   抽出プロンプト・スキーマで指示する（社内転送メールは本文が `From:` から始まり、機械的に切ると注文本文ごと消える）。

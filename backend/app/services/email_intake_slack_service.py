@@ -21,6 +21,7 @@ from typing import Any, cast
 
 from app.repositories.supa_infra.common.table_name import SupabaseTableName
 from app.services.email_intake_outcome import derive_email_intake_outcome
+from app.services.order_delivery_request_service import ORDER_CHANGE_PARSE_LOG_REASON
 from app.services.slack_notify_service import escape_slack_text, post_to_slack
 from app.utils.calendar import JST
 from app.utils.logger import get_logger
@@ -45,12 +46,18 @@ class TenantIntakeCounts:
     forecast_emails: int = 0
     forecast_rows: int = 0
     needs_attention: int = 0
+    # 承認依頼以降の受注と数量・注文番号の違う明細があった注文書（起票の有無によらない。Issue #734）
+    order_changes: int = 0
     failed: int = 0
     stalled: int = 0
 
     def has_any(self) -> bool:
         return bool(
-            self.created_emails or self.forecast_emails or self.failed or self.stalled
+            self.created_emails
+            or self.forecast_emails
+            or self.order_changes
+            or self.failed
+            or self.stalled
         )
 
 
@@ -66,12 +73,13 @@ def summarize_email_intakes(
     counts: dict[str, TenantIntakeCounts] = {}
     for row in finished_rows:
         created_count = order_counts.get(row["id"], 0)
+        reasons = reasons_by_attachment.get(row["id"], [])
         outcome, needs_attention, _ = derive_email_intake_outcome(
-            row["parse_status"],
-            created_count,
-            reasons_by_attachment.get(row["id"], []),
+            row["parse_status"], created_count, reasons
         )
         tenant_counts = counts.setdefault(row["tenant_id"], TenantIntakeCounts())
+        if ORDER_CHANGE_PARSE_LOG_REASON in reasons:
+            tenant_counts.order_changes += 1
         forecast_count = forecast_counts.get(row["id"], 0)
         if outcome == "created":
             tenant_counts.created_emails += 1
@@ -110,6 +118,8 @@ def build_slack_message(
             parts.append(f"内示の記録 {c.forecast_rows}件")
         if c.needs_attention:
             parts.append(f"うち要確認 {c.needs_attention}通")
+        if c.order_changes:
+            parts.append(f"受注と数量・注文番号の違う注文書 {c.order_changes}通")
         if c.failed:
             parts.append(f"失敗 {c.failed}通")
         if c.stalled:

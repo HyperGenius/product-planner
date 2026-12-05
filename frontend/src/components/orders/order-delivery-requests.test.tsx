@@ -18,6 +18,7 @@ function request(overrides: Partial<OrderDeliveryRequest> = {}): OrderDeliveryRe
     quantity: 500,
     requested_date: "2026-11-03",
     body_snippet: "納期遅れ分の解消をお願いします",
+    customer_order_no: null,
     resolved_at: null,
     created_at: "2026-11-01T01:00:00Z",
     ...overrides,

@@ -16,9 +16,12 @@ from app.services.email_extraction_service import (
 )
 from app.services.order_delivery_request_service import (
     DELIVERY_REQUEST_PARSE_LOG_REASON,
+    ORDER_CHANGE_PARSE_LOG_REASON,
     DeliveryRequestEntry,
+    is_order_change_suspected,
     parse_requested_date,
     record_delivery_requests,
+    record_order_change_request,
 )
 from app.services.order_forecast_service import (
     FORECAST_CERTAINTIES,
@@ -1179,7 +1182,7 @@ def _process_line_items(
     """
     created_count = sum(
         1
-        for line in line_items
+        for index, line in enumerate(line_items)
         if not is_forecast_line(line)
         and _process_line_item(
             db,
@@ -1188,6 +1191,7 @@ def _process_line_items(
             document_order_no,
             auto_order_no,
             attachment_parse_status=attachment_parse_status,
+            line_index=index,
         )
     )
     tenant_id = staging_row["tenant_id"]
@@ -1269,6 +1273,7 @@ def _process_line_item(
     auto_order_no: str | None = None,
     *,
     attachment_parse_status: str = "success",
+    line_index: int = 0,
 ) -> bool:
     """
     抽出された1明細から order を生成する。
@@ -1350,8 +1355,9 @@ def _process_line_item(
         )
 
     if action == "skipped_downgrade":
-        detail = {"product_id": product_id, "deadline_date": deadline_date}
-        _log_parse_event(db, tenant_id, attachment_id, "downgrade_skipped", detail)
+        _handle_skipped_downgrade(
+            db, staging_row, reading, int(rpc_rows[0]["order_id"]), line_index
+        )
         return False
 
     if action == "skipped_draft_conflict":
@@ -1398,6 +1404,84 @@ def _process_line_item(
         # ベストエフォートのため失敗しても起票自体は成功扱いのまま。
         auto_simulate_intake_order(db, tenant_id, order_id)
 
+    return True
+
+
+def _handle_skipped_downgrade(
+    db: Client,
+    staging_row: dict[str, Any],
+    reading: LineItemReading,
+    order_id: int,
+    line_index: int,
+) -> None:
+    """RPC が既存の受注を守って起票・更新しなかった明細を記録する。
+
+    承認依頼以降の受注と数量・注文番号が違えば依頼として残し（Issue #734）、
+    それ以外は従来どおり `downgrade_skipped` を残す。
+    """
+    if _record_if_order_changed(db, staging_row, reading, order_id, line_index):
+        return
+    detail = {"product_id": reading.product_id, "deadline_date": reading.deadline_date}
+    _log_parse_event(
+        db, staging_row["tenant_id"], staging_row["id"], "downgrade_skipped", detail
+    )
+
+
+def _record_if_order_changed(
+    db: Client,
+    staging_row: dict[str, Any],
+    reading: LineItemReading,
+    order_id: int,
+    line_index: int,
+) -> bool:
+    """製品・希望納期が同じ承認依頼以降の受注と数量・注文番号が違えば、依頼として残す（Issue #734）。
+
+    `upsert_order_by_dedupe_key` は承認依頼以降の受注を自動処理から守る（skipped_downgrade）ので、
+    数量の変更も同じ納期の追加の注文も起票・更新されない。どちらなのかは顧客に確かめるしかないので、
+    受注は書き換えず、督促・分納の依頼と同じ一覧に確認の作業として記録する。記録したら True
+    （同じ注文書の再処理で記録済みのときも True。ログは1回だけ残す）。
+    """
+    tenant_id = staging_row["tenant_id"]
+    attachment_id = staging_row["id"]
+    result = (
+        db.table(SupabaseTableName.ORDERS.value)
+        .select("id, status, order_type, quantity, customer_order_no")
+        .eq("tenant_id", tenant_id)
+        .eq("id", order_id)
+        .limit(1)
+        .execute()
+    )
+    rows = cast(list[dict[str, Any]], result.data or [])
+    if not rows or not is_order_change_suspected(
+        rows[0], reading.quantity, reading.customer_order_no
+    ):
+        return False
+    recorded = record_order_change_request(
+        db,
+        tenant_id,
+        attachment_id,
+        order_id,
+        line_index,
+        reading.extracted_product_name,
+        reading.quantity,
+        parse_requested_date(reading.deadline_date),
+        reading.customer_order_no,
+    )
+    if recorded:
+        _log_parse_event(
+            db,
+            tenant_id,
+            attachment_id,
+            ORDER_CHANGE_PARSE_LOG_REASON,
+            {
+                "order_id": order_id,
+                "order_quantity": rows[0].get("quantity"),
+                "quantity": reading.quantity,
+                "order_customer_order_no": rows[0].get("customer_order_no"),
+                "customer_order_no": reading.customer_order_no,
+                "deadline_date": reading.deadline_date,
+            },
+        )
     return True
 
 

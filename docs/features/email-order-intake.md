@@ -381,6 +381,9 @@ Gmail ラベルの `{テナント名}` 部分と `tenant_id` の対応は `gmail
 | `created` | `created_order_count >= 1` | レビューして確定（要確認理由を含めば `needs_attention=true`） |
 | `skipped` | 上記いずれにも該当しない（`non_order_email` / `draft_conflict_skipped` / `downgrade_skipped` / `no_order_created` / `delivery_request`（[督促・分納依頼](#督促分割納入依頼メールの扱いissue-619)）、または理由ログなしで起票0件） | 基本対応不要 |
 
+`order_change_suspected`（[受注と数量・注文番号の違う注文書](#受注と数量注文番号の違う注文書issue-734)）は起票の有無によらず
+`needs_attention=true` にする（`EMAIL_INTAKE_ALWAYS_ATTENTION_REASONS`。他の明細を起票しない注文書でも「スキップ」に紛れさせない）。
+
 理由文字列の分類集合（`_EMAIL_INTAKE_FAIL_REASONS` / `_EMAIL_INTAKE_ATTENTION_REASONS` /
 `_EMAIL_INTAKE_SKIP_REASONS`）は同ファイルに定数化。`order_parse_log.reason` は CHECK 制約の
 ない自由文字列のため、分類外の理由が来た場合は `skipped` にフォールバックしつつ
@@ -447,7 +450,8 @@ Gmail ラベルの `{テナント名}` 部分と `tenant_id` の対応は `gmail
 - 対象は **Gmail から受信したステージング行**（`order_attachments`、`order_id IS NULL AND gmail_message_id IS NOT NULL`）。
   手入力の「メール起票」（Issue #358）は通知しない。件数は受信メール処理結果の一覧と同じくステージング行（PDF 添付ごと）単位で数える
 - 分類は受信メール処理結果と同じ `derive_email_intake_outcome()`（`services/email_intake_outcome.py`）を使い、
-  画面の表示と件数を一致させる。「起票」「内示のみ」「内示の記録（件数）」「うち要確認」「失敗」を載せ、「スキップ」は載せない（内示は Issue #722）
+  画面の表示と件数を一致させる。「起票」「内示のみ」「内示の記録（件数）」「うち要確認」「受注と数量・注文番号の違う注文書」「失敗」を載せ、「スキップ」は載せない（内示は Issue #722）。
+  「受注と数量・注文番号の違う注文書」は `order_change_suspected` を含む行の数で、起票の有無によらない（Issue #734）
 - **処理待ちの滞留**: 受信（`created_at`）から1時間（`STALLED_AFTER`）以上 `parse_status='pending'` のままの行。
   パース中の例外で `pending` のまま残った行に気づくためのもの
 - 二重通知を防ぐため、`order_attachments` に通知日時を2列持つ（マイグレーション
@@ -662,6 +666,28 @@ Gmail ラベルの `{テナント名}` 部分と `tenant_id` の対応は `gmail
   見分けられる。LLM が同じ内容の明細を重複して読み取った場合は `record_delivery_requests()` が1行にまとめる
 
 - 未紐づけの依頼を受注へ手動で紐づける操作・Slack 等の通知は対象外
+
+### 受注と数量・注文番号の違う注文書（Issue #734）
+
+承認依頼以降の受注と製品・希望納期が同じで、数量（または注文番号）の違う明細を含む注文書が届くことがある
+（例: 注文番号 X で数量60を受注済みのところへ、別の注文番号 Y の注文書に同じ製品・同じ納期で数量40の明細がある）。
+数量の変更なのか、同じ納期の追加の注文なのかは注文書だけでは決まらず、顧客に確かめるしかない。
+
+- `upsert_order_by_dedupe_key` は `(顧客, 製品, 希望納期)` が一致した承認依頼以降の受注を守って `skipped_downgrade` を返す
+  （自動処理で確定済みの受注を書き換えない。`orders_dedupe_key` が UNIQUE なので追加の注文を別の受注として起票することもできない）。
+  注文番号が違うので #599 の再送判定にも当たらない。以前は `downgrade_skipped`（製品と納期だけ）を残して「スキップ」に分類され、
+  注文書と受注を突き合わせないと気づけなかった
+- `_process_line_item()` は `skipped_downgrade` のとき RPC が返した受注を読み、`is_order_change_suspected()`
+  （`order_delivery_request_service`）が真なら `order_delivery_requests` に `kind='order_change'` で記録し、
+  `order_parse_log.reason='order_change_suspected'`（detail に受注・注文書それぞれの数量と注文番号）を残す。
+  判定は「生産の受注で `pending_approval` / `confirmed` / `in_progress`」かつ「数量が違う、または両方に注文番号があって違う」
+  （注文番号が片方にしか無いときは番号では比べない）。それ以外は従来どおり `downgrade_skipped`
+- 依頼は受注に紐づけ、注文書の注文番号を `order_delivery_requests.customer_order_no` に、要望日に明細の納期を入れる。
+  重複防止は他の依頼と同じ `(order_attachment_id, line_index)`（`_process_line_items()` が明細の位置を渡す）
+- **受注の数量は自動では変えない**。顧客に確かめて受注を直したら「対応済みにする」
+- 画面: 「督促・分納の依頼」の一覧に種別「変更か追加か」で出し、内容欄に注文書の注文番号・数量、受注の現状欄に受注の注文番号・数量を並べる。
+  受信メール処理結果では要確認になり、「顧客に確認する」リンクで一覧へ移る。Slack にも件数を出す
+- 対象外: 出荷済み・完了・取消の受注との衝突、手動の下書きとの衝突（`skipped_draft_conflict`）は従来どおり
 
 ### 制約・対象外
 
