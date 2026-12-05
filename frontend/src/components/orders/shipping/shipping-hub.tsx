@@ -4,7 +4,8 @@ import type { ReactNode } from "react"
 import Link from "next/link"
 import { AlertTriangle, ArrowRight, CheckCircle2, History } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { shipmentNamesHref } from "@/lib/shipment-utils"
+import { formatDateTimeShort } from "@/lib/order-utils"
+import { SHIPMENT_IMPORT_HREF, SHIPMENT_NAMES_HREF, shipmentNamesHref } from "@/lib/shipment-utils"
 import type { ShippingCountChange } from "@/lib/shipping-count-history"
 import { shippingPageHref, type ShippingPage } from "@/lib/shipping-review-utils"
 import {
@@ -163,6 +164,86 @@ export function ShippingCountChanges({ changes }: { changes: readonly ShippingCo
 
 interface ShippingWorkQueueProps {
   counts: Record<QueueWorkKind | "dailyReport", ShippingWorkCount>
+}
+
+/** 弥生の取り込みの最終取り込み日時（`useShipmentFiles()` の結果） */
+export interface ShipmentImportStatus {
+  lastReceivedAt: string | null
+  isLoading: boolean
+  isError: boolean
+}
+
+interface ShippingDataLinksProps {
+  /** 弥生の取り込みの入口を出すときだけ渡す（アップロードできるロール） */
+  importStatus?: ShipmentImportStatus
+  /** 弥生の名寄せの入口を出す（対応付けを書けるロール） */
+  showNames: boolean
+}
+
+/**
+ * 弥生のデータ（Issue #737）: 弥生の取り込み・名寄せの入口。作業キューと違って片付けるものではないので、
+ * 日報の実績のハブの「参考」と同じ見た目で控えめに並べる。名寄せの未照合の件数は前提バナーに出しているので、ここには出さない。
+ * 名寄せはここからは全期間で開く（前提バナーの「名寄せする」は直近の期間で開く）
+ */
+export function ShippingDataLinks({ importStatus, showNames }: ShippingDataLinksProps) {
+  if (!importStatus && !showNames) return null
+  return (
+    <section aria-labelledby="shipping-data" className="flex flex-col gap-1.5">
+      <h2 id="shipping-data" className="text-xs font-semibold text-muted-foreground">
+        弥生のデータ
+      </h2>
+      <div className="flex flex-col divide-y rounded-lg border bg-card">
+        {importStatus && (
+          <DataLink
+            href={SHIPMENT_IMPORT_HREF}
+            label="弥生の取り込み"
+            value={formatImportStatus(importStatus)}
+            isError={importStatus.isError}
+          />
+        )}
+        {showNames && <DataLink href={SHIPMENT_NAMES_HREF} label="弥生の名寄せ" />}
+      </div>
+    </section>
+  )
+}
+
+/** 取得中は「－」。弥生の取り込みは不定期なので、日数による警告は出さない（#662） */
+function formatImportStatus({ lastReceivedAt, isLoading, isError }: ShipmentImportStatus): string {
+  if (isLoading) return "－"
+  if (isError) return "取得できませんでした"
+  const label = formatDateTimeShort(lastReceivedAt)
+  return label ? `最終 ${label}` : "未取り込み"
+}
+
+function DataLink({
+  href,
+  label,
+  value,
+  isError = false,
+}: {
+  href: string
+  label: string
+  value?: string
+  isError?: boolean
+}) {
+  return (
+    <Link
+      href={href}
+      aria-label={value ? `${label} ${value}` : label}
+      className="flex items-center justify-between gap-3 px-3 py-2 text-sm hover:bg-accent"
+    >
+      <span className="min-w-0 text-muted-foreground">{label}</span>
+      <span
+        className={cn(
+          "inline-flex shrink-0 items-center gap-1 tabular-nums",
+          isError && "text-red-600",
+        )}
+      >
+        {value}
+        <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
+      </span>
+    </Link>
+  )
 }
 
 /**

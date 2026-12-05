@@ -23,8 +23,6 @@ import {
   Stamp,
   Truck,
   BellRing,
-  FileUp,
-  Link2,
   CalendarClock,
 } from "lucide-react"
 
@@ -109,25 +107,12 @@ const menuItems: MenuItem[] = [
         badge: { key: "pending_approval", roles: ["president"] },
       },
       {
-        // 送品済みにできるのは社長・受注担当なので、候補の件数もこの2ロールにだけ出す（Issue #557）
+        // 送品済みにできるのは社長・受注担当なので、候補の件数もこの2ロールにだけ出す（Issue #557）。
+        // 弥生の取り込み・名寄せはこのハブの配下（/orders/shipping/import・/names）で、ハブから入る（Issue #737）
         title: "送品の消し込み",
         url: "/orders/shipping",
         icon: Truck,
         badge: { key: "shipping_candidates", roles: ["president", "order_handler"] },
-      },
-      {
-        // 弥生の売上伝票 CSV の取り込み状況とアップロード。アップロードできるロールにだけ出す（Issue #662）
-        title: "弥生の取り込み",
-        url: "/orders/shipment-import",
-        icon: FileUp,
-        allowedRoles: ["president", "order_handler", "platform_admin"],
-      },
-      {
-        // 弥生の得意先・商品を顧客・製品に対応付ける。辞書を書けるロールにだけ出す（Issue #667）
-        title: "弥生の名寄せ",
-        url: "/orders/shipment-names",
-        icon: Link2,
-        allowedRoles: ["president", "order_handler", "platform_admin"],
       },
       {
         // 督促は社長宛に届き電話で対応する想定なので、社長・受注担当にだけ件数を出す（Issue #622）

@@ -525,7 +525,7 @@ Epic #553 の3画面目。確定済・生産中の注文のうち、送品済み
 ```
 /orders/shipping（ハブ）
 [前提バナー] 先に片付けること（0件なら出さない）
-   ├─ 得意先・商品の名寄せ → 弥生の名寄せ（?from=shipping#customers / #products）
+   ├─ 得意先・商品の名寄せ → /orders/shipping/names?from=shipping#customers / #products
    └─ 送り先の受注を決められない明細 → /orders/shipping/ambiguous
 [前回からの件数の変化]（変わった件数だけ。初めて開いたとき・変わっていないときは出さない）
 [作業キュー]（各作業はページへのリンク）
@@ -533,12 +533,15 @@ Epic #553 の3画面目。確定済・生産中の注文のうち、送品済み
    ② 出荷を確かめる                    → /orders/shipping/confirm
    あわせてやること: ③ 受注を起票する    → /orders/shipping/register
    参考: 日報が未入力の出荷済み注文      → /orders/shipping/daily-reports
+[弥生のデータ]（社長・受注担当・プラットフォーム管理者だけ。#737）
+   弥生の取り込み（最終取り込み日時）    → /orders/shipping/import
+   弥生の名寄せ（全期間で開く）          → /orders/shipping/names
 ```
 
 | 作業 | 件数（単位） | ページ | 列 | 操作 |
 |---|---|---|---|---|
-| 前提: 得意先を名寄せする | 得意先の数 | なし（弥生の名寄せ `?from=shipping#customers` へ） | ― | ― |
-| 前提: 商品を名寄せする | (得意先, 商品コード) の数（商品） | なし（弥生の名寄せ `?from=shipping#products` へ） | ― | ― |
+| 前提: 得意先を名寄せする | 得意先の数 | `names`（弥生の名寄せ `?from=shipping#customers`） | ― | ― |
+| 前提: 商品を名寄せする | (得意先, 商品コード) の数（商品） | `names`（弥生の名寄せ `?from=shipping#products`） | ― | ― |
 | 前提: 送り先の受注を確かめる | (得意先, 商品コード) の数（商品） | `ambiguous` | 得意先（弥生）・商品（弥生）・数量（明細数）・最後の売上日・弥生の備考・見比べる受注 | 受注詳細へ |
 | ① 送品済みにする | 注文 | `ship` | 注文番号・顧客・品名・受注数量・弥生の送品（数量／最後の売上日）・納期 | 「送品済みにする」（社長・受注担当） |
 | ② 出荷を確かめる | 注文 | `confirm` | 注文番号・顧客・品名・理由・弥生の送品・工程の進捗・納期 | **なし**（弥生でまだ確かめられていないので、ここでは送品済みにしない） |
@@ -575,17 +578,18 @@ Epic #553 の3画面目。確定済・生産中の注文のうち、送品済み
 既存の弥生の名寄せ・受注作成の画面は作り替えず、初期値・期間・戻り先を受け取るための最小限の変更だけを入れた。
 
 ```
-ハブの前提バナー「名寄せする」 → /orders/shipment-names?from=shipping#customers（または #products）
-   名寄せの画面: 「‹ 送品の消し込みに戻る」→ /orders/shipping、期間は「直近60日」で開く
+ハブの前提バナー「名寄せする」 → /orders/shipping/names?from=shipping#customers（または #products）
+   名寄せの画面: 「‹ 送品の消し込み」→ /orders/shipping、期間は「直近60日」で開く
 ③の行「受注を起票する」 → /orders/new?customer_id=…&product_id=…&quantity=…&desired_deadline=…&return_to=/orders/shipping/register
    受注作成: 「‹ ③ 受注を起票する」の戻るリンク、作成したら return_to へ移る（作成した明細は③から消えている）
 ```
 
 - **名寄せの画面**（`components/shipment-names/shipment-name-matching.tsx`）: `?from=shipping`（`isFromShipping()`。既知の値とだけ比べる）のときだけ
-  戻るリンクを出し、期間の切り替え（「直近60日」「全期間」）を「直近60日」で開く。ほかから開いたときは「全期間」（従来どおり）。
+  期間の切り替え（「直近60日」「全期間」）を「直近60日」で開く。ほかから開いたときは「全期間」（従来どおり）。
   期間の始まりはハブと同じクエリ（`GET /shipments/unmatched-entries` の `since`）から取り、得意先・商品の最後の売上日が `since` 以降のものを出す
   （`isWithinShipmentPeriod()`。`since` が無ければ絞らない）。タブの未照合の件数も期間で絞った数。ハブの件数と期間をそろえるための切り替えで、
-  ハブ側で全期間の件数を出す案は採らなかった（ハブ・各ページの件数と行数が `classifyShippingWorklist()` の直近60日で一致している形を崩さない）
+  ハブ側で全期間の件数を出す案は採らなかった（ハブ・各ページの件数と行数が `classifyShippingWorklist()` の直近60日で一致している形を崩さない）。
+  ハブへ戻るリンクは、#694 では `?from=shipping` のときだけ出していたが、#737 でハブの配下へ移したのでどこから開いても出す
 - **受注作成**（`app/orders/new/page.tsx`）: クエリを `parseNewOrderPrefill()`（`lib/order-prefill-utils.ts`）で検証してから初期値にする。ID・数量は1以上の整数
   （`"01"`・`"1.5"`・`"1e3"` は受け取らない）、希望納期は実在する `YYYY-MM-DD`、戻り先は `NEW_ORDER_RETURN_PATHS` のキーだけ（任意の URL・`//` 始まりは受け取らない）。
   形の合わない値は空欄のまま開く。初期値はマウント時のクエリだけを使い、生産のフォームにだけ入れる（修理等のフォームには渡さない）。作成の3経路
@@ -612,8 +616,8 @@ Epic #553 の3画面目。確定済・生産中の注文のうち、送品済み
 
 | 原因（突合の状態） | 見出し | 行き先 | 行に出す手がかり |
 |---|---|---|---|
-| `unmatched_customer` | 得意先の名寄せが済んでいない（前提バナー） | 弥生の名寄せ（`/orders/shipment-names?from=shipping#customers`） | ― |
-| `unmatched_product` | 商品の名寄せが済んでいない（前提バナー） | 弥生の名寄せ（`/orders/shipment-names?from=shipping#products`） | ― |
+| `unmatched_customer` | 得意先の名寄せが済んでいない（前提バナー） | 弥生の名寄せ（`/orders/shipping/names?from=shipping#customers`） | ― |
+| `unmatched_product` | 商品の名寄せが済んでいない（前提バナー） | 弥生の名寄せ（`/orders/shipping/names?from=shipping#products`） | ― |
 | `no_order` | ③ 受注を起票する | 行ごとの「受注を起票する」（`/orders/new?…&return_to=/orders/shipping/register`） | 顧客・製品、備考の「○/○納期分」 |
 | `ambiguous` | 送り先の受注を確かめる（前提） | 行ごとの見比べる受注（`/orders/{id}`） | 受注の注文番号・希望納期・注番・ステータス |
 
@@ -684,13 +688,17 @@ Epic #553 の3画面目。確定済・生産中の注文のうち、送品済み
 frontend/src/
   app/orders/shipping/page.tsx                  # ハブ（前提バナー・作業キュー）
   app/orders/shipping/{ship,confirm,register,ambiguous,daily-reports}/page.tsx  # 各作業のページ（Issue #693）
+  app/orders/shipping/{import,names}/page.tsx   # 弥生の取り込み・名寄せ（Issue #662 / #667。#737 でハブの配下へ移した）
+  app/orders/{shipment-import,shipment-names}/page.tsx  # 旧 URL。新しい URL へ移すだけ（Issue #737）
   hooks/use-orders-shipping.ts                  # useShippingRows（振り分けの結果。画面とサイドバーで共有）/ useOrdersShipping（件数 counts も）
   lib/shipping-candidate-utils.ts               # 理由の判定・並び（純粋関数）
   lib/shipping-worklist-utils.ts                # ①②③・前提・対象外への振り分け・件数の表示・②の取り込み待ち（純粋関数、Issue #691 / #693）
   lib/shipping-review-utils.ts                  # ページの URL・古いハッシュの移り先・原因の表示（Issue #682 / #692 / #693）
   test-utils/shipping.ts                        # ハブ・各ページのテストで共有するフィクスチャ
   components/orders/shipping/
-    shipping-hub.tsx                            # 前提バナー・作業キュー（Issue #692）
+    shipping-hub.tsx                            # 前提バナー・作業キュー（Issue #692）・弥生のデータ（Issue #737）
+    shipment-data-help.tsx                      # 弥生の取り込み・名寄せのページのヘルプ（Issue #737）
+    legacy-redirect.tsx                         # 旧 URL の取り込み・名寄せを新しい URL へ移す（Issue #737）
     shipping-page-layout.tsx                    # 各ページの外枠・データの鮮度（Issue #693）
     shipping-order-row.tsx                      # ShipOrderRow（①）/ ConfirmOrderRow（②）と見出しの行
     unmatched-shipment-entries.tsx              # ③・送り先の受注を確かめる（Issue #682）
@@ -700,8 +708,34 @@ frontend/src/
 
 ### 導線
 
-- サイドバーの「受注管理」配下に「送品の消し込み」を「承認」の次に置く。件数バッジ（`SidebarBadgeKey` の `shipping_candidates`＝**①送品済みにするの件数**。#692 から②を数えない）は**社長・受注担当にだけ**出す
+- サイドバーの「受注管理」配下に「送品の消し込み」を「承認」の次に置く。弥生の取り込み・名寄せはこの1項目にまとめ、ハブから入る（#737。配下のページでも「送品の消し込み」を選択中にする）。件数バッジ（`SidebarBadgeKey` の `shipping_candidates`＝**①送品済みにするの件数**。#692 から②を数えない）は**社長・受注担当にだけ**出す
 - バッジは画面と同じ `useShippingRows()` の `worklist.counts.ship` で数え、進捗・弥生の送品を同じクエリキー（対象の注文 ID の昇順）で取るので二重に取得しない。バッジを出さないロールでは取得せず、弥生の送品が届くまで・取得に失敗したときはバッジを出さない（①が抜けた件数を出さないため）
+
+### 弥生の取り込み・名寄せをハブの配下へ（Issue #737）
+
+サイドメニューの「送品の消し込み」「弥生の取り込み」「弥生の名寄せ」は、どれも送品の消し込みのための作業なので「送品の消し込み」1項目にまとめ、
+取り込み・名寄せには送品の消し込みのハブから入る。日報の実績のハブ（#707）と同じく、作業キューと参考・管理のページを配下の URL に置く形。
+
+| 旧 URL | 新しい URL |
+|---|---|
+| `/orders/shipment-import` | `/orders/shipping/import` |
+| `/orders/shipment-names` | `/orders/shipping/names` |
+
+- **ハブの「弥生のデータ」**（`ShippingDataLinks`、`shipping-hub.tsx`）: 作業キューの下に、片付けるものではない区画として日報の実績のハブの「参考」と同じ見た目で並べる。
+  - 弥生の取り込み: 最終取り込み日時（`useShipmentFiles()` の `last_received_at`）を「最終 11/22 09:30」の形で添える。取得中は「－」、失敗は「取得できませんでした」、
+    ファイルが無ければ「未取り込み」。日数による警告は出さない（#662）
+  - 弥生の名寄せ: 件数は出さない（未照合の件数は前提バナーに出すので2か所に出さない）。`?from=shipping` を付けずに開くので全期間で開く
+  - 取り込みは `SHIPMENT_FILE_UPLOAD_ROLES`、名寄せは `SHIPMENT_NAME_EDITOR_ROLES`（どちらも社長・受注担当・プラットフォーム管理者）にだけ出す。
+    今までサイドメニューの項目を出していたロールと同じ範囲で、ロールが決まるまでは出さない。取り込みの入口を出さないロールでは `GET /shipment-files` を取得しない
+    （`useShipmentFiles({ enabled })`）
+- **取り込み・名寄せのページ**: ハブへ戻るリンク「‹ 送品の消し込み」を常に出す。取り込みのページは `ListPageLayout` ＋ `ScrollTable` に直した。
+  両ページの青い説明枠（自動取り込み・解析のタイミング・置き換え・対応付けの効き方・商流・対象外の使い方）は見出しの横の「?」
+  （`ShipmentImportHelp` / `ShipmentNamesHelp`、`shipment-data-help.tsx`）へ移し、画面どうしの相互リンクはハブの入口と戻るリンクに任せて消した
+- **旧 URL**: `LegacyShipmentRedirect` がエフェクトの中で `window.location.search` / `hash` を読み、新しい URL に付けて `router.replace` する
+  （ハッシュはサーバーに届かず、`useLocationHash()` はハイドレーション前に `""` を返すため。#707 の `legacy-redirect.tsx` と同じ）。
+  移り先のパスは固定で、`?` / `#` から始まる値を付けるだけなので別のサイトへは移らない
+- 取り込み・名寄せは作業キューの件数の対象ではないので、URL は作業のページ（`shippingPageHref()` / `ShippingPage`）と分けて `SHIPMENT_IMPORT_HREF` /
+  `SHIPMENT_NAMES_HREF`（`lib/shipment-utils.ts`）に置き、`classifyShippingWorklist()` には入れない
 
 ## すべての注文（`/orders`、Issue #558）
 

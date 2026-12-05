@@ -7,7 +7,7 @@ import ShipmentImportPage from "./page"
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
-  usePathname: () => "/orders/shipment-import",
+  usePathname: () => "/orders/shipping/import",
 }))
 
 // jsdom の File には arrayBuffer() が無い（ブラウザには有る）ので、このファイルだけ補う
@@ -84,6 +84,18 @@ describe("ShipmentImportPage", () => {
     expect(screen.getByText("共有フォルダ")).toBeInTheDocument()
     expect(screen.getAllByText("アップロード")).toHaveLength(2)
     expect(screen.getByText(/最終取り込み:/)).toHaveTextContent("11/9")
+  })
+
+  it("送品の消し込みのハブへ戻るリンクとヘルプを出し、仕組みの説明は本文に書かない（Issue #737）", async () => {
+    server.use(member("order_handler"), http.get(`${API_BASE}/shipment-files`, () => HttpResponse.json(list)))
+    render(<ShipmentImportPage />)
+    await screen.findByText("売上明細.xlsx")
+    expect(screen.getByRole("link", { name: "送品の消し込み" })).toHaveAttribute(
+      "href",
+      "/orders/shipping",
+    )
+    expect(screen.getByRole("button", { name: "ヘルプを開く" })).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/十数分ごと|自動で取り込|置き換わ/)
   })
 
   it("ファイルごとに期間・明細の件数・解析エラーを表示する", async () => {
