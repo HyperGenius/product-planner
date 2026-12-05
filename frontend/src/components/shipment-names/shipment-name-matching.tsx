@@ -3,13 +3,14 @@
 import { useMemo, useState } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
-import { ChevronLeft, Info, Plus, X } from "lucide-react"
+import { ChevronLeft, Plus, X } from "lucide-react"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { ListPageLayout } from "@/components/layout/list-page-layout"
+import { ShipmentNamesHelp } from "@/components/orders/shipping/shipment-data-help"
 import { ScrollTable } from "@/components/scroll-table"
 import { CustomerPicker, TargetCombobox } from "@/components/daily-report-names/target-pickers"
 import { useCustomers } from "@/hooks/use-customers"
@@ -414,7 +415,8 @@ export function ShipmentNameMatching() {
   const [selectedKind, setSelectedKind] = useState<ShipmentNameKind | null>(null)
   const kind = selectedKind ?? toValidNameKind(hash)
 
-  // 送品の消し込みから開いたときは戻るリンクを出し、送品の消し込みと同じ期間（直近の明細）に絞って開く（Issue #694）。
+  // 送品の消し込みの前提バナーから開いたときは、送品の消し込みと同じ期間（直近の明細）に絞って開く（Issue #694）。
+  // ハブへ戻るリンクはどこから開いても出す（送品の消し込みのハブの配下のページなので。Issue #737）。
   // 期間の始まりは送品の消し込みと同じクエリ（`GET /shipments/unmatched-entries` の `since`）から取る
   const fromShipping = isFromShipping(useSearchParams())
   const [selectedPeriod, setSelectedPeriod] = useState<ShipmentNamePeriod | null>(null)
@@ -448,34 +450,18 @@ export function ShipmentNameMatching() {
   return (
     <ListPageLayout
       back={
-        fromShipping && (
-          <Link
-            href={SHIPPING_HUB_HREF}
-            className="inline-flex items-center gap-0.5 text-muted-foreground hover:text-foreground"
-          >
-            <ChevronLeft className="h-4 w-4" />
-            送品の消し込みに戻る
-          </Link>
-        )
+        <Link
+          href={SHIPPING_HUB_HREF}
+          className="inline-flex items-center gap-0.5 text-muted-foreground hover:text-foreground"
+        >
+          <ChevronLeft className="h-4 w-4" />
+          送品の消し込み
+        </Link>
       }
       title="弥生の名寄せ"
       description="弥生の売上明細の得意先・商品を、アプリの顧客・製品に対応付けます"
+      help={<ShipmentNamesHelp />}
     >
-      <div
-        role="note"
-        className="flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900"
-      >
-        <Info className="mt-0.5 h-4 w-4 shrink-0" />
-        <p>
-          対応付けると、次からの取り込みにも使われ、「
-          <Link href="/orders/shipping" className="underline">
-            送品の消し込み
-          </Link>
-          」に弥生の送品数量が出ます。弥生の得意先（請求先）と注文書の会社が違う場合は、得意先に注文書の会社を追加してください（受注の顧客は変わりません）。
-          送料など商品ではない行は「対象外にする」を押してください
-        </p>
-      </div>
-
       <Tabs
         value={kind}
         onValueChange={(v) => setSelectedKind(toValidNameKind(v))}
