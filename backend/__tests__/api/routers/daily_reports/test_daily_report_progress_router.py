@@ -1,4 +1,4 @@
-"""日報の実績による受注の進捗・照合状況 API のテスト (Issue #490 / #542)。"""
+"""日報の実績による受注の進捗・照合状況・③の行き先 API のテスト (Issue #490 / #542 / #740)。"""
 
 from datetime import date
 from unittest.mock import MagicMock, patch
@@ -254,6 +254,96 @@ class TestDailyReportProgressRouter:
 
         assert response.status_code == 200
         get.assert_called_once_with(mock_client, TENANT, None)
+
+    # --- GET /daily-reports/unordered (Issue #740) -------------------------
+
+    def test_unordered(self, mock_client):
+        unordered = {
+            "computed_at": COMPUTED_AT,
+            "since": date(2026, 8, 1),
+            "items": [
+                {
+                    "product_id": 100,
+                    "product_name": "ピン",
+                    "product_code": "12345",
+                    "customer_id": 10,
+                    "customer_name": "A",
+                    "destination": "allocate_later",
+                    "row_count": 2,
+                    "qty": 70,
+                    "first_work_date": "2026-09-25",
+                    "last_work_date": "2026-09-26",
+                    "processes": [
+                        {"process_name": "プレス", "row_count": 1, "qty": 70},
+                        {"process_name": "カシメ", "row_count": 1, "qty": 60},
+                    ],
+                    "product_raws": ["ピン"],
+                    "customer_raws": ["A社"],
+                    "candidate_orders": [
+                        {
+                            "id": 2,
+                            "order_number": None,
+                            "product_name": "ピン",
+                            "product_code": "12345",
+                            "customer_id": 10,
+                            "customer_name": "A",
+                            "order_date": "2026-10-02",
+                            "desired_deadline": None,
+                            "quantity": 100,
+                            "processes": [
+                                {
+                                    "process_name": "プレス",
+                                    "good_qty": 30,
+                                    "remaining": 70,
+                                }
+                            ],
+                        }
+                    ],
+                    "forecasts": [],
+                },
+                {
+                    "product_id": 200,
+                    "product_name": None,
+                    "product_code": None,
+                    "customer_id": None,
+                    "customer_name": None,
+                    "destination": "fix_report",
+                    "row_count": 1,
+                    "qty": 8,
+                    "first_work_date": None,
+                    "last_work_date": None,
+                    "processes": [{"process_name": "プレス", "row_count": 1, "qty": 8}],
+                    "product_raws": [],
+                    "customer_raws": [],
+                    "candidate_orders": [],
+                    "forecasts": [],
+                },
+            ],
+        }
+        with patch(
+            f"{DAILY_REPORTS_ROUTER}.get_unordered", return_value=unordered
+        ) as get:
+            response = client.get("/daily-reports/unordered?months=3")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["computed_at"] == "2026-10-01T03:00:00Z"
+        assert body["since"] == "2026-08-01"
+        assert body["items"] == unordered["items"]
+        get.assert_called_once_with(mock_client, TENANT, 3)
+
+    def test_unordered_without_months_returns_all_periods(self, mock_client):
+        with patch(f"{DAILY_REPORTS_ROUTER}.get_unordered") as get:
+            get.return_value = {"computed_at": None, "since": None, "items": []}
+            response = client.get("/daily-reports/unordered")
+
+        assert response.status_code == 200
+        get.assert_called_once_with(mock_client, TENANT, None)
+
+    @pytest.mark.parametrize("months", ["0", "37"])
+    def test_unordered_rejects_months_out_of_range(self, mock_client, months):
+        response = client.get(f"/daily-reports/unordered?months={months}")
+        assert response.status_code == 422
 
     # --- GET /orders/{order_id}/progress -----------------------------------
 

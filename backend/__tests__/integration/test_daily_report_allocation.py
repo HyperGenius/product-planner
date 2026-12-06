@@ -1185,3 +1185,92 @@ class TestUntrackedProcesses:
             .eq("tenant_id", other["id"])
             .execute()
         )
+
+
+@pytest.mark.integration
+class TestUnorderedApi:
+    """③の行き先（#740）: 受注・進捗・出荷日の列を実 DB から読んで判定できること。"""
+
+    def _get(self, auth_token, tenant) -> dict[str, Any]:
+        res = TestClient(app).get(
+            "/daily-reports/unordered",
+            headers={
+                "Authorization": f"Bearer {auth_token}",
+                "x-tenant-id": tenant["id"],
+            },
+        )
+        assert res.status_code == 200
+        return res.json()
+
+    def test_allocate_later_reads_order_date_deadline_and_progress(
+        self, admin_db, auth_token, tenants
+    ):
+        own = tenants["own"]
+        _replace_entries(admin_db, own, ENTRY_ROWS, "2026-09-12T18:00:00+09:00")
+        recompute_tenant_allocation(admin_db, own["id"], COMPUTED_AT)
+        # 受注日より前のプレス 40 は作り置きの推定が出る。推定が無い場合の行き先を見る
+        admin_db.table("daily_report_stock_estimates").delete().eq(
+            "tenant_id", own["id"]
+        ).execute()
+
+        items = self._get(auth_token, own)["items"]
+
+        assert [(i["destination"], i["qty"]) for i in items] == [("allocate_later", 40)]
+        item = items[0]
+        assert (item["product_id"], item["customer_id"]) == (
+            own["product_id"],
+            own["customer_id"],
+        )
+        assert item["customer_name"] == "株式会社サンプル工業"
+        assert item["product_raws"] == ["ピン"]
+        assert item["customer_raws"] == ["サンプル工業"]
+        assert item["processes"] == [
+            {"process_name": "プレス", "row_count": 1, "qty": 40}
+        ]
+        # 早い受注はプレスの残りが無い（良品数 100）。後の受注だけが候補
+        [order] = item["candidate_orders"]
+        assert order["id"] == own["orders"]["late"]
+        # order_date（timestamptz）の JST 暦日・希望納期は deadline_date
+        assert order["order_date"] == "2026-09-01"
+        assert order["desired_deadline"] == "2026-10-20"
+        assert order["quantity"] == 100
+        assert order["processes"] == [
+            {"process_name": "プレス", "good_qty": 50, "remaining": 50},
+            {"process_name": "洗浄", "good_qty": 0, "remaining": 100},
+            {"process_name": "カシメ", "good_qty": 0, "remaining": 100},
+            {"process_name": "クグシ", "good_qty": 0, "remaining": 100},
+        ]
+
+    def test_ref_shipped_uses_jst_date_of_shipped_at(
+        self, admin_db, auth_token, tenants
+    ):
+        own = tenants["own"]
+        for label in ("early", "late"):
+            admin_db.table("orders").update({"status": "completed"}).eq(
+                "id", own["orders"][label]
+            ).execute()
+        # ステータスを変えない更新ではトリガーが動かないので、送品日時を直接書ける。
+        # UTC 9/10 16:00 ＝ JST 9/11 01:00（最後の出荷日は 9/11）
+        admin_db.table("orders").update({"shipped_at": "2026-09-10T16:00:00+00:00"}).eq(
+            "tenant_id", own["id"]
+        ).execute()
+        _replace_entries(
+            admin_db,
+            own,
+            [*ENTRY_ROWS, ["2026.09.12", "サンプル工業", "ピン", "クグシ", 7, 0]],
+            "2026-09-12T18:00:00+09:00",
+        )
+        recompute_tenant_allocation(admin_db, own["id"], COMPUTED_AT)
+
+        items = self._get(auth_token, own)["items"]
+
+        assert [
+            (i["destination"], i["qty"], [p["process_name"] for p in i["processes"]])
+            for i in items
+        ] == [
+            # 9/11 のカシメも出荷日以前（UTC の暦日で比べると 9/10 になり外れる）
+            ("ref_shipped", 190, ["プレス", "カシメ"]),
+            ("register", 7, ["クグシ"]),
+        ]
+        assert items[1]["forecasts"] == []
+        assert items[1]["candidate_orders"] == []

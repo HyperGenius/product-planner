@@ -270,6 +270,54 @@ UI文言ガイドライン（[docs/ui-writing-guidelines.md](../ui-writing-guide
 - 内示を変えるミューテーション（`use-forecasts.ts`）と受注を変えるミューテーション（`invalidateOrdersAndShipments()`）は、照合状況・作り置きのクエリ
   （`["daily-report-coverage"]` / `["daily-report-stock"]`）も無効化する（受注済みかどうかが変わるため）
 
+## ③の行き先（Issue #740、Epic #739）
+
+③を「割り付かなかった理由」ではなく「次にやること（行き先）」で分けるための API（Backend のみ。画面は #741）。
+未割当の実績（`daily_report_unallocated_actuals`）の**行ごとに行き先を1つ**決め、**(製品, 日報の顧客先, 行き先)** でまとめる。
+行き先は保存せず参照のたびに求める。**割り付けの規則（#490）は変えない**。
+
+### API
+
+`GET /daily-reports/unordered?months=`（`routers/daily_reports/progress.py`）→ `{computed_at, since, items}`。`items` は数量の多い順。
+
+| 項目 | 内容 |
+|---|---|
+| `product_id` / `product_name` / `product_code` | 製品 |
+| `customer_id` / `customer_name` | 日報の顧客先（照合できた顧客。通称、無ければ名称）。照合できていない実績は `null` で1つにまとめる |
+| `destination` | 行き先（下の表） |
+| `row_count` / `first_work_date` / `last_work_date` | 実績の行数・加工日の範囲 |
+| `qty` | 行の数量。同じ品物が工程を流れるので、**工程の合計ではなく最大の工程の数** |
+| `processes` | 工程ごとの行数・数量（工程ルートの順。工程ルートに無い工程は後ろ） |
+| `product_raws` / `customer_raws` | 日報の表記（品名・顧客先。前後の空白を除き重複を除く） |
+| `candidate_orders` | `allocate_later` / `allocate_other` のとき、引き当てられる受注（希望納期の早い順、無い受注は後ろ）。受注 ID・注文番号・製品名（図番）・顧客名（通称）・受注日（JST 暦日）・希望納期・受注数と、工程ごとの良品数・残り（`order_process_progress` に行がある工程だけ） |
+| `forecasts` | `register` のとき、その製品のまだ受注になっていない内示（#732。日報の顧客先と同じ顧客の内示が先） |
+
+- 期間（`months`）の絞り込みは照合状況と同じ（加工日の無い実績は常に含める）。**行き先はすべての期間の実績で決めてから期間で絞る**
+  （予備の範囲の「超えた分」に期間外の実績も数え、期間を変えても行き先が変わらないようにする）
+- 工程に関する未割当（`no_routing_process` / `untracked_process`）は②のものなので扱わない
+
+### 行き先の決め方（実績の行ごとに、上から順に最初に当てはまったもの）
+
+| 条件 | 行き先 |
+|---|---|
+| 加工日が空欄（理由を問わない） | `fix_report`（日報を直してもらう） |
+| `no_candidate_order` で、その製品の出荷済み・完了の受注があり、加工日 ≦ その最後の出荷日 | `ref_shipped`（参考・出荷した受注の分） |
+| `before_order_date` で、その製品に作り置きの推定がある | `ref_stock`（参考・作り置き） |
+| 同じ顧客の確定済み・生産中の受注のうち、受注日が加工日より後で、その工程の残りがあるものがある | `allocate_later`（後の受注に引き当てる） |
+| 別の顧客の確定済み・生産中の受注に、その工程の残りがある | `allocate_other`（別の顧客の受注に引き当てる） |
+| その製品の承認前（下書き・承認待ち）の受注がある | `approve`（承認する） |
+| `exceeds_order_qty` で、超えた分が同じ顧客のその製品の確定済み・生産中の受注数の合計の `SPARE_RATIO`（5%）以内 | `ref_spare`（参考・予備の範囲） |
+| それ以外 | `register`（受注を起票する） |
+
+- 受注の工程の残り ＝ 受注数 − その (受注, 工程) に割り付いた良品数（`order_process_progress`。作り置きの引き当て #624 の分を含む）。
+  進捗の行が無い工程（日報で追わない工程・計算前の受注）は残りが分からないので候補にしない。同じ工程名の行は割り付けと同じく `sequence_order` の最小の行
+- 「同じ顧客」は割り付けと同じく、顧客先を照合できていない実績ではどの顧客の受注も同じ顧客とみなす（そのため `allocate_other` にならない）
+- 出荷日は `shipped_at` の JST 暦日。送品日時の列（#591）を足す前に出荷した受注は記録が無いので、作り置きの推定と同じく希望納期 → 確定納期で代用する
+- 予備の範囲の「超えた分」は、上の6つに当てはまらなかった `exceeds_order_qty` の実績の (製品, 顧客先, 工程) ごとの合計（後の受注に引き当てる分などは含めない）
+- 参考（`ref_*`、`REFERENCE_DESTINATIONS`）はハブ・③の件数に数えない（数え方は #741）
+- 判定は純粋関数 `services/daily_report_unordered.py`（`decide_destinations()` / `group_unordered()`）、DB の読み出しは
+  `services/daily_report_unordered_service.py`（ユーザー JWT。全件読みは `fetch_all_rows()`、受注の希望納期の列は `orders.deadline_date`）
+
 ## テスト
 
 - 振り分け: `lib/daily-report-worklist-utils.test.ts`
@@ -290,4 +338,7 @@ UI文言ガイドライン（[docs/ui-writing-guidelines.md](../ui-writing-guide
   `test_daily_report_coverage_service.py`・`__tests__/api/routers/daily_reports/test_daily_report_stock_router.py`、integration `test_order_forecasts.py` の
   `TestProductForecastMarks`（ユーザー JWT での読み出し・結び付けた受注で状態が変わる）。Frontend `lib/forecast-utils.test.ts`・`pages.test.tsx`・
   `components/daily-report-coverage/stock-estimates.test.tsx`
+- ③の行き先（#740）: Backend `__tests__/unit/services/test_daily_report_unordered.py`（行き先・まとまり）・
+  `test_daily_report_unordered_service.py`（DB 入出力）・`__tests__/api/routers/daily_reports/test_daily_report_progress_router.py`、
+  integration `test_daily_report_allocation.py` の `TestUnorderedApi`（受注日・希望納期・進捗・出荷日の列と JST の暦日）
 - 見た目: `e2e/daily-report-hub.spec.ts`（API は `page.route()` の固定応答。スクリーンショットは `frontend/test-results/daily-report-hub/`）

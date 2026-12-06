@@ -119,7 +119,7 @@ def _fetch_open_orders_by_product(
     return orders
 
 
-def _fetch_stocked_product_ids(db: Client, tenant_id: str) -> set[int]:
+def fetch_stocked_product_ids(db: Client, tenant_id: str) -> set[int]:
     """作り置きの推定（#591）が出ている製品。割り付けと同じ再計算で保存されるので時点がそろう。"""
     rows = fetch_all_rows(
         lambda: (
@@ -172,7 +172,7 @@ def get_coverage(
     groups = group_unallocated(
         rows,
         _fetch_other_order_statuses(db, tenant_id),
-        _fetch_stocked_product_ids(db, tenant_id),
+        fetch_stocked_product_ids(db, tenant_id),
         _fetch_open_orders_by_product(db, tenant_id, customer_labels),
     )
     summary = build_summary(
