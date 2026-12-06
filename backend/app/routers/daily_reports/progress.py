@@ -61,6 +61,7 @@ def get_order_progress(
 )
 def get_unallocated_actuals(
     product_id: int | None = None,
+    customer_id: int | None = None,
     process_name: str | None = None,
     reason: UnallocatedReason | None = None,
     months: int | None = Query(default=None, ge=1, le=_MAX_MONTHS),
@@ -71,12 +72,14 @@ def get_unallocated_actuals(
     """どの受注にも充当できなかった実績（加工日の新しい順）。
 
     照合状況の画面（#542）では、まとめた1行の元の日報の行を製品・工程名・理由と期間
-    （直近 `months` か月。加工日の無い行は常に含める）で絞り込んで引く。
+    （直近 `months` か月。加工日の無い行は常に含める）で絞り込んで引く。③の「日報を直してもらう」の行（#745）は
+    製品・日報の顧客先（照合できた顧客。照合できていない行は絞り込まずに画面で除く）・理由で引く。
     """
     return fetch_unallocated_actuals(
         client,
         tenant_id,
         product_id=product_id,
+        customer_id=customer_id,
         process_name=process_name,
         reason=reason,
         since=period_start(datetime.now(JST).date(), months),

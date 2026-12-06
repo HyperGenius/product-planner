@@ -607,3 +607,107 @@ def test_retarget_assignment_rejects_unknown_order():
     with pytest.raises(service.UnorderedAssignmentError) as exc:
         service.retarget_assignment(db, TENANT, "missing", 2)
     assert exc.value.status_code == 404
+
+
+# --- 確かめた結果 (Issue #745) ---
+
+
+def _review_row(qty, **extra):
+    return {
+        "tenant_id": TENANT,
+        "id": "r-1",
+        "product_id": 300,
+        "customer_id": 10,
+        "kind": "speculative",
+        "qty": qty,
+        "recorded_at": "2026-10-20T03:00:00+00:00",
+        **extra,
+    }
+
+
+def test_get_unordered_moves_reviewed_rows_out_of_items(forecast_marks):
+    """今の行の数量（すべての期間）が記録した数量以下なら items から外して reviewed に並べる。"""
+    tables = _tables()
+    # 製品 300 の受注を起票する行は、期間内 15・期間外 5 ですべての期間では 20
+    tables["daily_report_unordered_reviews"] = [
+        _review_row(20),
+        {**_review_row(999), "id": "r-x", "tenant_id": OTHER_TENANT},
+    ]
+    result = service.get_unordered(_fake_db(tables), TENANT, months=3, today=TODAY)
+
+    assert [i["product_id"] for i in result["items"]] == [100, 200, 100]
+    [reviewed] = result["reviewed"]
+    assert (reviewed["product_id"], reviewed["destination"]) == (300, "register")
+    # 表示は期間で絞った数量
+    assert reviewed["qty"] == 15
+    assert reviewed["review"] == {
+        "id": "r-1",
+        "kind": "speculative",
+        "qty": 20,
+        "recorded_at": "2026-10-20T03:00:00+00:00",
+    }
+    assert all(i["review"] is None for i in result["items"])
+
+
+def test_get_unordered_reopens_row_when_qty_increased(forecast_marks):
+    """記録した後に数量が増えたら items に戻し、前の記録を添える（期間内の数量 15 でなく、すべての期間の 20 で比べる）。"""
+    tables = _tables()
+    tables["daily_report_unordered_reviews"] = [_review_row(15)]
+    result = service.get_unordered(_fake_db(tables), TENANT, months=3, today=TODAY)
+
+    assert result["reviewed"] == []
+    register = next(i for i in result["items"] if i["destination"] == "register")
+    assert register["review"]["qty"] == 15
+
+
+def test_add_review_records_all_period_qty():
+    rpc_row = _review_row(20, kind="spare")
+    db = _rpc_db(_tables(), [rpc_row])
+    result = service.add_review(
+        db, TENANT, product_id=300, customer_id=10, kind="spare"
+    )
+
+    assert result == {
+        "id": "r-1",
+        "kind": "spare",
+        "qty": 20,
+        "recorded_at": "2026-10-20T03:00:00+00:00",
+    }
+    name, params = db.rpc.call_args.args
+    assert name == "record_daily_report_unordered_review"
+    assert params == {
+        "p_tenant_id": TENANT,
+        "p_product_id": 300,
+        "p_customer_id": 10,
+        "p_kind": "spare",
+        # 期間にかかわらずすべての実績（7月の 5 と 10月の 15）
+        "p_qty": 20,
+    }
+
+
+def test_add_review_rejects_rows_other_than_register():
+    db = _rpc_db(_tables(), [])
+    # 製品 100 は引き当ての行・日報を直してもらう行だけ
+    for customer_id in (10, None):
+        with pytest.raises(service.UnorderedAssignmentError) as exc:
+            service.add_review(
+                db, TENANT, product_id=100, customer_id=customer_id, kind="spare"
+            )
+        assert exc.value.status_code == 409
+    db.rpc.assert_not_called()
+
+
+def test_delete_review():
+    db = MagicMock()
+    query = db.table.return_value.delete.return_value.eq.return_value.eq.return_value
+    query.execute.return_value = MagicMock(data=[{"id": "r-1"}])
+    service.delete_review(db, TENANT, "r-1")
+    db.table.assert_called_once_with("daily_report_unordered_reviews")
+    db.table.return_value.delete.return_value.eq.assert_called_once_with(
+        "tenant_id", TENANT
+    )
+
+    query.execute.return_value = MagicMock(data=[])
+    with pytest.raises(service.UnorderedAssignmentError) as exc:
+        service.delete_review(db, TENANT, "r-1")
+    assert exc.value.status_code == 404

@@ -28,6 +28,21 @@ UnorderedDestination = Literal[
 ]
 
 
+# 「受注を起票する」の行で確かめた結果（Issue #745）
+#   spare: 予備として残す（受注数を超えて作った行） / speculative: 見込みで作った（受注の無い製品の行）
+UnorderedReviewKind = Literal["spare", "speculative"]
+
+
+class UnorderedReviewRecord(BaseModel):
+    """「受注を起票する」の行で確かめた結果の記録（Issue #745）。"""
+
+    id: str
+    kind: UnorderedReviewKind
+    # 記録したときの行の数量（すべての期間の実績での、工程のうち一番多い数）
+    qty: int
+    recorded_at: datetime
+
+
 class UnorderedProcess(BaseModel):
     # マスタの工程名
     process_name: str
@@ -90,6 +105,9 @@ class UnorderedGroupResponse(BaseModel):
     candidate_orders: list[UnorderedCandidateOrder]
     # register のとき、その製品のまだ受注になっていない内示（日報の顧客先と同じ顧客の内示が先。それ以外は空。#732）
     forecasts: list[ProductForecastMark]
+    # register のとき、その行で確かめた結果の記録（Issue #745）。`items` では記録した後に数量が増えた行、
+    # `reviewed` では今の数量が記録した数量以下の行に付く
+    review: UnorderedReviewRecord | None = None
 
 
 # ③から引き当てた行き先（引き当ての行き先だけ）
@@ -149,6 +167,8 @@ class DailyReportUnorderedResponse(BaseModel):
     items: list[UnorderedGroupResponse]
     # ③からの引き当て（反映待ち・直近7日。引き当てた日時の新しい順）
     assignments: list[UnorderedAssignmentResponse] = []
+    # 確かめた結果を記録し、今の数量が記録した数量以下の「受注を起票する」の行（Issue #745）。③の件数に数えない
+    reviewed: list[UnorderedGroupResponse] = []
 
 
 class UnorderedAssignmentCreate(BaseModel):
@@ -168,3 +188,11 @@ class UnorderedAssignmentResult(BaseModel):
     id: str
     order_id: int
     processes: list[UnorderedAssignmentProcess]
+
+
+class UnorderedReviewCreate(BaseModel):
+    """「受注を起票する」の行（製品, 日報の顧客先）で確かめた結果を記録する。数量はサーバーが求める。"""
+
+    product_id: int
+    customer_id: int | None = None
+    kind: UnorderedReviewKind

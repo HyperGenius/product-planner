@@ -7,13 +7,17 @@ from app.services.daily_report_unordered import (
     OrderInfo,
     OrderProcessProgress,
     PendingAssignment,
+    ProcessQty,
     RoutingProcess,
     UnorderedActual,
+    UnorderedGroup,
+    UnorderedReview,
     apply_pending_assignments,
     assignable_quantities,
     decide_destinations,
     fill_uncomputed_progress,
     group_unordered,
+    review_states,
 )
 
 PRODUCT = 100
@@ -511,3 +515,54 @@ class TestFillUncomputedProgress:
         assert assignable_quantities({"プレス": 70}, orders[0], progress) == [
             ("プレス", 70)
         ]
+
+
+class TestReviewStates:
+    """確かめた結果の記録と今の行の数量 (Issue #745)。"""
+
+    @staticmethod
+    def _group(qty, destination="register", customer_id=CUSTOMER, product_id=PRODUCT):
+        group = UnorderedGroup(
+            product_id=product_id, customer_id=customer_id, destination=destination
+        )
+        group.processes = [ProcessQty(process_name="プレス", row_count=1, qty=qty)]
+        return group
+
+    @staticmethod
+    def _review(qty, customer_id=CUSTOMER, product_id=PRODUCT, kind="spare"):
+        return UnorderedReview(
+            id=f"r-{product_id}-{customer_id}",
+            product_id=product_id,
+            customer_id=customer_id,
+            kind=kind,
+            qty=qty,
+        )
+
+    def test_closed_while_qty_is_at_most_recorded(self):
+        review = self._review(100)
+        assert review_states([self._group(100)], [review]) == {
+            (PRODUCT, CUSTOMER): (review, True)
+        }
+        assert review_states([self._group(60)], [review])[(PRODUCT, CUSTOMER)][1]
+
+    def test_reopens_when_qty_increases(self):
+        review = self._review(100)
+        assert review_states([self._group(101)], [review]) == {
+            (PRODUCT, CUSTOMER): (review, False)
+        }
+
+    def test_customer_none_is_its_own_key(self):
+        review = self._review(10, customer_id=None, kind="speculative")
+        states = review_states(
+            [self._group(10, customer_id=None), self._group(10)], [review]
+        )
+        assert states == {(PRODUCT, None): (review, True)}
+
+    def test_ignores_rows_other_than_register(self):
+        # 引き当て・起票で行き先が変わった行には記録を当てない
+        review = self._review(100)
+        assert (
+            review_states([self._group(10, destination="allocate_later")], [review])
+            == {}
+        )
+        assert review_states([], [review]) == {}

@@ -16,6 +16,22 @@ export type UnorderedDestination =
   | "ref_spare"
   | "register"
 
+/**
+ * 「受注を起票する」の行で確かめた結果（Issue #745）。
+ * spare: 予備として残す（受注数を超えて作った行） / speculative: 見込みで作った（受注の無い製品の行）
+ */
+export type UnorderedReviewKind = "spare" | "speculative"
+
+/** 確かめた結果の記録（Issue #745） */
+export interface UnorderedReviewRecord {
+  id: string
+  kind: UnorderedReviewKind
+  /** 記録したときの行の数量（すべての期間の実績での、工程のうち一番多い数） */
+  qty: number
+  /** タイムスタンプ（ISO 8601） */
+  recorded_at: string
+}
+
 export interface UnorderedProcess {
   /** マスタの工程名 */
   process_name: string
@@ -77,6 +93,11 @@ export interface UnorderedGroup {
   candidate_orders: UnorderedCandidateOrder[]
   /** register のとき、その製品のまだ受注になっていない内示（それ以外は空） */
   forecasts: ProductForecastMark[]
+  /**
+   * register のとき、その行で確かめた結果の記録（Issue #745）。`items` では記録した後に数量が増えた行、
+   * `reviewed` では今の数量が記録した数量以下の行に付く
+   */
+  review: UnorderedReviewRecord | null
 }
 
 /** ③から引き当てた行き先 */
@@ -141,6 +162,8 @@ export interface DailyReportUnordered {
   items: UnorderedGroup[]
   /** ③からの引き当て（反映待ち・直近7日。引き当てた日時の新しい順） */
   assignments: UnorderedAssignment[]
+  /** 確かめた結果を記録し、今の数量が記録した数量以下の「受注を起票する」の行（Issue #745）。③の件数に数えない */
+  reviewed: UnorderedGroup[]
 }
 
 /** POST /daily-reports/unordered/assignments。引き当てる数はサーバーが求める */
@@ -156,4 +179,11 @@ export interface UnorderedAssignmentResult {
   id: string
   order_id: number
   processes: UnorderedAssignmentProcess[]
+}
+
+/** POST /daily-reports/unordered/reviews。数量はサーバーが求める（Issue #745） */
+export interface UnorderedReviewInput {
+  product_id: number
+  customer_id: number | null
+  kind: UnorderedReviewKind
 }

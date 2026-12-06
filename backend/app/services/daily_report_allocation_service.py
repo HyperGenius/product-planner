@@ -538,6 +538,7 @@ def fetch_unallocated_actuals(
     tenant_id: str,
     *,
     product_id: int | None = None,
+    customer_id: int | None = None,
     process_name: str | None = None,
     reason: str | None = None,
     since: date | None = None,
@@ -560,6 +561,8 @@ def fetch_unallocated_actuals(
         )
         if product_id is not None:
             query = query.eq("product_id", product_id)
+        if customer_id is not None:
+            query = query.eq("customer_id", customer_id)
         if process_name is not None:
             query = query.eq("process_name", process_name)
         if reason is not None:

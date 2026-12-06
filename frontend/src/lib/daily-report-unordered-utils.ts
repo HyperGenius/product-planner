@@ -1,7 +1,12 @@
 import { format, parseISO } from "date-fns"
 import { formatWorkDate } from "@/lib/daily-report-name-utils"
 import { buildNewOrderHref } from "@/lib/order-prefill-utils"
-import type { UnorderedCandidateOrder, UnorderedGroup } from "@/types/daily-report-unordered"
+import type {
+  UnorderedCandidateOrder,
+  UnorderedGroup,
+  UnorderedReviewKind,
+  UnorderedReviewRecord,
+} from "@/types/daily-report-unordered"
 
 /**
  * ③「受注の無い製造を確かめる」の行の表示（Issue #741、Epic #739）。
@@ -115,4 +120,40 @@ export function newOrderHrefForUnorderedGroup(
     quantity: group.qty,
     returnTo: "/master/daily-reports/unordered",
   })
+}
+
+/**
+ * 「受注を起票する」の行で確かめた結果（Issue #745）。`action` は行のボタン、`done` は「引き当てた・確かめた実績」の印、
+ * `toast` は記録した直後のお知らせ、`note` は記録した後に数量が増えた行の補足（「12/6 に 800個 を予備として残しました」）
+ */
+export const UNORDERED_REVIEW_KIND_META: Record<
+  UnorderedReviewKind,
+  { action: string; done: string; toast: string; note: string }
+> = {
+  spare: {
+    action: "予備として残す",
+    done: "予備として残した",
+    toast: "予備として残しました",
+    note: "予備として残しました",
+  },
+  speculative: {
+    action: "見込みで作った",
+    done: "見込みで作った",
+    toast: "見込みで作った分にしました",
+    note: "見込みで作った分にしました",
+  },
+}
+
+/** 起票の行に置く確かめた結果。同じ顧客の受注を作り終えた後に作った行は予備、受注の無い製品の行は見込み */
+export function reviewKindForGroup(
+  group: Pick<UnorderedGroup, "open_order_count">,
+): UnorderedReviewKind {
+  return group.open_order_count > 0 ? "spare" : "speculative"
+}
+
+/** 記録した後に数量が増えた行の補足（「12/6 に 800個 を予備として残しました」） */
+export function reviewNote(review: UnorderedReviewRecord): string {
+  return `${format(new Date(review.recorded_at), "M/d")} に ${review.qty.toLocaleString()}個 を${
+    UNORDERED_REVIEW_KIND_META[review.kind].note
+  }`
 }

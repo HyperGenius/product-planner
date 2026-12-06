@@ -103,8 +103,16 @@ export const handlers = [
   http.get(`${API_BASE}/daily-reports/product-processes`, () => HttpResponse.json([])),
   // 日報の実績のハブの③の件数・③のページ（受注の無い製造の行き先、Issue #741）。既定はなし
   http.get(`${API_BASE}/daily-reports/unordered`, () =>
-    HttpResponse.json({ computed_at: null, since: null, items: [], assignments: [] }),
+    HttpResponse.json({
+      computed_at: null,
+      since: null,
+      items: [],
+      assignments: [],
+      reviewed: [],
+    }),
   ),
+  // ③の「日報を直してもらう」の行の日報の行（Issue #745）。既定はなし
+  http.get(`${API_BASE}/daily-reports/unallocated-actuals`, () => HttpResponse.json([])),
   // 受注詳細の工程の進捗（Issue #491）。引き当てのダイアログも使う（Issue #673）。既定は未集計
   http.get(`${API_BASE}/orders/:orderId/progress`, ({ params }) =>
     HttpResponse.json({ order_id: Number(params.orderId), computed_at: null, processes: [] }),

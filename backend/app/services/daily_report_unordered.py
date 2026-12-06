@@ -28,6 +28,10 @@ DB から切り離した純粋なロジック。DB の入出力は `daily_report
 7 の「超えた分」は、1〜6 のどれにも当てはまらなかった `exceeds_order_qty` の実績の (製品, 顧客先, 工程) ごとの合計。
 期間の絞り込みにかかわらずすべての実績で判定してから期間で絞る（期間を変えて行き先が変わらないようにする）。
 
+確かめた結果（Issue #745）: 「受注を起票する」の行で、受注を起票しないと確かめた結果（予備として残す・見込みで作った）は
+(製品, 日報の顧客先) ごとに、そのときの行の数量とともに記録する。`review_states()` で、すべての期間の実績での今の行の数量が
+記録した数量以下なら閉じた（③に数えない）とみなす。数量が増えたらまた「受注を起票する」に出る。行き先の判定は変えない。
+
 反映待ちの引き当て（Issue #742）: 受注への引き当て（#624 `daily_report_stock_assignments`）は次の割り付けの再計算まで
 未割当に残る。行き先を決める前に `apply_pending_assignments()` で、反映待ちの分を割り付けと同じ順（加工日の新しい実績から）で
 未割当の実績から引き、受注の良品数に足す。同じ実績を二重に引き当てさせないため。
@@ -66,6 +70,9 @@ REFERENCE_DESTINATIONS: frozenset[UnorderedDestination] = frozenset(
 ALLOCATE_DESTINATIONS: frozenset[UnorderedDestination] = frozenset(
     {"allocate_later", "allocate_other"}
 )
+
+# 確かめた結果の種類（Issue #745）。spare: 予備として残す / speculative: 見込みで作った
+UnorderedReviewKind = Literal["spare", "speculative"]
 
 # 受注数を超えた分を予備（不良の見越し）とみなす割合。固定値（テナントの設定は必要になったら別 Issue。Epic #739）
 SPARE_RATIO = 0.05
@@ -176,6 +183,21 @@ class UnorderedGroup:
         """行の数量。同じ品物が工程を流れるので、工程の合計ではなく最大の工程の数。"""
         return max((p.qty for p in self.processes), default=0)
 
+
+@dataclass(frozen=True)
+class UnorderedReview:
+    """「受注を起票する」の行で確かめた結果の記録（Issue #745）。"""
+
+    id: str
+    product_id: int
+    customer_id: int | None
+    kind: UnorderedReviewKind
+    # 記録したときの行の数量（すべての期間の実績での、工程のうち一番多い数）
+    qty: int
+
+
+# (製品, 日報の顧客先)
+ReviewKey = tuple[int, int | None]
 
 # (製品, 日報の顧客先, 行き先)
 _GroupKey = tuple[int, int | None, UnorderedDestination]
@@ -554,3 +576,24 @@ def assignable_quantities(
         if qty > 0:
             result.append((name, qty))
     return result
+
+
+def review_states(
+    groups: Iterable[UnorderedGroup], reviews: Iterable[UnorderedReview]
+) -> dict[ReviewKey, tuple[UnorderedReview, bool]]:
+    """記録のある「受注を起票する」の行 (製品, 日報の顧客先) → (記録, 閉じたか) (Issue #745)。
+
+    `groups` はすべての期間の実績のまとまり（期間の絞り込みで閉じたり開いたりしないように）。今の行の数量が
+    記録した数量以下なら閉じた（③に数えず「引き当てた・確かめた実績」に並べる）、増えていれば閉じていない
+    （③に戻り、前の記録を添える）。「受注を起票する」の行が無くなった記録（引き当て・起票で行き先が変わった）は含めない。
+    """
+    by_key = {(r.product_id, r.customer_id): r for r in reviews}
+    states: dict[ReviewKey, tuple[UnorderedReview, bool]] = {}
+    for group in groups:
+        if group.destination != "register":
+            continue
+        key = (group.product_id, group.customer_id)
+        review = by_key.get(key)
+        if review is not None:
+            states[key] = (review, group.qty <= review.qty)
+    return states
