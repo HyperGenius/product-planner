@@ -5,7 +5,6 @@ import * as React from "react"
 import { usePathname } from "next/navigation"
 import { SidebarProvider, SidebarTrigger, SidebarInset } from "@/components/ui/sidebar"
 import { AppSidebar } from "./app-sidebar"
-import { Separator } from "@/components/ui/separator"
 
 const pageTitleMap: Record<string, string> = {
   "/": "ダッシュボード",

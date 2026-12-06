@@ -1,8 +1,6 @@
 "use client"
 
-import { useState, useMemo } from "react"
 import { ArrowRight, ArrowLeft } from "lucide-react"
-import { toast } from "sonner"
 import {
   Dialog,
   DialogContent,
