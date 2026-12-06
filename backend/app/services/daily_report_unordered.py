@@ -21,7 +21,9 @@ DB から切り離した純粋なロジック。DB の入出力は `daily_report
 同じ顧客とみなす（割り付けは顧客の照合できない明細をどの顧客の受注にも充当する）。そのため NULL の実績は 5 にならない。
 
 受注の工程の残り ＝ 受注数 − その (受注, 工程) に割り付いた良品数（`order_process_progress`。作り置きの引き当て #624 の分を含む）。
-進捗の行が無い工程（日報で追わない工程・計算前の受注）は残りが分からないので、引き当ての候補にしない。
+進捗の行が無い工程（日報で追わない工程）は残りが分からないので、引き当ての候補にしない。
+割り付けの再計算の前に確定した受注（③から起票した受注など。進捗の行が1つも無い）は、`fill_uncomputed_progress()` で
+日報で追う工程を良品数0とみなす（次の再計算で割り付けが作る行と同じ。Issue #743）。
 
 7 の「超えた分」は、1〜6 のどれにも当てはまらなかった `exceeds_order_qty` の実績の (製品, 顧客先, 工程) ごとの合計。
 期間の絞り込みにかかわらずすべての実績で判定してから期間で絞る（期間を変えて行き先が変わらないようにする）。
@@ -119,6 +121,15 @@ class OrderProcessProgress:
     process_name: str
     sequence_order: int
     good_qty: int
+
+
+@dataclass(frozen=True)
+class RoutingProcess:
+    """製品の工程ルートの1工程（工程名はマスタの工程名）。"""
+
+    product_id: int
+    process_name: str
+    sequence_order: int
 
 
 @dataclass(frozen=True)
@@ -418,6 +429,44 @@ def group_unordered(
             g.destination,
         ),
     )
+
+
+def fill_uncomputed_progress(
+    orders: Iterable[OrderInfo],
+    progress: Iterable[OrderProcessProgress],
+    routings: Iterable[RoutingProcess],
+    untracked_process_names: frozenset[str] = frozenset(),
+) -> list[OrderProcessProgress]:
+    """割り付けの再計算の前に確定した受注に、日報で追う工程の良品数0の進捗の行を足す (Issue #743)。
+
+    進捗の行は割り付けの再計算（cron）が確定済み・生産中の受注の日報で追う工程ごとに作るので、再計算の前に確定した受注
+    （③の「受注を起票する」から作った受注など）には1つも無く、引き当ての候補にならない。進捗の行が1つも無い確定済み・生産中の
+    受注だけに、製品の工程ルートのうち日報で追う工程（`untracked_process_names` に無い工程）の行を良品数0で足す。
+    同じ工程名の行は sequence_order の最小の行だけ（割り付けが計上する行）。行が1つでもある受注には足さない。
+    """
+    progress = list(progress)
+    has_progress = {p.order_id for p in progress}
+    routings_by_product: dict[int, dict[str, RoutingProcess]] = {}
+    for routing in sorted(routings, key=lambda r: (r.product_id, r.sequence_order)):
+        name = _strip(routing.process_name)
+        if not name or name in untracked_process_names:
+            continue
+        routings_by_product.setdefault(routing.product_id, {}).setdefault(name, routing)
+
+    filled = list(progress)
+    for order in sorted(orders, key=lambda o: o.id):
+        if order.status not in OPEN_ORDER_STATUSES or order.id in has_progress:
+            continue
+        for name, routing in routings_by_product.get(order.product_id, {}).items():
+            filled.append(
+                OrderProcessProgress(
+                    order_id=order.id,
+                    process_name=name,
+                    sequence_order=routing.sequence_order,
+                    good_qty=0,
+                )
+            )
+    return filled
 
 
 def apply_pending_assignments(

@@ -269,6 +269,50 @@ def test_get_unordered(forecast_marks):
     assert items[1]["forecasts"] == []
 
 
+def test_get_unordered_offers_order_confirmed_before_recompute(forecast_marks):
+    """再計算の前に確定した受注（進捗の行が無い）も、日報で追う工程で引き当ての候補になる (Issue #743)。"""
+    tables = _tables()
+    # ③から今日起票して確定した受注（製品 300 は受注が無く「受注を起票する」だった）
+    tables["orders"].append(
+        _order(
+            9,
+            "confirmed",
+            product_id=300,
+            quantity=20,
+            order_date="2026-10-21T01:00:00+00:00",
+        )
+    )
+    tables["process_routings"] += [
+        {
+            "tenant_id": TENANT,
+            "id": 31,
+            "product_id": 300,
+            "sequence_order": 1,
+            "process_name": "プレス",
+        },
+        {
+            "tenant_id": TENANT,
+            "id": 32,
+            "product_id": 300,
+            "sequence_order": 2,
+            "process_name": " 検査 ",
+        },
+    ]
+    tables["untracked_process_names"] = [
+        {"tenant_id": TENANT, "id": 1, "process_name": "検査"},
+        {"tenant_id": OTHER_TENANT, "id": 2, "process_name": "プレス"},
+    ]
+    result = service.get_unordered(_fake_db(tables), TENANT, months=3, today=TODAY)
+
+    row = next(i for i in result["items"] if i["product_id"] == 300)
+    assert row["destination"] == "allocate_later"
+    assert [o["id"] for o in row["candidate_orders"]] == [9]
+    assert row["candidate_orders"][0]["processes"] == [
+        {"process_name": "プレス", "good_qty": 0, "remaining": 20},
+    ]
+    assert row["forecasts"] == []
+
+
 def test_get_unordered_skips_forecasts_without_register(forecast_marks):
     tables = _tables()
     tables["daily_report_unallocated_actuals"] = [

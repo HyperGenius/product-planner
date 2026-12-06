@@ -152,3 +152,26 @@ export function assignmentErrorMessage(error: unknown, fallback: string): string
   }
   return fallback
 }
+
+/**
+ * ③の「受注を起票する」から作った受注に引き当てる行（Issue #743）。
+ * 作った受注は受注日が今日なので、それより前の加工は「後の受注に引き当てる」（顧客を変えたら「別の顧客の受注に引き当てる」）に移り、
+ * その受注が引き当てられる受注に入る。複数の行に入るときは、後の受注の行・作った受注と同じ顧客先の行・数量の多い行（一覧の順）を選ぶ。
+ * 承認前の受注は引き当てられる受注に入らないので見つからない（行は「承認する」に移る）
+ */
+export function findCreatedOrderGroup(
+  groups: readonly UnorderedGroup[],
+  orderId: number,
+): { group: UnorderedGroup; order: UnorderedCandidateOrder } | null {
+  const matches = groups.flatMap((group) => {
+    if (group.destination !== "allocate_later" && group.destination !== "allocate_other") return []
+    const order = group.candidate_orders.find((o) => o.id === orderId)
+    return order ? [{ group, order }] : []
+  })
+  const rank = ({ group, order }: { group: UnorderedGroup; order: UnorderedCandidateOrder }) =>
+    (group.destination === "allocate_later" ? 0 : 2) + (group.customer_id === order.customer_id ? 0 : 1)
+  return matches.reduce<(typeof matches)[number] | null>(
+    (best, m) => (best === null || rank(m) < rank(best) ? m : best),
+    null,
+  )
+}

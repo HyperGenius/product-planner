@@ -1,5 +1,6 @@
 import { format, parseISO } from "date-fns"
 import { formatWorkDate } from "@/lib/daily-report-name-utils"
+import { buildNewOrderHref } from "@/lib/order-prefill-utils"
 import type { UnorderedCandidateOrder, UnorderedGroup } from "@/types/daily-report-unordered"
 
 /**
@@ -99,4 +100,19 @@ export function countByDestination(
   const counts: Partial<Record<UnorderedGroup["destination"], number>> = {}
   for (const group of groups) counts[group.destination] = (counts[group.destination] ?? 0) + 1
   return counts
+}
+
+/**
+ * 起票の行から開く受注の作成（Issue #743）。製品・行の数量（受注の無い分の数）を入れ、顧客は日報の顧客先が照合できたときだけ入れる。
+ * 作ったら③へ戻り、作った受注への引き当てを確かめる
+ */
+export function newOrderHrefForUnorderedGroup(
+  group: Pick<UnorderedGroup, "product_id" | "customer_id" | "qty">,
+): string {
+  return buildNewOrderHref({
+    productId: group.product_id,
+    customerId: group.customer_id,
+    quantity: group.qty,
+    returnTo: "/master/daily-reports/unordered",
+  })
 }

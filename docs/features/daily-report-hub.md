@@ -298,7 +298,7 @@ UI文言ガイドライン（[docs/ui-writing-guidelines.md](../ui-writing-guide
 | `qty` | 行の数量。同じ品物が工程を流れるので、**工程の合計ではなく最大の工程の数** |
 | `processes` | 工程ごとの行数・数量（工程ルートの順。工程ルートに無い工程は後ろ） |
 | `product_raws` / `customer_raws` | 日報の表記（品名・顧客先。前後の空白を除き重複を除く） |
-| `candidate_orders` | `allocate_later` / `allocate_other` のとき、引き当てられる受注（希望納期の早い順、無い受注は後ろ）。受注 ID・注文番号・製品名（図番）・顧客名（通称）・受注日（JST 暦日）・希望納期・受注数と、工程ごとの良品数・残り（`order_process_progress` に行がある工程だけ） |
+| `candidate_orders` | `allocate_later` / `allocate_other` のとき、引き当てられる受注（希望納期の早い順、無い受注は後ろ）。受注 ID・注文番号・製品名（図番）・顧客名（通称）・受注日（JST 暦日）・希望納期・受注数と、工程ごとの良品数・残り（`order_process_progress` に行がある工程だけ。再計算の前に確定した受注は日報で追う工程を良品数0とみなす。#743） |
 | `forecasts` | `register` のとき、その製品のまだ受注になっていない内示（#732。日報の顧客先と同じ顧客の内示が先） |
 
 - 期間（`months`）の絞り込みは照合状況と同じ（加工日の無い実績は常に含める）。**行き先はすべての期間の実績で決めてから期間で絞る**
@@ -352,7 +352,7 @@ UI文言ガイドライン（[docs/ui-writing-guidelines.md](../ui-writing-guide
 | 日報を直してもらう | 日報の加工日が空欄です | － |
 
 - 一覧の下に「確かめなくてよい実績 n製品」を畳んで置き、開くと「出荷した受注の分」「作り置き（作り置きのページへのリンク）」「予備の範囲」に分けて並べる
-- 引き当ての操作は #742（下記）、起票・予備として残すの操作は #743 / #745 で行に足す。旧一覧の「行を開いて元の日報の行を見る」は、行き先のまとまりが理由・工程をまたぐので外した
+- 引き当ての操作は #742、起票の操作は #743（下記）、予備として残すの操作は #745 で行に足す。旧一覧の「行を開いて元の日報の行を見る」は、行き先のまとまりが理由・工程をまたぐので外した
   （`GET /daily-reports/unallocated-actuals` は画面から使わなくなった）
 - 文言: 「充てる」は使わず「引き当てる」（`DAILY_REPORT_FORBIDDEN_UI_TEXT` に「充て」を足した）。行き先の決め方・予備の範囲（受注数の5%、
   Frontend `UNORDERED_SPARE_PERCENT` と Backend `SPARE_RATIO` を揃える）・反映のタイミングはヘルプ（`DailyReportHelp`）に置き、行に書かない
@@ -422,12 +422,50 @@ UI文言ガイドライン（[docs/ui-writing-guidelines.md](../ui-writing-guide
 - ミューテーションは `hooks/use-unordered-assignments.ts`。`["daily-report-coverage"]`（③）と `["daily-report-stock"]`（受注詳細の引き当て）を無効化する。
   受注詳細の引き当ての登録・取り消しも③の反映待ちに効くので `["daily-report-coverage"]` を無効化する
 
+## ③の行から受注を起票する（Issue #743、Epic #739）
+
+「受注を起票する」の行から、製品・顧客・数量を入れた状態で受注の作成を開き、作って戻ったら作った受注への引き当てを確かめる。
+
+### 行の操作（`RegisterActions`）
+
+- 「受注を起票する」→ `/orders/new?product_id=&customer_id=&quantity=&return_to=/master/daily-reports/unordered`（`newOrderHrefForUnorderedGroup()`、
+  `lib/daily-report-unordered-utils.ts`）。顧客は日報の顧客先が照合できたときだけ、数量は行の数量（最大の工程の数＝受注の無い分の数）
+- その製品にまだ受注になっていない内示（#732 の印）があれば「内示を受注にする」で内示の詳細（`/orders/forecasts/{id}`）を開く。
+  内示が複数なら1件目（日報の顧客先と同じ顧客の内示が先）。内示から受注にするのは内示の画面の「受注にする」（#728）
+- 受注の作成にロールの制限は無いので、操作はどのロールにも出す（戻った後の引き当ての確認だけ引き当てられるロールに出す）
+
+### 作った受注を③へ渡す
+
+- 戻り先 `NEW_ORDER_RETURN_PATHS`（`lib/order-prefill-utils.ts`）に③を足した。作った受注を受け取る戻り先（今は③だけ）へは、
+  `/orders/new` が作成後に `newOrderReturnHref(returnTo, createdOrderId)` で `?created_order=<ID>` を付けて戻る（下書き保存・確定の両方。
+  受注が1件に決まらないメール起票は付けない）
+- ③のページは `parseCreatedOrderId()` で検証した ID を state に持ち、クエリは `router.replace()` で外す（再読み込みで開き直さない）。
+  受注の作成で③のクエリ（`["daily-report-coverage"]` 配下）は `invalidateOrdersAndShipments()` で無効化済みなので、戻ると取り直す。
+  **取り直しが終わるまで（`isFetching` の間）は一覧に渡さない**（古い結果では行が「受注を起票する」のままで見つからない）
+- 一覧（`UnorderedGroupList`）は `findCreatedOrderGroup()`（`lib/unordered-assignment-utils.ts`）で作った受注が引き当てられる受注に入っている行を探し、
+  あれば引き当てる受注をその受注だけに絞って #742 のダイアログ（「#ID に引き当てますか？」）を開く。複数の行に入るときは
+  後の受注の行・作った受注と同じ顧客先の行・数量の多い行の順。ロールを読み終えてから1回だけ判定し、`onCreatedOrderSeen` でページの state を消す
+  （期間を変えて一覧を作り直しても開き直さない）
+- 作った受注が承認前（下書き・承認待ち）なら引き当てられる受注に入らないので開かない（行は「承認する」に移る）
+
+### 再計算の前に確定した受注（Backend）
+
+作った受注は受注日が今日なので、それより前の加工は「後の受注に引き当てる」に移るはずだが、受注×工程の進捗の行（`order_process_progress`）は
+割り付けの再計算（cron）が作るので、再計算の前に確定した受注には1つも無く、引き当ての候補にならない（候補は進捗の行がある工程だけ）。
+そこで `load_state()` は `fill_uncomputed_progress()`（純粋関数）で、**進捗の行が1つも無い確定済み・生産中の受注**に、製品の工程ルートのうち
+日報で追う工程（`untracked_process_names` に無い工程。同じ工程名は `sequence_order` の最小の行）の行を良品数0で足してから、反映待ちの引き当てを引く。
+次の再計算で割り付けが作る行と同じなので、行き先・引き当てる数・付け替えの候補が再計算の前後で変わらない。引き当ての記録（`daily_report_stock_assignments`）は
+(受注, 工程名) で持つので、進捗の行が無い受注にも登録でき、次の再計算で充当される。
+
 ## テスト
 
 - 振り分け: `lib/daily-report-worklist-utils.test.ts`（③の件数と絞り込みの件数の合計の一致・参考を数えないことを含む）
 - 画面に出さない語: `DAILY_REPORT_FORBIDDEN_UI_TEXT`（`test-utils/daily-report.ts`。送品の消し込みの `FORBIDDEN_UI_TEXT` に
   「割り付け・未割当・類似度・キュー・充て」を足したもの）を、ハブ・各ページ（`pages.test.tsx`）・表記の行・対象外・登録済みの対応付けのテストで検査する
-- ハブ・各ページ・旧 URL: `app/master/daily-reports/pages.test.tsx`
+- ハブ・各ページ・旧 URL: `app/master/daily-reports/pages.test.tsx`（③の起票の操作・作った受注の確認を含む。#743）
+- ③の行から受注を起票する（#743）: `lib/order-prefill-utils.test.ts`（戻り先へ渡す ID）・`lib/unordered-assignment-utils.test.ts`（`findCreatedOrderGroup()`）・
+  `components/daily-report-unordered/unordered-group-list.test.tsx`・`app/orders/new/page.test.tsx`、
+  Backend `test_daily_report_unordered.py` の `TestFillUncomputedProgress`・`test_daily_report_unordered_service.py`
 - ①の行の候補（#704）: `lib/ordered-product-utils.test.ts`（並べ替え・受注の情報）・`components/daily-report-names/unmatched-name-list.test.tsx`、
   Backend `__tests__/unit/services/test_daily_report_open_order_service.py`（`group_unstarted_ordered_products()`）
 - 前提のページのまとまり: `lib/daily-report-name-utils.test.ts`（`groupProductsByCustomerRaw()`）・

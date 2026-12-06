@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { unorderedCandidateOrder, unorderedGroup } from "@/test-utils/daily-report"
 import {
   countByDestination,
+  newOrderHrefForUnorderedGroup,
   unorderedMeta,
   unorderedSituation,
 } from "./daily-report-unordered-utils"
@@ -140,5 +141,21 @@ describe("countByDestination", () => {
         { destination: "approve" },
       ]),
     ).toEqual({ register: 2, approve: 1 })
+  })
+})
+
+describe("newOrderHrefForUnorderedGroup（Issue #743）", () => {
+  it("製品・日報の顧客先・行の数量を入れ、③へ戻る", () => {
+    expect(
+      newOrderHrefForUnorderedGroup(unorderedGroup({ product_id: 3, customer_id: 10, qty: 610 })),
+    ).toBe(
+      "/orders/new?customer_id=10&product_id=3&quantity=610&return_to=%2Fmaster%2Fdaily-reports%2Funordered",
+    )
+  })
+
+  it("日報の顧客先が照合できていなければ顧客を入れない", () => {
+    expect(
+      newOrderHrefForUnorderedGroup(unorderedGroup({ product_id: 3, customer_id: null, qty: 5 })),
+    ).toBe("/orders/new?product_id=3&quantity=5&return_to=%2Fmaster%2Fdaily-reports%2Funordered")
   })
 })

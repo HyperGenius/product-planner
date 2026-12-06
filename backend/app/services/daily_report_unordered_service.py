@@ -18,6 +18,7 @@ from app.services.daily_report_allocation_service import (
     _parse_date,
     _to_jst_date,
     fetch_last_computed_at,
+    load_untracked_process_names,
 )
 from app.services.daily_report_coverage import (
     CLOSED_ORDER_STATUSES,
@@ -33,10 +34,12 @@ from app.services.daily_report_unordered import (
     OrderInfo,
     OrderProcessProgress,
     PendingAssignment,
+    RoutingProcess,
     UnorderedActual,
     UnorderedGroup,
     apply_pending_assignments,
     assignable_quantities,
+    fill_uncomputed_progress,
     group_unordered,
 )
 from app.services.forecast_mark_service import load_product_forecast_marks
@@ -162,9 +165,9 @@ def _fetch_by_id(db: Client, table: str, columns: str, tenant_id: str) -> list[d
     )
 
 
-def _process_sequence(db: Client, tenant_id: str) -> dict[tuple[int, str], int]:
-    """(製品, 工程名) → 工程ルートの順（同じ工程名の行は最小の sequence_order）。"""
-    sequence: dict[tuple[int, str], int] = {}
+def _fetch_routings(db: Client, tenant_id: str) -> list[RoutingProcess]:
+    """製品の工程ルート（工程名の前後の空白を除く。製品・工程名の無い行は除く）。"""
+    routings: list[RoutingProcess] = []
     for row in _fetch_by_id(
         db,
         SupabaseTableName.PROCESS_ROUTINGS.value,
@@ -174,10 +177,23 @@ def _process_sequence(db: Client, tenant_id: str) -> dict[tuple[int, str], int]:
         name = (row.get("process_name") or "").strip()
         if row.get("product_id") is None or not name:
             continue
-        key = (int(row["product_id"]), name)
-        order = int(row.get("sequence_order") or 0)
-        if key not in sequence or order < sequence[key]:
-            sequence[key] = order
+        routings.append(
+            RoutingProcess(
+                product_id=int(row["product_id"]),
+                process_name=name,
+                sequence_order=int(row.get("sequence_order") or 0),
+            )
+        )
+    return routings
+
+
+def _process_sequence(routings: list[RoutingProcess]) -> dict[tuple[int, str], int]:
+    """(製品, 工程名) → 工程ルートの順（同じ工程名の行は最小の sequence_order）。"""
+    sequence: dict[tuple[int, str], int] = {}
+    for routing in routings:
+        key = (routing.product_id, routing.process_name)
+        if key not in sequence or routing.sequence_order < sequence[key]:
+            sequence[key] = routing.sequence_order
     return sequence
 
 
@@ -281,10 +297,18 @@ def load_state(db: Client, tenant_id: str) -> UnorderedState:
     computed_at = fetch_last_computed_at(db, tenant_id)
     order_rows = _fetch_orders(db, tenant_id)
     orders = [_order_info(row) for row in order_rows]
+    routings = _fetch_routings(db, tenant_id)
+    # 再計算の前に確定した受注（③から起票した受注など）も引き当ての候補にする（Issue #743）
+    progress = fill_uncomputed_progress(
+        orders,
+        _fetch_progress(db, tenant_id),
+        routings,
+        load_untracked_process_names(db, tenant_id),
+    )
     actuals, progress = apply_pending_assignments(
         _fetch_unordered_actuals(db, tenant_id),
         orders,
-        _fetch_progress(db, tenant_id),
+        progress,
         _fetch_pending_assignments(db, tenant_id, _parse_timestamp(computed_at)),
     )
     return UnorderedState(
@@ -294,7 +318,7 @@ def load_state(db: Client, tenant_id: str) -> UnorderedState:
         orders=orders,
         progress=progress,
         stocked_product_ids=set(fetch_stocked_product_ids(db, tenant_id)),
-        sequence=_process_sequence(db, tenant_id),
+        sequence=_process_sequence(routings),
     )
 
 

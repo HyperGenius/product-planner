@@ -57,8 +57,8 @@ import {
 } from "@/lib/order-utils"
 import { ApiError } from "@/lib/api-client"
 import {
-  NEW_ORDER_DEFAULT_RETURN_PATH,
   NEW_ORDER_RETURN_PATHS,
+  newOrderReturnHref,
   parseNewOrderPrefill,
 } from "@/lib/order-prefill-utils"
 import type { ConflictingOrder, OrderSimulateResponse, OrderType } from "@/types/order"
@@ -69,7 +69,8 @@ import type { Product } from "@/types/product"
  * URL: /orders/new
  *
  * クエリで初期値（`customer_id` / `product_id` / `quantity` / `desired_deadline`）と作成後の戻り先（`return_to`）を受け取る
- * （送品の消し込みの③から開く。Issue #694）。値は `parseNewOrderPrefill()` で検証し、知らない値は空欄にする。
+ * （送品の消し込みの③・日報の実績の③から開く。Issue #694 / #743）。値は `parseNewOrderPrefill()` で検証し、知らない値は空欄にする。
+ * 日報の実績の③へ戻るときは、作った受注の ID を渡す（`newOrderReturnHref()`）。
  * 初期値は生産のフォームにだけ入れる（修理等のフォームには渡さない）
  */
 export default function NewOrderPage() {
@@ -77,7 +78,8 @@ export default function NewOrderPage() {
   const searchParams = useSearchParams()
   // 初期値はマウント時のクエリだけを使う（入力を始めた後にクエリで書き換えない）
   const [prefill] = useState(() => parseNewOrderPrefill(searchParams))
-  const returnPath = prefill.returnTo ?? NEW_ORDER_DEFAULT_RETURN_PATH
+  // 作った受注を受け取る戻り先（日報の実績の③）には、作った受注の ID を渡す（Issue #743）
+  const returnPath = newOrderReturnHref(prefill.returnTo)
   // 注文の種別。修理・メンテナンス・洗浄などは製品・数量・シミュレーションを使わない別フォーム（Issue #494）
   const [orderType, setOrderType] = useState<OrderType>("production")
   const [orderNo, setOrderNo] = useState("")
@@ -225,7 +227,7 @@ export default function NewOrderPage() {
       await linkCreatedOrderToForecast(createdOrder.id)
       setNoRoutingDialogOpen(false)
       toast.success("下書き保存しました。工程登録後に専門家キューから確定できます")
-      router.push(returnPath)
+      router.push(newOrderReturnHref(prefill.returnTo, createdOrder.id))
     } catch (error) {
       if (error instanceof ApiError && error.errorCode === "duplicate_order") {
         openDuplicateDialog(error)
@@ -275,7 +277,7 @@ export default function NewOrderPage() {
       await confirmMutation.mutateAsync(createdOrder.id)
 
       toast.success("注文を確定し、スケジュールを作成しました")
-      router.push(returnPath)
+      router.push(newOrderReturnHref(prefill.returnTo, createdOrder.id))
     } catch (error) {
       if (error instanceof ApiError && error.errorCode === "duplicate_order") {
         openDuplicateDialog(error)

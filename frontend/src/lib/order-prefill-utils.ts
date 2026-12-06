@@ -13,12 +13,25 @@ export const NEW_ORDER_RETURN_PATHS = {
   "/orders/shipping/register": "③ 受注を起票する",
   // 内示から受注にする（Issue #728）
   "/orders/forecasts": "内示",
+  // 日報の実績の③から受注を起票する（Issue #743）。見出しは `DAILY_REPORT_WORK_META.unordered` と揃える
+  "/master/daily-reports/unordered": "③ 受注の無い製造を確かめる",
 } as const
 
 export type NewOrderReturnPath = keyof typeof NEW_ORDER_RETURN_PATHS
 
 /** 戻り先が無いとき（従来どおり）の移り先 */
 export const NEW_ORDER_DEFAULT_RETURN_PATH = "/orders"
+
+/**
+ * 作った受注を戻り先へ渡すクエリの名前（Issue #743）。③は戻ったら作った受注への引き当てを確かめる。
+ * 戻り先の画面は外部入力として `parseCreatedOrderId()` で検証してから使う
+ */
+export const CREATED_ORDER_PARAM = "created_order"
+
+/** 作った受注を受け取る戻り先 */
+const RETURN_PATHS_WITH_CREATED_ORDER: ReadonlySet<NewOrderReturnPath> = new Set([
+  "/master/daily-reports/unordered",
+])
 
 export interface NewOrderPrefill {
   customerId: number | null
@@ -97,4 +110,30 @@ export function buildNewOrderHref(prefill: Partial<NewOrderPrefill>): string {
   setInt(PARAM.forecastId, prefill.forecastId)
   const query = params.toString()
   return query ? `/orders/new?${query}` : "/orders/new"
+}
+
+/**
+ * 作成後の移り先。戻り先が作った受注を受け取る画面（③）なら、作った受注の ID をクエリで渡す（Issue #743）。
+ * 1回の作成で受注が1件に決まらないとき（メール起票の複数明細）は `createdOrderId` を渡さない
+ */
+export function newOrderReturnHref(
+  returnTo: NewOrderReturnPath | null,
+  createdOrderId?: number | null,
+): string {
+  if (returnTo === null) return NEW_ORDER_DEFAULT_RETURN_PATH
+  if (
+    createdOrderId == null ||
+    !RETURN_PATHS_WITH_CREATED_ORDER.has(returnTo) ||
+    toPositiveInt(String(createdOrderId)) === null
+  ) {
+    return returnTo
+  }
+  return `${returnTo}?${new URLSearchParams({ [CREATED_ORDER_PARAM]: String(createdOrderId) })}`
+}
+
+/** 戻り先の画面で、受注の作成から渡された受注の ID を取り出す。形の合わない値は null */
+export function parseCreatedOrderId(
+  params: Pick<URLSearchParams, "get"> | null | undefined,
+): number | null {
+  return toPositiveInt(params?.get(CREATED_ORDER_PARAM) ?? null)
 }

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import {
   buildNewOrderHref,
+  newOrderReturnHref,
+  parseCreatedOrderId,
   parseNewOrderPrefill,
   toPositiveInt,
   toValidIsoDate,
@@ -102,5 +104,35 @@ describe("受注作成のクエリの検証（Issue #694）", () => {
     expect(buildNewOrderHref({ customerId: null, quantity: -1, desiredDeadline: "11/30" })).toBe(
       "/orders/new",
     )
+  })
+})
+
+describe("作った受注を戻り先へ渡す（Issue #743）", () => {
+  it("日報の実績の③へは作った受注の ID を付けて戻り、読み直すと同じ ID になる", () => {
+    const href = newOrderReturnHref("/master/daily-reports/unordered", 99)
+    expect(href).toBe("/master/daily-reports/unordered?created_order=99")
+    expect(parseCreatedOrderId(new URL(href, "http://localhost").searchParams)).toBe(99)
+  })
+
+  it("作った受注を受け取らない戻り先・受注が決まらないときは ID を付けない", () => {
+    expect(newOrderReturnHref("/orders/shipping/register", 99)).toBe("/orders/shipping/register")
+    expect(newOrderReturnHref("/master/daily-reports/unordered")).toBe(
+      "/master/daily-reports/unordered",
+    )
+    expect(newOrderReturnHref("/master/daily-reports/unordered", -1)).toBe(
+      "/master/daily-reports/unordered",
+    )
+    expect(newOrderReturnHref(null, 99)).toBe("/orders")
+  })
+
+  it.each([["abc"], ["0"], ["1.5"], [""]])("形の合わない ID（%s）は受け取らない", (value) => {
+    expect(parseCreatedOrderId(new URLSearchParams({ created_order: value }))).toBeNull()
+  })
+
+  it("③は既知の戻り先", () => {
+    expect(
+      parseNewOrderPrefill(new URLSearchParams({ return_to: "/master/daily-reports/unordered" }))
+        .returnTo,
+    ).toBe("/master/daily-reports/unordered")
   })
 })
