@@ -11,7 +11,7 @@ description: >
 
 PR 作成時に GitHub Copilot が自動でレビューする。以下は過去の "fix: Copilotレビュー対応" コミットで
 繰り返し出てきた指摘を類型化したもの。**変更した領域のセクションだけ**当てればよい。
-各項目は「なぜ」も含む — 判断に迷ったら [CLAUDE.md](../../../CLAUDE.md) と [docs/features/](../../../docs/features/) が一次情報。
+各項目は「なぜ」も含む — 判断に迷ったら [CLAUDE.md](../../../CLAUDE.md)（領域ごとの規約は各ディレクトリの `CLAUDE.md` と [.claude/rules/](../../../.claude/rules/)）と [docs/features/](../../../docs/features/) が一次情報。
 
 レビュー時の基本姿勢:
 
