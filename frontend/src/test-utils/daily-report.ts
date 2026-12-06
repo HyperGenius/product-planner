@@ -32,6 +32,7 @@ export function unorderedGroup(overrides: Partial<UnorderedGroup> = {}): Unorder
     last_shipped_on: null,
     candidate_orders: [],
     forecasts: [],
+    review: null,
     ...overrides,
   }
 }

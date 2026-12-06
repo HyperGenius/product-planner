@@ -7,6 +7,9 @@
 ③の行から受注への引き当て（Issue #742）: 引き当ては受注詳細の作り置きの引き当て（#624）と同じ記録に RPC
 `add_daily_report_unordered_assignment` で加算し、③からの1回の引き当てを `daily_report_unordered_assignments` に残す。
 引き当てる数は画面から受け取らず、ここで反映待ちの引き当てを差し引いた割り付けの結果から求め直す（二重に引き当てさせない）。
+
+確かめた結果（Issue #745）: 「受注を起票する」の行で予備として残す・見込みで作ったを記録すると、記録した数量（ここで
+すべての期間の実績から求める）以下のあいだは `items` から外して `reviewed` に並べる。
 """
 
 from dataclasses import dataclass
@@ -37,10 +40,13 @@ from app.services.daily_report_unordered import (
     RoutingProcess,
     UnorderedActual,
     UnorderedGroup,
+    UnorderedReview,
+    UnorderedReviewKind,
     apply_pending_assignments,
     assignable_quantities,
     fill_uncomputed_progress,
     group_unordered,
+    review_states,
 )
 from app.services.forecast_mark_service import load_product_forecast_marks
 from app.services.forecast_service import marks_for_customers
@@ -422,6 +428,38 @@ def retarget_orders(state: UnorderedState, row: dict[str, Any]) -> list[OrderInf
     )
 
 
+_REVIEW_COLUMNS = "id, product_id, customer_id, kind, qty, recorded_at"
+
+
+def _fetch_reviews(db: Client, tenant_id: str) -> list[dict[str, Any]]:
+    return _fetch_by_id(
+        db,
+        SupabaseTableName.DAILY_REPORT_UNORDERED_REVIEWS.value,
+        _REVIEW_COLUMNS,
+        tenant_id,
+    )
+
+
+def _review(row: dict[str, Any]) -> UnorderedReview:
+    customer_id = row.get("customer_id")
+    return UnorderedReview(
+        id=str(row["id"]),
+        product_id=int(row["product_id"]),
+        customer_id=int(customer_id) if customer_id is not None else None,
+        kind=row["kind"],
+        qty=int(row["qty"]),
+    )
+
+
+def _review_record(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": str(row["id"]),
+        "kind": row["kind"],
+        "qty": int(row["qty"]),
+        "recorded_at": row["recorded_at"],
+    }
+
+
 def get_unordered(
     db: Client,
     tenant_id: str,
@@ -438,7 +476,11 @@ def get_unordered(
     today = today or now.astimezone(JST).date()
     since = period_start(today, months)
     state = load_state(db, tenant_id)
-    groups = state.groups(since)
+    all_groups = state.groups()
+    groups = all_groups if since is None else state.groups(since)
+    # 確かめた結果（Issue #745）。閉じたかはすべての期間の実績の数量で決める
+    review_rows = {str(r["id"]): r for r in _fetch_reviews(db, tenant_id)}
+    reviews = review_states(all_groups, (_review(r) for r in review_rows.values()))
     computed_at = _parse_timestamp(state.computed_at)
     recent = _fetch_recent_assignments(db, tenant_id, computed_at, now)
     assigned_keys = _fetch_assigned_keys(db, tenant_id) if recent else set()
@@ -500,6 +542,11 @@ def get_unordered(
 
     def item(g: UnorderedGroup) -> dict[str, Any]:
         product = products.get(g.product_id) or {}
+        review = (
+            reviews.get((g.product_id, g.customer_id))
+            if g.destination == "register"
+            else None
+        )
         return {
             "product_id": g.product_id,
             "product_name": product.get("name"),
@@ -533,7 +580,14 @@ def get_unordered(
             )
             if g.destination == "register"
             else [],
+            "review": _review_record(review_rows[review[0].id]) if review else None,
         }
+
+    def is_closed(g: UnorderedGroup) -> bool:
+        if g.destination != "register":
+            return False
+        review = reviews.get((g.product_id, g.customer_id))
+        return review is not None and review[1]
 
     def assignment(row: dict[str, Any], status_: str) -> dict[str, Any]:
         order = order_by_id.get(int(row["order_id"]))
@@ -575,7 +629,8 @@ def get_unordered(
     return {
         "computed_at": state.computed_at,
         "since": since,
-        "items": [item(g) for g in groups],
+        "items": [item(g) for g in groups if not is_closed(g)],
+        "reviewed": [item(g) for g in groups if is_closed(g)],
         "assignments": [assignment(row, s) for row, s in assignment_rows],
     }
 
@@ -750,3 +805,64 @@ def cancel_assignment(db: Client, tenant_id: str, assignment_id: str) -> dict[st
     ).execute()
     data = result.data
     return _result(cast(dict[str, Any], data[0] if isinstance(data, list) else data))
+
+
+# 確かめる行が無くなった（引き当てた・起票した・取り直しで行き先が変わった）ときの文言
+STALE_REVIEW_MESSAGE = (
+    "この実績はもう受注を起票する行にありません。画面を更新してください"
+)
+
+
+def add_review(
+    db: Client,
+    tenant_id: str,
+    *,
+    product_id: int,
+    customer_id: int | None,
+    kind: UnorderedReviewKind,
+) -> dict[str, Any]:
+    """「受注を起票する」の行（製品, 日報の顧客先）で確かめた結果を記録する (Issue #745)。
+
+    数量は画面から受け取らず、すべての期間の実績での今の行の数量を記録する（期間の絞り込みで閉じたり開いたりしない）。
+    同じ行の記録があれば書き換える。
+    """
+    state = load_state(db, tenant_id)
+    group = next(
+        (
+            g
+            for g in state.groups()
+            if g.product_id == product_id
+            and g.customer_id == customer_id
+            and g.destination == "register"
+        ),
+        None,
+    )
+    if group is None or group.qty <= 0:
+        raise UnorderedAssignmentError(409, STALE_REVIEW_MESSAGE)
+    result = db.rpc(
+        "record_daily_report_unordered_review",
+        {
+            "p_tenant_id": tenant_id,
+            "p_product_id": product_id,
+            "p_customer_id": customer_id,
+            "p_kind": kind,
+            "p_qty": group.qty,
+        },
+    ).execute()
+    data = result.data
+    return _review_record(
+        cast(dict[str, Any], data[0] if isinstance(data, list) else data)
+    )
+
+
+def delete_review(db: Client, tenant_id: str, review_id: str) -> None:
+    """確かめた結果を取り消す（元に戻す）。行は③の「受注を起票する」に戻る。"""
+    result = (
+        db.table(SupabaseTableName.DAILY_REPORT_UNORDERED_REVIEWS.value)
+        .delete()
+        .eq("tenant_id", tenant_id)
+        .eq("id", review_id)
+        .execute()
+    )
+    if not result.data:
+        raise UnorderedAssignmentError(404, "確かめた結果が見つかりません")

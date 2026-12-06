@@ -352,8 +352,8 @@ UI文言ガイドライン（[docs/ui-writing-guidelines.md](../ui-writing-guide
 | 日報を直してもらう | 日報の加工日が空欄です | － |
 
 - 一覧の下に「確かめなくてよい実績 n製品」を畳んで置き、開くと「出荷した受注の分」「作り置き（作り置きのページへのリンク）」「予備の範囲」に分けて並べる
-- 引き当ての操作は #742、起票の操作は #743（下記）、予備として残すの操作は #745 で行に足す。旧一覧の「行を開いて元の日報の行を見る」は、行き先のまとまりが理由・工程をまたぐので外した
-  （`GET /daily-reports/unallocated-actuals` は画面から使わなくなった）
+- 引き当ての操作は #742、起票の操作は #743、予備として残す・見込みで作ったの操作は #745（下記）で行に足す。旧一覧の「行を開いて元の日報の行を見る」は、行き先のまとまりが理由・工程をまたぐので外した
+  （「日報を直してもらう」の行だけ #745 で［日報の行を見る］を戻した）
 - 文言: 「充てる」は使わず「引き当てる」（`DAILY_REPORT_FORBIDDEN_UI_TEXT` に「充て」を足した）。行き先の決め方・予備の範囲（受注数の5%、
   Frontend `UNORDERED_SPARE_PERCENT` と Backend `SPARE_RATIO` を揃える）・反映のタイミングはヘルプ（`DailyReportHelp`）に置き、行に書かない
 
@@ -457,6 +457,50 @@ UI文言ガイドライン（[docs/ui-writing-guidelines.md](../ui-writing-guide
 次の再計算で割り付けが作る行と同じなので、行き先・引き当てる数・付け替えの候補が再計算の前後で変わらない。引き当ての記録（`daily_report_stock_assignments`）は
 (受注, 工程名) で持つので、進捗の行が無い受注にも登録でき、次の再計算で充当される。
 
+## ③で確かめた結果を記録して行を閉じる（Issue #745、Epic #739）
+
+「受注を起票する」の行で、受注を起票しないと確かめた結果（予備として残す・見込みで作った）を記録し、③の件数から外す。
+
+### 記録（`daily_report_unordered_reviews`）
+
+- (テナント, 製品, 日報の顧客先) で1件（`UNIQUE NULLS NOT DISTINCT`。日報の顧客先が照合できていない行は `customer_id` NULL で1件）。
+  種類 `kind`（`spare` 予備として残す / `speculative` 見込みで作った）・記録したときの行の数量 `qty`・記録した人 `recorded_by`・日時 `recorded_at`
+- 記録は RPC `record_daily_report_unordered_review`（同じ行の記録があれば書き換える）、取り消しは行の DELETE（ユーザー JWT。RLS は `is_tenant_member()`）
+- 製品・顧客の FK は `ON DELETE CASCADE` で、製品・顧客の統合 RPC の付け替え対象に入れていない（統合元の記録は消え、統合先の行はまた確かめる）
+
+### 判定（保存しない）
+
+- **記録する数量は画面から受け取らない**。`add_review()` が③の行き先を求め直し、**すべての期間の実績**での「受注を起票する」の行の数量（工程のうち一番多い数）を記録する。
+  その行が無ければ 409（画面が古い）
+- `GET /daily-reports/unordered` は、すべての期間の実績のまとまりで `review_states()`（純粋関数）を求め、今の数量 ≦ 記録した数量の行を `items` から外して
+  `reviewed` に並べる（`review` に記録を付ける）。比べる数量をすべての期間にするのは、期間の絞り込みで閉じたり開いたりしないため（表示の数量は期間で絞った数）
+- 数量が増えた行は `items` の「受注を起票する」に戻り、前の記録を `review` に付ける（行に「12/6 に 800個 を予備として残しました」と出す）
+- 行き先の判定（#740）は変えない。引き当て・起票で行き先が変わった行の記録は効かなくなる（行が「受注を起票する」に戻れば、また効く）
+- 予備の範囲（受注数の5%以内）は記録しなくても参考に回る
+
+### API
+
+| メソッド | パス | 内容 |
+| --- | --- | --- |
+| POST | `/daily-reports/unordered/reviews` | `{product_id, customer_id, kind}` を記録（201、`UnorderedReviewRecord`）。409 は画面が古い |
+| DELETE | `/daily-reports/unordered/reviews/{id}` | 取り消す（204）。無ければ 404 |
+
+書き込めるロールは引き当てと同じ（`_ALIAS_EDITOR_ROLES` / Frontend `DAILY_REPORT_NAME_EDITOR_ROLES`）。
+
+### 画面
+
+- 起票の行に、同じ顧客の確定済み・生産中の受注がある行（受注を作り終えた後に作った行）は「予備として残す」、無い行は「見込みで作った」を置く（`reviewKindForGroup()`、
+  ラベルは `UNORDERED_REVIEW_KIND_META`）。押すとすぐ記録し、トーストの［元に戻す］で取り消す（行は unmount するので `mutateAsync()` で結果を出す）
+- 記録した行は「引き当てた・確かめた実績」に、③からの引き当てと記録した日時の新しい順に並べ、［取り消す］を置く（件数はこの欄の行の数）
+- 「日報を直してもらう」の行に［日報の行を見る］を置き、開いたときだけ `GET /daily-reports/unallocated-actuals?product_id=&reason=no_work_date&customer_id=`
+  （`customer_id` はこの Issue で足した絞り込み。照合できていない行は画面で除く）で元の日報のシート・行を出す（`useUnorderedReportRows()`）
+
+### 作り置きのページ（#591）との関係
+
+見込みで作った分を作り置きのページに出すかは調べた結果、**変えない**。作り置きの推定は工程ごとの仕掛かりから確定済み・生産中の受注に割り付いた分を引いた数を
+日報の全件から求めるので、受注の無い製品の実績はもともと推定に入っている（次の工程・送品で使われるか、`STOCK_EXPIRY_MONTHS` 動きが無くなるまで）。
+記録は推定に影響させない。推定の仕組みを変えるなら別 Issue にする。
+
 ## テスト
 
 - 振り分け: `lib/daily-report-worklist-utils.test.ts`（③の件数と絞り込みの件数の合計の一致・参考を数えないことを含む）
@@ -490,4 +534,9 @@ UI文言ガイドライン（[docs/ui-writing-guidelines.md](../ui-writing-guide
   `__tests__/api/routers/daily_reports/test_daily_report_unordered_assignment_router.py`、integration `test_daily_report_unordered_assignments.py`
   （ユーザー JWT での加算・取り消し・付け替えと③の参照のクエリ）。Frontend `lib/unordered-assignment-utils.test.ts`・
   `components/daily-report-unordered/unordered-group-list.test.tsx`（確認・選択・警告・元に戻す・取り消す・付け替え・ロール）
+- ③で確かめた結果（#745）: Backend `__tests__/unit/services/test_daily_report_unordered.py` の `TestReviewStates`・
+  `test_daily_report_unordered_service.py`（`items` から外す・数量が増えたら戻す・すべての期間の数量を記録する）・
+  `__tests__/api/routers/daily_reports/test_daily_report_unordered_review_router.py`、integration `test_daily_report_unordered_reviews.py`
+  （書き換え・NULL の顧客先・取り消し）。Frontend `components/daily-report-unordered/unordered-group-list.test.tsx`（記録・元に戻す・取り消す・
+  増えた行の補足・ロール・日報の行）。MSW の既定ハンドラに `GET /daily-reports/unallocated-actuals`（空）がある
 - 見た目: `e2e/daily-report-hub.spec.ts`（API は `page.route()` の固定応答。スクリーンショットは `frontend/test-results/daily-report-hub/`）

@@ -1,6 +1,7 @@
 """日報の実績による受注の進捗・照合状況・③の行き先 API のテスト (Issue #490 / #542 / #740)。"""
 
 from datetime import date
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -115,6 +116,7 @@ class TestDailyReportProgressRouter:
             mock_client,
             TENANT,
             product_id=None,
+            customer_id=None,
             process_name=None,
             reason=None,
             since=None,
@@ -134,6 +136,7 @@ class TestDailyReportProgressRouter:
                 "/daily-reports/unallocated-actuals",
                 params={
                     "product_id": 100,
+                    "customer_id": 10,
                     "process_name": "プレス",
                     "reason": "no_routing_process",
                     "months": 3,
@@ -147,6 +150,7 @@ class TestDailyReportProgressRouter:
             mock_client,
             TENANT,
             product_id=100,
+            customer_id=10,
             process_name="プレス",
             reason="no_routing_process",
             since=date(2026, 8, 1),
@@ -335,7 +339,10 @@ class TestDailyReportProgressRouter:
         body = response.json()
         assert body["computed_at"] == "2026-10-01T03:00:00Z"
         assert body["since"] == "2026-08-01"
-        assert body["items"] == unordered["items"]
+        # 確かめた結果の記録（#745）の無い行は review が null
+        items = cast(list[dict[str, Any]], unordered["items"])
+        assert body["items"] == [{**i, "review": None} for i in items]
+        assert body["reviewed"] == []
         get.assert_called_once_with(mock_client, TENANT, 3)
 
     def test_unordered_without_months_returns_all_periods(self, mock_client):

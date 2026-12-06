@@ -185,7 +185,13 @@ const UNORDERED_ITEMS: UnorderedGroup[] = [
 ]
 
 function unorderedResponse(items: UnorderedGroup[] = UNORDERED_ITEMS): DailyReportUnordered {
-  return { computed_at: "2026-11-25T00:15:00Z", since: "2026-09-01", items, assignments: [] }
+  return {
+    computed_at: "2026-11-25T00:15:00Z",
+    since: "2026-09-01",
+    items,
+    assignments: [],
+    reviewed: [],
+  }
 }
 
 function mockSources({

@@ -79,7 +79,13 @@ function coverage(groups: UnallocatedGroup[]): DailyReportCoverage {
 }
 
 function unordered(items: UnorderedGroup[]): DailyReportUnordered {
-  return { computed_at: "2026-11-25T00:15:00Z", since: "2026-09-01", items, assignments: [] }
+  return {
+    computed_at: "2026-11-25T00:15:00Z",
+    since: "2026-09-01",
+    items,
+    assignments: [],
+    reviewed: [],
+  }
 }
 
 /** 振り分けた先（前提・①②③・参考・対象外）を、表記・まとめのキーの一覧にする */
