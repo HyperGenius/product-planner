@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Pencil, Trash2, Plus, Loader2, Lock, ArrowUp, ArrowDown } from "lucide-react"
 import { toast } from "sonner"
 import {
@@ -32,6 +32,8 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { ProductRoutingsHelp } from "@/components/product-routings-help"
+import { ProcessNameCombobox } from "@/components/products/process-name-combobox"
+import { useMasterProcessNames } from "@/hooks/use-daily-report-names"
 import {
   useProcessRoutings,
   useUpdateProcessRouting,
@@ -137,6 +139,19 @@ export function ProductRoutingsDialog({
   const { data: routings, isLoading: isLoadingRoutings } = useProcessRoutings(product?.id ?? null)
   const { data: equipmentGroups, isLoading: isLoadingGroups } = useEquipmentGroups()
   const { data: currentMember } = useCurrentMember()
+  const { data: masterProcessNames, isLoading: isLoadingProcessNames } = useMasterProcessNames({
+    enabled: open,
+  })
+
+  // 工程名の選択肢: 全製品の登録済みの工程名＋このダイアログで足した未保存の工程名
+  const processNameOptions = useMemo(() => {
+    const names = [...(masterProcessNames ?? [])]
+    for (const r of draftRoutings) {
+      const name = r.process_name.trim()
+      if (name && !names.includes(name)) names.push(name)
+    }
+    return names
+  }, [masterProcessNames, draftRoutings])
 
   const isAdmin = currentMember?.role === "president"
 
@@ -574,11 +589,12 @@ export function ProductRoutingsDialog({
           <div className="grid grid-cols-2 items-end gap-3 @[52rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_7rem_7rem_auto]">
             <div className="space-y-1.5">
               <Label htmlFor="process-name">工程名</Label>
-              <Input
+              <ProcessNameCombobox
                 id="process-name"
                 value={processName}
-                onChange={(e) => setProcessName(e.target.value)}
-                placeholder="例: 切削加工"
+                onChange={setProcessName}
+                names={processNameOptions}
+                loading={isLoadingProcessNames}
               />
             </div>
 

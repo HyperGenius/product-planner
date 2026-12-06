@@ -172,14 +172,17 @@ export function useInvalidateProductProcesses() {
   return () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: PRODUCT_PROCESSES_QUERY_KEY }),
-      queryClient.invalidateQueries({ queryKey: [...DAILY_REPORT_NAMES_QUERY_KEY, "process-names"] }),
+      queryClient.invalidateQueries({ queryKey: MASTER_PROCESS_NAMES_QUERY_KEY }),
     ])
 }
 
-/** マスタの工程名の一覧（工程の別名の対応付け先） */
+/** マスタの工程名の一覧のクエリキー（工程ルートを保存したら取り直す。`use-process-routings.ts`） */
+export const MASTER_PROCESS_NAMES_QUERY_KEY = [...DAILY_REPORT_NAMES_QUERY_KEY, "process-names"]
+
+/** マスタの工程名の一覧（工程の別名の対応付け先・工程管理ダイアログの工程名の選択肢） */
 export function useMasterProcessNames({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery<string[]>({
-    queryKey: [...DAILY_REPORT_NAMES_QUERY_KEY, "process-names"],
+    queryKey: MASTER_PROCESS_NAMES_QUERY_KEY,
     queryFn: () => apiClient<string[]>(`${BASE}/process-names`),
     enabled,
   })

@@ -185,6 +185,12 @@ admin ロール限定の確定 UI はダイアログに実装済み（✅ Issue 
   入力途中で別の行を押すと、下書きに入っていないフォームの値は捨てる
 - **日報で追うかの設定（#681）はこのダイアログに置かない**。工程名の単位で全製品に効く設定で、判断の材料（日報の書かれ方）があるのは日報の実績の「製品の工程を日報に合わせる」（`/master/daily-reports/processes/[productId]`）なので、設定はそこだけで行う。
   ダイアログは `GET /untracked-process-names` も読まない
+- **工程名は登録済みの工程名から選ぶ**（Issue #752。`ProcessNameCombobox`、`components/products/process-name-combobox.tsx`）。現場の担当者が工程名を打たずに済むよう、
+  工程名の欄は押すと一覧が開くコンボボックスにしている。選択肢は全製品の工程名（`GET /daily-reports/process-names`、`useMasterProcessNames()`。重複なし・名前順）に、
+  このダイアログで足した未保存の工程名を後ろに足したもの。検索欄は部分一致で絞り込み、一覧に無い名前を入れると「新しい工程名「…」」の項目が出て、そのまま使える
+  （前後の空白は除く。登録済みと同じ名前なら出さない）。同じ工程を製品ごとに別の書き方で登録すると、日報の工程の結び付け（工程名の単位）が分かれるため、既存の名前を選ぶ操作を主にしている。
+  タッチ操作の端末（`pointer: coarse`）では開いたときに検索欄へフォーカスせず、ソフトキーボードで一覧が隠れないようにする。
+  工程ルートを一括保存したら工程名の一覧のクエリ（`MASTER_PROCESS_NAMES_QUERY_KEY`）も取り直す
 - 保存のタイミング・行での編集・時間の単位・目安の前提などの説明はダイアログの本文から外し、タイトルの横の「?」（`ProductRoutingsHelp`、`PageHelp` を使用）に置く
 - 見た目は E2E `e2e/product-routings-dialog-layout.spec.ts`（API は `page.route()` で固定）がデスクトップ・タブレット横・縦の3つの幅で見出しの高さ・列幅・ダイアログが画面に収まるかを確かめ、スクリーンショットを `test-results/product-routings-dialog/` に残す
 
