@@ -99,6 +99,88 @@ const COVERAGE = {
   ],
 }
 
+function unorderedItem(fields: Record<string, unknown>) {
+  return {
+    product_id: 101,
+    product_name: "ブラケットA",
+    product_code: "DW-101",
+    customer_id: 1,
+    customer_name: "サンプル",
+    destination: "register",
+    row_count: 2,
+    qty: 100,
+    first_work_date: "2026-11-01",
+    last_work_date: "2026-11-20",
+    processes: [{ process_name: "プレス", row_count: 2, qty: 100 }],
+    product_raws: ["ﾌﾞﾗｹｯﾄA"],
+    customer_raws: ["サンプル"],
+    open_order_count: 0,
+    open_order_quantity: 0,
+    last_shipped_on: null,
+    candidate_orders: [],
+    forecasts: [],
+    ...fields,
+  }
+}
+
+function candidateOrder(fields: Record<string, unknown>) {
+  return {
+    id: 2047,
+    order_number: null,
+    product_name: "ブラケットA",
+    product_code: "DW-101",
+    customer_id: 1,
+    customer_name: "サンプル",
+    order_date: "2026-12-02",
+    desired_deadline: "2027-01-13",
+    quantity: 2000,
+    processes: [{ process_name: "プレス", good_qty: 0, remaining: 2000 }],
+    ...fields,
+  }
+}
+
+// ③ 受注の無い製造の行き先（Issue #741）。作業は4製品、確かめなくてよい実績は3製品
+const UNORDERED = {
+  computed_at: "2026-11-25T00:15:00Z",
+  since: "2026-09-01",
+  items: [
+    unorderedItem({
+      destination: "allocate_later",
+      qty: 4202,
+      row_count: 4,
+      first_work_date: "2026-10-15",
+      last_work_date: "2026-11-18",
+      processes: [
+        { process_name: "カシメ加工", row_count: 2, qty: 4202 },
+        { process_name: "仕上げ", row_count: 2, qty: 4187 },
+      ],
+      candidate_orders: [candidateOrder({})],
+    }),
+    unorderedItem({
+      product_id: 104,
+      product_name: "ピンD",
+      product_code: "DW-104",
+      customer_name: "見本商事",
+      destination: "allocate_other",
+      qty: 3545,
+      candidate_orders: [candidateOrder({ id: 7, order_number: "S-0007", customer_id: 2, customer_name: "テスト精機" })],
+    }),
+    unorderedItem({
+      product_id: 103,
+      product_name: "カバーC",
+      product_code: "DW-103",
+      qty: 610,
+      open_order_count: 2,
+      open_order_quantity: 20000,
+      forecasts: [{ forecast_id: 21, customer_id: 1, customer_name: "サンプル", period_start: "2026-12-01", period_end: "2026-12-01", quantity: 600, ordered_quantity: 200, order_state: "partial" }],
+    }),
+    unorderedItem({ product_id: 102, product_name: "シャフトB", product_code: "DW-102", customer_id: null, customer_name: null, customer_raws: [], destination: "fix_report", qty: 80, first_work_date: null, last_work_date: null }),
+    unorderedItem({ product_id: 103, product_name: "カバーC", product_code: "DW-103", destination: "ref_shipped", qty: 200, last_shipped_on: "2026-11-15" }),
+    unorderedItem({ product_id: 104, product_name: "ピンD", product_code: "DW-104", destination: "ref_stock", qty: 120 }),
+    unorderedItem({ destination: "ref_spare", qty: 33, open_order_count: 1, open_order_quantity: 2000 }),
+  ],
+}
+
 // ② 工程ルートと日報の工程が合わない製品（Issue #708）
 const PRODUCT_PROCESSES = [
   { product_id: 102, product_name: "シャフトB", product_code: "DW-102", has_routings: false, mismatch_count: 2, entry_count: 16 },
@@ -136,7 +218,7 @@ const STOCK = {
 /** localhost:8000 の API をすべて固定応答にする（知らないパスは空の一覧） */
 async function mockApi(
   page: Page,
-  overrides: { names?: unknown[]; coverage?: unknown; productProcesses?: unknown[] } = {},
+  overrides: { names?: unknown[]; coverage?: unknown; productProcesses?: unknown[]; unordered?: unknown } = {},
 ) {
   await page.route(/^http:\/\/localhost:8000\//, (route: Route) => {
     const path = new URL(route.request().url()).pathname
@@ -147,6 +229,7 @@ async function mockApi(
     if (path === "/daily-reports/unmatched-names") return json(overrides.names ?? UNMATCHED_NAMES)
     if (path === "/daily-reports/coverage") return json(overrides.coverage ?? COVERAGE)
     if (path === "/daily-reports/stock-estimates") return json(STOCK)
+    if (path === "/daily-reports/unordered") return json(overrides.unordered ?? UNORDERED)
     if (path === "/daily-reports/product-processes") return json(overrides.productProcesses ?? PRODUCT_PROCESSES)
     if (path === "/daily-reports/product-processes/103") return json(COMPARISON)
     if (path === "/daily-reports/process-names") return json(["プレス", "曲げ", "溶接", "検査", "研磨"])
@@ -182,7 +265,7 @@ test.describe("日報の実績のハブと各ページ（Issue #707）", () => {
     await open(page, "/master/daily-reports")
     await expect(page.getByRole("link", { name: "① 日報の製品をつなぐ 3品名" })).toBeVisible({ timeout: 30000 })
     await expect(page.getByRole("link", { name: "② 製品の工程を日報に合わせる 2製品" })).toBeVisible()
-    await expect(page.getByRole("link", { name: "③ 受注の無い製造を確かめる 4件" })).toBeVisible()
+    await expect(page.getByRole("link", { name: "③ 受注の無い製造を確かめる 4製品" })).toBeVisible()
     await expect(page.getByRole("region", { name: "先に片付けること" })).toContainText(
       "日報の顧客先のうち2顧客先がアプリに未登録です",
     )
@@ -264,16 +347,28 @@ test.describe("日報の実績のハブと各ページ（Issue #707）", () => {
     await screenshot(page, "process-comparison-picker-1920")
   })
 
-  test("③ 受注の無い製造を確かめる", async ({ page }) => {
+  test("③ 受注の無い製造を確かめる（#741）", async ({ page }) => {
     await open(page, "/master/daily-reports/unordered")
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("4件", { timeout: 30000 })
-    await expect(page.getByRole("region", { name: "受注の無い製造" }).getByRole("listitem")).toHaveCount(4)
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("4製品", { timeout: 30000 })
+    await expect(page.getByTestId("unordered-row")).toHaveCount(4)
+    await expect(page.getByRole("group", { name: "やることで絞り込む" }).getByRole("button")).toHaveText([
+      "すべて4",
+      "後の受注に引き当てる1",
+      "別の顧客の受注に引き当てる1",
+      "受注を起票する1",
+      "日報を直してもらう1",
+    ])
     // その製品のまだ受注になっていない内示（#732）
     await expect(page.getByRole("link", { name: "サンプル・2026年12月・600個（受注済み 200個）" })).toHaveAttribute(
       "href",
       "/orders/forecasts/21",
     )
     await screenshot(page, "unordered-1920")
+    await page.getByRole("button", { name: /確かめなくてよい実績/ }).click()
+    await expect(page.getByRole("region", { name: "確かめなくてよい実績" }).getByRole("heading", { level: 3 })).toHaveCount(3)
+    await screenshot(page, "unordered-references-1920")
+    await page.setViewportSize({ width: 1180, height: 820 })
+    await screenshot(page, "unordered-1180")
   })
 
   test("作り置き（推定）", async ({ page }) => {

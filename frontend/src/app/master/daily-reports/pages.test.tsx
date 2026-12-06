@@ -4,13 +4,17 @@ import { http, HttpResponse } from "msw"
 import { render, screen, userEvent, waitFor, within } from "@/test-utils/render"
 import { server } from "@/test-utils/msw/server"
 import { API_BASE } from "@/test-utils/msw/handlers"
-import { DAILY_REPORT_FORBIDDEN_UI_TEXT } from "@/test-utils/daily-report"
+import {
+  DAILY_REPORT_FORBIDDEN_UI_TEXT,
+  unorderedCandidateOrder,
+  unorderedGroup,
+} from "@/test-utils/daily-report"
 import type {
   DailyReportCoverage as Coverage,
-  UnallocatedActual,
   UnallocatedGroup,
 } from "@/types/daily-report-progress"
 import type { ProductProcessMismatch, UnmatchedName } from "@/types/daily-report-names"
+import type { DailyReportUnordered, UnorderedGroup } from "@/types/daily-report-unordered"
 import LegacyCoveragePage from "../daily-report-coverage/page"
 import LegacyNamesPage from "../daily-report-names/page"
 import DailyReportAliasesPage from "./aliases/page"
@@ -120,14 +124,87 @@ const PRODUCT_PROCESSES: ProductProcessMismatch[] = [
   },
 ]
 
+/**
+ * ③ 受注の無い製造の行き先（Issue #741）。作業は4製品（引き当て2・起票・承認）、参考は3製品。
+ * テスト製品Aは2工程を1行にまとめる
+ */
+const UNORDERED_ITEMS: UnorderedGroup[] = [
+  unorderedGroup({
+    product_id: 1,
+    product_name: "テスト製品A",
+    product_code: "P-001",
+    destination: "allocate_later",
+    row_count: 4,
+    qty: 4202,
+    first_work_date: "2026-10-15",
+    last_work_date: "2026-11-18",
+    processes: [
+      { process_name: "カシメ加工", row_count: 2, qty: 4202 },
+      { process_name: "仕上げ", row_count: 2, qty: 4187 },
+    ],
+    customer_raws: ["顧客C社"],
+    candidate_orders: [unorderedCandidateOrder({ id: 2047, order_date: "2026-12-02" })],
+  }),
+  unorderedGroup({
+    product_id: 2,
+    product_name: "テスト製品B",
+    customer_name: "顧客B",
+    destination: "allocate_other",
+    qty: 3545,
+    candidate_orders: [
+      unorderedCandidateOrder({ id: 77, order_number: "A-77", customer_name: "顧客A" }),
+    ],
+  }),
+  unorderedGroup({
+    product_id: 3,
+    product_name: "テスト製品C",
+    destination: "register",
+    qty: 610,
+    open_order_count: 2,
+    open_order_quantity: 20000,
+  }),
+  unorderedGroup({ product_id: 4, product_name: "テスト製品D", destination: "approve", qty: 300 }),
+  unorderedGroup({
+    product_id: 5,
+    product_name: "テスト製品E",
+    destination: "ref_shipped",
+    qty: 200,
+    last_shipped_on: "2026-11-15",
+  }),
+  unorderedGroup({ product_id: 6, product_name: "テスト製品F", destination: "ref_stock", qty: 100 }),
+  unorderedGroup({
+    product_id: 7,
+    product_name: "テスト製品G",
+    destination: "ref_spare",
+    qty: 33,
+    open_order_count: 1,
+    open_order_quantity: 2000,
+  }),
+]
+
+function unorderedResponse(items: UnorderedGroup[] = UNORDERED_ITEMS): DailyReportUnordered {
+  return { computed_at: "2026-11-25T00:15:00Z", since: "2026-09-01", items }
+}
+
 function mockSources({
   names = NAMES,
   coverage = COVERAGE,
   productProcesses = PRODUCT_PROCESSES,
-}: { names?: UnmatchedName[]; coverage?: Coverage; productProcesses?: ProductProcessMismatch[] } = {}) {
+  unordered = unorderedResponse(),
+}: {
+  names?: UnmatchedName[]
+  coverage?: Coverage
+  productProcesses?: ProductProcessMismatch[]
+  unordered?: DailyReportUnordered
+} = {}) {
   const coverageRequests: URL[] = []
   const productProcessRequests: URL[] = []
+  const unorderedRequests: URL[] = []
   server.use(
+    http.get(`${API_BASE}/daily-reports/unordered`, ({ request }) => {
+      unorderedRequests.push(new URL(request.url))
+      return HttpResponse.json(unordered)
+    }),
     http.get(`${API_BASE}/daily-reports/unmatched-names`, () => HttpResponse.json(names)),
     http.get(`${API_BASE}/daily-reports/coverage`, ({ request }) => {
       coverageRequests.push(new URL(request.url))
@@ -138,7 +215,7 @@ function mockSources({
       return HttpResponse.json(productProcesses)
     }),
   )
-  return Object.assign(coverageRequests, { productProcessRequests })
+  return Object.assign(coverageRequests, { productProcessRequests, unorderedRequests })
 }
 
 const getPageHeading = () => screen.getByRole("heading", { level: 1 })
@@ -196,7 +273,7 @@ describe("日報の実績のハブ（Issue #707）", () => {
       expect(within(queue).getAllByRole("link").map((l) => l.getAttribute("aria-label"))).toEqual([
         "① 日報の製品をつなぐ 2品名",
         "② 製品の工程を日報に合わせる 1製品",
-        "③ 受注の無い製造を確かめる 2件",
+        "③ 受注の無い製造を確かめる 4製品",
       ]),
     )
     expect(within(queue).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([
@@ -207,6 +284,7 @@ describe("日報の実績のハブ（Issue #707）", () => {
     // ②③は既定の期間（直近3か月）で数える
     expect(requests[0].searchParams.get("months")).toBe("3")
     expect(requests.productProcessRequests[0].searchParams.get("months")).toBe("3")
+    expect(requests.unorderedRequests[0].searchParams.get("months")).toBe("3")
 
     const banner = screen.getByRole("region", { name: "先に片付けること" })
     expect(banner).toHaveTextContent("日報の顧客先のうち1顧客先がアプリに未登録です")
@@ -249,6 +327,8 @@ describe("日報の実績のハブ（Issue #707）", () => {
       names: [name({ kind: "equipment", raw_text: "200t 1号機", customer_raw: null, customer_id: null })],
       coverage: { ...COVERAGE, groups: [] },
       productProcesses: [],
+      // 確かめなくてよい実績だけなら③は済み
+      unordered: unorderedResponse(UNORDERED_ITEMS.filter((g) => g.destination.startsWith("ref_"))),
     })
     render(<DailyReportHubPage />)
 
@@ -266,6 +346,7 @@ describe("日報の実績のハブ（Issue #707）", () => {
         HttpResponse.json({ detail: "error" }, { status: 500 }),
       ),
       http.get(`${API_BASE}/daily-reports/coverage`, () => new Promise(() => {})),
+      http.get(`${API_BASE}/daily-reports/unordered`, () => new Promise(() => {})),
     )
     render(<DailyReportHubPage />)
 
@@ -384,92 +465,131 @@ describe("日報の実績の各ページ（Issue #707）", () => {
     )
   })
 
-  it("③: 工程に関する未割当を除いたまとめを、既定は「すべて」で出す（ハブと同じ件数）", async () => {
+  it("③: 既定は「すべて」で、やることの絞り込みの件数の合計が「すべて」・見出しと一致する（#741）", async () => {
     mockSources()
     render(<DailyReportUnorderedPage />)
 
     await waitFor(() =>
-      expect(getPageHeading()).toHaveTextContent("③ 受注の無い製造を確かめる2件"),
+      expect(getPageHeading()).toHaveTextContent("③ 受注の無い製造を確かめる4製品"),
     )
-    const region = await screen.findByRole("region", { name: "受注の無い製造" })
-    const rows = within(region)
-      .getAllByRole("button", { expanded: false })
+    const filters = within(await screen.findByRole("group", { name: "やることで絞り込む" }))
+      .getAllByRole("button")
       .map((b) => b.textContent)
-    expect(rows).toEqual([
-      expect.stringContaining("テスト製品B"),
-      expect.stringContaining("テスト製品C"),
+    // 0件の絞り込み（日報を直してもらう）は出さず、「要確認」は無い
+    expect(filters).toEqual([
+      "すべて4",
+      "後の受注に引き当てる1",
+      "別の顧客の受注に引き当てる1",
+      "受注を起票する1",
+      "承認する1",
     ])
-    expect(screen.getByRole("button", { name: /^すべて\s*2$/, pressed: true })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /^すべて\s*4$/, pressed: true })).toBeInTheDocument()
+    expect(screen.getAllByTestId("unordered-row")).toHaveLength(4)
 
-    await userEvent.click(screen.getByRole("button", { name: /^要確認\s*1$/ }))
-    // 絞り込みを変えると一覧を作り直すので、領域を引き直す
-    expect(
-      within(screen.getByRole("region", { name: "受注の無い製造" }))
-        .getAllByRole("button", { expanded: false })
-        .map((b) => b.textContent),
-    ).toEqual([expect.stringContaining("テスト製品C")])
+    await userEvent.click(screen.getByRole("button", { name: /^受注を起票する\s*1$/ }))
+    const rows = screen.getAllByTestId("unordered-row")
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toHaveTextContent("テスト製品C")
+    expect(rows[0]).toHaveTextContent("受注2件（20,000個）を作り終えた後も作っています")
   })
 
-  it("③: 別の顧客の受注ありは、問いかけと該当の受注へのリンクを出す", async () => {
-    mockSources({
-      coverage: {
-        ...COVERAGE,
-        groups: [
-          group({
-            category: "other_customer_order",
-            qty: 50,
-            other_customer_orders: [
-              { id: 77, order_number: "A-77", customer_name: "顧客B" },
-              { id: 78, order_number: null, customer_name: null },
-            ],
-          }),
-        ],
-      },
-    })
+  it("③: 同じ製品の工程は1行に並べ、右に最大の工程の数量と行数を出す", async () => {
+    mockSources()
     render(<DailyReportUnorderedPage />)
 
+    const [row] = await screen.findAllByTestId("unordered-row")
+    expect(within(row).getByText("テスト製品A（P-001）")).toBeInTheDocument()
+    expect(within(row).getByText("後の受注に引き当てる")).toBeInTheDocument()
+    expect(row).toHaveTextContent("受注の前から、12/2受注の #2047 の分を作っています")
     expect(
-      await screen.findByText(/日報の顧客先と別の顧客に同じ製品の受注があります。顧客先の書き間違い？/),
-    ).toBeInTheDocument()
-    expect(screen.getByRole("link", { name: "顧客B・A-77" })).toHaveAttribute("href", "/orders/77")
-    expect(screen.getByRole("link", { name: "顧客不明・#78" })).toHaveAttribute(
+      within(within(row).getByRole("list", { name: "工程ごとの数量" }))
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["カシメ加工 4,202", "仕上げ 4,187"])
+    expect(row).toHaveTextContent("4,202 個")
+    expect(row).toHaveTextContent("4 行")
+    expect(row).toHaveTextContent("2026/10/15 〜 2026/11/18・日報の顧客先 顧客C社")
+    // 引き当てられる受注の詳細へ移れる
+    expect(within(row).getByRole("link", { name: "顧客A・#2047" })).toHaveAttribute(
       "href",
-      "/orders/78",
+      "/orders/2047",
     )
   })
 
-  it("③: 受注の無い実績に、その製品のまだ受注になっていない内示を出し、内示の詳細へ移れる（#732）", async () => {
+  it("③: 別の顧客の受注・承認の行は、受注詳細・承認へのリンクを出す", async () => {
+    mockSources()
+    render(<DailyReportUnorderedPage />)
+
+    const rows = await screen.findAllByTestId("unordered-row")
+    expect(rows[1]).toHaveTextContent("日報は顧客B、受注は顧客Aです")
+    expect(within(rows[1]).getByRole("link", { name: "顧客A・A-77" })).toHaveAttribute(
+      "href",
+      "/orders/77",
+    )
+    expect(rows[3]).toHaveTextContent("承認前の受注があります")
+    expect(within(rows[3]).getByRole("link", { name: "承認" })).toHaveAttribute(
+      "href",
+      "/orders/approval",
+    )
+    expect(within(rows[3]).getByRole("link", { name: "起票の確認" })).toHaveAttribute(
+      "href",
+      "/orders/intake",
+    )
+  })
+
+  it("③: 確かめなくてよい実績は件数に入れず、畳んだ中に行き先ごとに出す", async () => {
+    mockSources()
+    render(<DailyReportUnorderedPage />)
+
+    const toggle = await screen.findByRole("button", { name: /確かめなくてよい実績\s*3製品/ })
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByText("テスト製品E")).toBeNull()
+
+    await userEvent.click(toggle)
+    const references = screen.getByRole("region", { name: "確かめなくてよい実績" })
+    expect(
+      within(references)
+        .getAllByRole("heading", { level: 3 })
+        .map((h) => h.textContent),
+    ).toEqual(["出荷した受注の分1製品", "作り置き1製品作り置きを見る", "予備の範囲1製品"])
+    expect(within(references).getByRole("link", { name: "作り置きを見る" })).toHaveAttribute(
+      "href",
+      "/master/daily-reports/stock",
+    )
+    expect(within(references).getByText(/11\/15までに出荷した受注の分です/)).toBeInTheDocument()
+    // 見出しの件数は作業だけ
+    expect(getPageHeading()).toHaveTextContent("4製品")
+  })
+
+  it("③: 受注を起票する行に、その製品のまだ受注になっていない内示を出し、内示の詳細へ移れる（#732）", async () => {
     mockSources({
-      coverage: {
-        ...COVERAGE,
-        groups: [
-          group({
-            category: "closed_order_only",
-            forecasts: [
-              {
-                forecast_id: 41,
-                customer_id: 1,
-                customer_name: "顧客A社",
-                period_start: "2026-12-01",
-                period_end: "2026-12-01",
-                quantity: 300,
-                ordered_quantity: 100,
-                order_state: "partial",
-              },
-              {
-                forecast_id: 42,
-                customer_id: null,
-                customer_name: null,
-                period_start: null,
-                period_end: null,
-                quantity: null,
-                ordered_quantity: 0,
-                order_state: "none",
-              },
-            ],
-          }),
-        ],
-      },
+      unordered: unorderedResponse([
+        unorderedGroup({
+          destination: "register",
+          forecasts: [
+            {
+              forecast_id: 41,
+              customer_id: 1,
+              customer_name: "顧客A社",
+              period_start: "2026-12-01",
+              period_end: "2026-12-01",
+              quantity: 300,
+              ordered_quantity: 100,
+              order_state: "partial",
+            },
+            {
+              forecast_id: 42,
+              customer_id: null,
+              customer_name: null,
+              period_start: null,
+              period_end: null,
+              quantity: null,
+              ordered_quantity: 0,
+              order_state: "none",
+            },
+          ],
+        }),
+      ]),
     })
     render(<DailyReportUnorderedPage />)
 
@@ -483,42 +603,14 @@ describe("日報の実績の各ページ（Issue #707）", () => {
     expect(document.body.textContent).not.toMatch(DAILY_REPORT_FORBIDDEN_UI_TEXT)
   })
 
-  it("③: 行を開くと、製品・工程名・理由・期間で絞り込んだ元の日報の行を出す", async () => {
-    mockSources()
-    const actual: UnallocatedActual = {
-      id: 1,
-      entry_id: 10,
-      product_id: 3,
-      customer_id: null,
-      process_name: "プレス",
-      work_date: "2026-09-10",
-      qty: 12,
-      reason: "no_candidate_order",
-      sheet_name: "2609製造",
-      row_no: 5,
-      customer_raw: "顧客A",
-      product_raw: "製品C",
-      process_raw: "プレス加工",
-    }
-    let actualsUrl: URL | null = null
-    server.use(
-      http.get(`${API_BASE}/daily-reports/unallocated-actuals`, ({ request }) => {
-        actualsUrl = new URL(request.url)
-        return HttpResponse.json([actual])
-      }),
-    )
+  it("③: 作業が無ければその旨を出し、確かめなくてよい実績は畳んだまま残す", async () => {
+    mockSources({
+      unordered: unorderedResponse(UNORDERED_ITEMS.filter((g) => g.destination.startsWith("ref_"))),
+    })
     render(<DailyReportUnorderedPage />)
 
-    await userEvent.click(await screen.findByRole("button", { name: /テスト製品C/ }))
-    expect(await screen.findByText("プレス加工")).toBeInTheDocument()
-    expect(screen.getByText("2609製造 5行目")).toBeInTheDocument()
-    expect(Object.fromEntries(actualsUrl!.searchParams)).toEqual({
-      product_id: "3",
-      process_name: "プレス",
-      reason: "no_candidate_order",
-      limit: "100",
-      months: "3",
-    })
+    expect(await screen.findByText("確かめる製造はありません")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /確かめなくてよい実績\s*3製品/ })).toBeInTheDocument()
   })
 
   it("③: 期間を変えると、その期間で取り直す（すべては months を付けない）", async () => {
@@ -529,7 +621,9 @@ describe("日報の実績の各ページ（Issue #707）", () => {
     await screen.findByRole("region", { name: "受注の無い製造" })
     await userEvent.click(within(period).getByRole("button", { name: "すべて" }))
 
-    await waitFor(() => expect(requests.some((r) => !r.searchParams.has("months"))).toBe(true))
+    await waitFor(() =>
+      expect(requests.unorderedRequests.some((r) => !r.searchParams.has("months"))).toBe(true),
+    )
   })
 
   it("登録済みの対応付け: 日報の設備（ハブに数えない）をタブで出す", async () => {

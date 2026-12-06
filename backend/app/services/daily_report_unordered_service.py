@@ -274,6 +274,9 @@ def get_unordered(
             ],
             "product_raws": g.product_raws,
             "customer_raws": g.customer_raws,
+            "open_order_count": g.open_order_count,
+            "open_order_quantity": g.open_order_quantity,
+            "last_shipped_on": _iso(g.last_shipped_on),
             "candidate_orders": [
                 candidate(order_id)
                 for order_id in g.candidate_order_ids

@@ -1,15 +1,30 @@
 import { describe, expect, it } from "vitest"
-import { CATEGORY_ORDER, unallocatedGroupKey } from "@/lib/daily-report-coverage-utils"
+import { unallocatedGroupKey } from "@/lib/daily-report-coverage-utils"
 import { unmatchedNameKey } from "@/lib/daily-report-name-utils"
-import type { DailyReportCoverage, UnallocatedGroup } from "@/types/daily-report-progress"
+import { countByDestination } from "@/lib/daily-report-unordered-utils"
+import { unorderedGroup } from "@/test-utils/daily-report"
+import type {
+  DailyReportCoverage,
+  UnallocatedCategory,
+  UnallocatedGroup,
+} from "@/types/daily-report-progress"
 import type { ProductProcessMismatch, UnmatchedName } from "@/types/daily-report-names"
+import type {
+  DailyReportUnordered,
+  UnorderedDestination,
+  UnorderedGroup,
+} from "@/types/daily-report-unordered"
 import {
   DAILY_REPORT_HUB_HREF,
   UNALLOCATED_CATEGORY_PLACEMENT,
+  UNORDERED_DESTINATION_META,
+  UNORDERED_REFERENCE_DESTINATIONS,
+  UNORDERED_WORK_DESTINATIONS,
   classifyDailyReportWorklist,
   countStockProducts,
   dailyReportHrefFromLegacyCoverageHash,
   placeUnmatchedName,
+  unorderedGroupKey,
   type DailyReportWorklist,
 } from "./daily-report-worklist-utils"
 
@@ -63,7 +78,11 @@ function coverage(groups: UnallocatedGroup[]): DailyReportCoverage {
   }
 }
 
-/** 振り分けた先（前提・①②③・対象外）を、表記・まとめのキーの一覧にする */
+function unordered(items: UnorderedGroup[]): DailyReportUnordered {
+  return { computed_at: "2026-11-25T00:15:00Z", since: "2026-09-01", items }
+}
+
+/** 振り分けた先（前提・①②③・参考・対象外）を、表記・まとめのキーの一覧にする */
 function placedKeys(worklist: DailyReportWorklist): string[] {
   return [
     // 前提のページは顧客先のまとまりで出す（Issue #703）
@@ -76,17 +95,24 @@ function placedKeys(worklist: DailyReportWorklist): string[] {
     ...worklist.processes.names.map(unmatchedNameKey),
     ...worklist.excluded.names.map(unmatchedNameKey),
     ...worklist.processes.unallocated.map(unallocatedGroupKey),
-    ...worklist.unordered.map(unallocatedGroupKey),
+    ...worklist.unordered.map(unorderedGroupKey),
+    ...worklist.reference.unordered.map(unorderedGroupKey),
   ]
 }
 
 /** どの表記・まとめも、どこか1か所にだけ置かれている（送品の消し込みの `expectEachPlacedOnce()` と同じ考え方） */
 function expectEachPlacedOnce(
   names: readonly UnmatchedName[],
-  groups: readonly UnallocatedGroup[],
+  /** ②に置く照合状況のまとめ（工程に関する未割当） */
+  processGroups: readonly UnallocatedGroup[],
+  unorderedItems: readonly UnorderedGroup[],
   worklist: DailyReportWorklist,
 ) {
-  const expected = [...names.map(unmatchedNameKey), ...groups.map(unallocatedGroupKey)]
+  const expected = [
+    ...names.map(unmatchedNameKey),
+    ...processGroups.map(unallocatedGroupKey),
+    ...unorderedItems.map(unorderedGroupKey),
+  ]
   expect(placedKeys(worklist).sort()).toEqual([...expected].sort())
 }
 
@@ -132,11 +158,27 @@ const GROUPS: UnallocatedGroup[] = [
     process_name: "検査",
     qty: 5,
   }),
-  // それ以外は③
+  // それ以外は③だが、③の行は行き先（`GET /daily-reports/unordered`）から出す（#741）
   group({ product_id: 4, category: "no_order", qty: 20 }),
   group({ product_id: 4, category: "before_order_date", reason: "before_order_date", qty: 15 }),
   group({ product_id: 5, category: "closed_order_only", qty: 8 }),
   group({ product_id: 6, category: "stocked", reason: "before_order_date", qty: 3 }),
+]
+
+/** ②に置く照合状況のまとめ */
+const PROCESS_GROUPS = GROUPS.slice(0, 4)
+
+/** ③の行き先（同じ製品が日報の顧客先・行き先で分かれる） */
+const UNORDERED_ITEMS: UnorderedGroup[] = [
+  unorderedGroup({ product_id: 4, destination: "allocate_later", qty: 50 }),
+  unorderedGroup({ product_id: 4, customer_id: 20, destination: "allocate_other", qty: 40 }),
+  unorderedGroup({ product_id: 4, destination: "ref_shipped", qty: 30 }),
+  unorderedGroup({ product_id: 5, destination: "register", qty: 20 }),
+  unorderedGroup({ product_id: 6, destination: "register", qty: 15 }),
+  unorderedGroup({ product_id: 6, destination: "ref_stock", qty: 10 }),
+  unorderedGroup({ product_id: 7, customer_id: null, destination: "fix_report", qty: 8 }),
+  unorderedGroup({ product_id: 8, destination: "approve", qty: 5 }),
+  unorderedGroup({ product_id: 9, destination: "ref_spare", qty: 3 }),
 ]
 
 /** ② 工程ルートと日報の工程が合わない製品（`GET /daily-reports/product-processes`、#708） */
@@ -170,20 +212,73 @@ describe("placeUnmatchedName", () => {
 })
 
 describe("UNALLOCATED_CATEGORY_PLACEMENT", () => {
-  it("工程に関する未割当だけを②に置き、ほかは今の分類のまま③に置く", () => {
-    const processes = CATEGORY_ORDER.filter((c) => UNALLOCATED_CATEGORY_PLACEMENT[c] === "processes")
+  it("工程に関する未割当だけを②に置く", () => {
+    const categories = Object.keys(UNALLOCATED_CATEGORY_PLACEMENT) as UnallocatedCategory[]
+    const processes = categories.filter((c) => UNALLOCATED_CATEGORY_PLACEMENT[c] === "processes")
     expect(processes.sort()).toEqual(["no_routing_process", "untracked_process"])
   })
 })
 
+describe("UNORDERED_DESTINATION_META", () => {
+  it("どの行き先も、③の絞り込みか確かめなくてよい実績のどちらか1つにだけ並べる", () => {
+    const destinations = Object.keys(UNORDERED_DESTINATION_META) as UnorderedDestination[]
+    expect([...UNORDERED_WORK_DESTINATIONS, ...UNORDERED_REFERENCE_DESTINATIONS].sort()).toEqual(
+      [...destinations].sort(),
+    )
+    for (const d of UNORDERED_WORK_DESTINATIONS) {
+      expect(UNORDERED_DESTINATION_META[d].placement).toBe("unordered")
+    }
+    for (const d of UNORDERED_REFERENCE_DESTINATIONS) {
+      expect(UNORDERED_DESTINATION_META[d].placement).toBe("reference")
+    }
+  })
+
+  it("「充て」を使わない（「引き当てる」）", () => {
+    for (const meta of Object.values(UNORDERED_DESTINATION_META)) {
+      expect(meta.label).not.toMatch(/充て/)
+    }
+  })
+})
+
 describe("classifyDailyReportWorklist", () => {
-  it("どの表記・まとめも、前提・①②③・対象外のどこか1か所にだけ置く", () => {
+  it("どの表記・まとめも、前提・①②③・参考・対象外のどこか1か所にだけ置く", () => {
     const worklist = classifyDailyReportWorklist({
       unmatchedNames: NAMES,
       coverage: coverage(GROUPS),
       productProcesses: PRODUCT_PROCESSES,
+      unordered: unordered(UNORDERED_ITEMS),
     })
-    expectEachPlacedOnce(NAMES, GROUPS, worklist)
+    expectEachPlacedOnce(NAMES, PROCESS_GROUPS, UNORDERED_ITEMS, worklist)
+  })
+
+  it("③は行き先から出し、照合状況の③の分類のまとめを重ねて数えない（#741）", () => {
+    const worklist = classifyDailyReportWorklist({
+      coverage: coverage(GROUPS),
+      unordered: unordered(UNORDERED_ITEMS),
+    })
+    expect(worklist.processes.unallocated).toEqual(PROCESS_GROUPS)
+    // 同じ製品の工程違いは行き先のまとまり1行（工程は行の中）
+    expect(worklist.unordered.map((g) => [g.product_id, g.destination])).toEqual([
+      [4, "allocate_later"],
+      [4, "allocate_other"],
+      [5, "register"],
+      [6, "register"],
+      [7, "fix_report"],
+      [8, "approve"],
+    ])
+    expect(worklist.reference.unordered.map((g) => g.destination)).toEqual([
+      "ref_shipped",
+      "ref_stock",
+      "ref_spare",
+    ])
+  })
+
+  it("③の件数は参考を除いたまとまりの数で、絞り込みの件数の合計と一致する", () => {
+    const worklist = classifyDailyReportWorklist({ unordered: unordered(UNORDERED_ITEMS) })
+    expect(worklist.counts.unordered).toBe(6)
+    const byDestination = countByDestination(worklist.unordered)
+    const sum = UNORDERED_WORK_DESTINATIONS.reduce((n, d) => n + (byDestination[d] ?? 0), 0)
+    expect(sum).toBe(worklist.counts.unordered)
   })
 
   it("件数は各ページの行の数（前提は顧客先のまとまりと空欄の製品を分けて数え、②は製品の数）", () => {
@@ -191,13 +286,14 @@ describe("classifyDailyReportWorklist", () => {
       unmatchedNames: NAMES,
       coverage: coverage(GROUPS),
       productProcesses: PRODUCT_PROCESSES,
+      unordered: unordered(UNORDERED_ITEMS),
     })
     expect(worklist.counts).toEqual({
       customer: 2,
       prerequisiteProduct: 1,
       products: 3,
       processProducts: 2,
-      unordered: 4,
+      unordered: 6,
     })
     expect(worklist.counts.customer).toBe(worklist.prerequisite.groups.unregistered.length)
     // 未登録の顧客先の製品（ピンX）はまとまりの中に出し、別に数えない。数えるのは空欄（ピンZ）だけ
@@ -232,12 +328,16 @@ describe("classifyDailyReportWorklist", () => {
       processProducts: null,
       unordered: null,
     })
+    // 照合状況だけでは③を数えない（③は行き先から数える）
     expect(classifyDailyReportWorklist({ coverage: coverage(GROUPS) }).counts).toMatchObject({
       customer: null,
       products: null,
       processProducts: null,
-      unordered: 4,
+      unordered: null,
     })
+    expect(
+      classifyDailyReportWorklist({ unordered: unordered(UNORDERED_ITEMS) }).counts,
+    ).toMatchObject({ customer: null, unordered: 6 })
     expect(
       classifyDailyReportWorklist({ productProcesses: PRODUCT_PROCESSES }).counts,
     ).toMatchObject({ processProducts: 2, unordered: null })
@@ -249,6 +349,7 @@ describe("classifyDailyReportWorklist", () => {
         unmatchedNames: [],
         coverage: coverage([]),
         productProcesses: [],
+        unordered: unordered([]),
       }).counts,
     ).toEqual({
       customer: 0,

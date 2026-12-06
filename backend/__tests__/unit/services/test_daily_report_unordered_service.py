@@ -229,6 +229,9 @@ def test_get_unordered(forecast_marks):
     assert later["first_work_date"] == "2026-09-25"
     assert later["last_work_date"] == "2026-09-26"
     assert later["forecasts"] == []
+    # 行の説明に使う同じ顧客の確定済み・生産中の受注（#741）
+    assert (later["open_order_count"], later["open_order_quantity"]) == (1, 100)
+    assert later["last_shipped_on"] is None
     assert later["candidate_orders"] == [
         {
             "id": 2,
@@ -249,6 +252,9 @@ def test_get_unordered(forecast_marks):
 
     register = items[2]
     assert register["row_count"] == 1
+    assert (register["open_order_count"], register["open_order_quantity"]) == (0, 0)
+    # 出荷日は JST の暦日
+    assert items[1]["last_shipped_on"] == "2026-09-30"
     # 日報の顧客先と同じ顧客の内示が先
     assert [m["forecast_id"] for m in register["forecasts"]] == [2, 1]
     assert register["candidate_orders"] == []

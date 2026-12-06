@@ -80,6 +80,12 @@ class UnorderedGroupResponse(BaseModel):
     # 日報の表記（品名・顧客先。重複を除く）
     product_raws: list[str]
     customer_raws: list[str]
+    # 日報の顧客先と同じ顧客のその製品の確定済み・生産中の受注の件数・受注数の合計
+    # （顧客先が照合できていなければすべての顧客。行の説明「受注2件（20,000個）を作り終えた後も…」に使う。#741）
+    open_order_count: int
+    open_order_quantity: int
+    # その製品の出荷済み・完了の受注の最後の出荷日（JST 暦日。行の説明に使う。#741）
+    last_shipped_on: date | None
     # allocate_later / allocate_other のとき、引き当てられる受注（希望納期の早い順。それ以外は空）
     candidate_orders: list[UnorderedCandidateOrder]
     # register のとき、その製品のまだ受注になっていない内示（日報の顧客先と同じ顧客の内示が先。それ以外は空。#732）

@@ -16,7 +16,7 @@
 | `/master/daily-reports/products` | ① 日報の製品をつなぐ | 品名（(顧客先, 商品名) の組） |
 | `/master/daily-reports/processes` | ② 製品の工程を日報に合わせる（工程ルートと日報の工程が合わない製品、#708） | 製品 |
 | `/master/daily-reports/processes/[productId]` | ② 製品1つの工程ルート（左）と日報の工程（右）の比較（#708）。`?months=` は一覧の期間を持ち越す | － |
-| `/master/daily-reports/unordered` | ③ 受注の無い製造を確かめる | 件（(製品, 工程名, 理由) のまとまり） |
+| `/master/daily-reports/unordered` | ③ 受注の無い製造を確かめる | 製品（(製品, 日報の顧客先, 行き先) のまとまり。参考の行き先は数えない。#741） |
 | `/master/daily-reports/stock` | 参考: 作り置き（推定） | 製品（推定は (製品, 工程) ごとに出るので製品の数） |
 | `/master/daily-reports/aliases` | 参考: 登録済みの対応付け・対象外・日報の設備（管理のためのページ） | － |
 
@@ -45,7 +45,7 @@
 ## 分類ルール
 
 振り分けは純粋関数 `classifyDailyReportWorklist()`（`lib/daily-report-worklist-utils.ts`）。日報の表記・未割当のまとめは、
-前提・①②③・対象外の**どれか1か所にだけ**置く（テストの `expectEachPlacedOnce()`）。ハブの件数と各ページの行は必ずこの結果から出す。
+前提・①②③・参考・対象外の**どれか1か所にだけ**置く（テストの `expectEachPlacedOnce()`）。ハブの件数と各ページの行は必ずこの結果から出す。
 行き先・見出し・単位の定数も同じファイルに置く。
 
 ### 日報の表記（`GET /daily-reports/unmatched-names`）
@@ -64,9 +64,18 @@
 |---|---|
 | `no_routing_process`（工程ルートに無い工程・工程ルートが無い製品） | ②（製品の比較の右だけの工程に出る。#708） |
 | `untracked_process`（日報で追わない工程に実績がある） | ②（製品の比較の「日報で追わない」工程の行に出る） |
-| それ以外（`other_customer_order` / `unapproved_order` / `closed_order_only` / `no_order` / `before_order_date` / `stocked` / `exceeds_order_qty` / `no_work_date`） | ③（今の分類のまま。どれを残すかは #706 で本番のデータを見て決める） |
+| それ以外（`other_customer_order` / `unapproved_order` / `closed_order_only` / `no_order` / `before_order_date` / `stocked` / `exceeds_order_qty` / `no_work_date`） | 振り分けに使わない（③は下の行き先から出す。#741） |
 
-- ③のページの絞り込みの既定は「すべて」（見出しの件数と行数を一致させる）。「要確認」等で絞れる
+### ③の行き先（`GET /daily-reports/unordered` の `items`、Issue #741）
+
+| 行き先 | 置き場所 |
+|---|---|
+| `allocate_later` / `allocate_other` / `register` / `approve` / `fix_report` | ③（`worklist.unordered`。件数に数える） |
+| `ref_shipped` / `ref_stock` / `ref_spare` | 参考（`worklist.reference.unordered`。③の一覧の下に畳んで置き、件数に数えない） |
+
+- 行き先のラベル・置き場所は `UNORDERED_DESTINATION_META`、絞り込みの順は `UNORDERED_WORK_DESTINATIONS`、参考の順は `UNORDERED_REFERENCE_DESTINATIONS`
+  （`lib/daily-report-worklist-utils.ts`）。行き先を足すときはどちらか1つに入れる（テストがすべての行き先がどちらか1つにあることを見る）
+- 照合状況の③の分類のまとめは振り分けに使わない（同じ実績を行き先と重ねて数えないため）
 - 照合状況の割り付け済み・未割当・未照合の割合は、ハブの参考「受注に結び付いた実績」に3色のバーで出す（振り分けの対象ではない）
 
 ### 前提のページの顧客先のまとまり（Issue #703）
@@ -252,11 +261,11 @@ UI文言ガイドライン（[docs/ui-writing-guidelines.md](../ui-writing-guide
 ## ③・作り置きに並べる内示（Issue #732、Epic #721）
 
 内示に向けて先に作った実績・作り置きが、どの内示の分かを見て分かるように、その製品の**まだ受注になっていない内示**を印として並べる。
-割り付けの規則・分類・ハブの件数・③の絞り込み（「要確認」を含む）・作り置きの推定の数は変えない（内示のある行を要確認から外すかは #706 で決める）。
+割り付けの規則・分類・ハブの件数・③の絞り込み・作り置きの推定の数は変えない。
 
 | 並べる場所 | 対象 | 並び |
 |---|---|---|
-| ③ 受注の無い製造 | 未割当の理由が `no_candidate_order` のまとまり（分類は `other_customer_order` / `unapproved_order` / `closed_order_only` / `no_order`） | 明細の顧客と同じ顧客の内示が先（`marks_for_customers()`）、その中は期間の早い順 |
+| ③ 受注の無い製造 | 行き先が「受注を起票する」（`register`）の行（#741 で `GET /daily-reports/unordered` の `items[].forecasts` に移した。照合状況の `groups[].forecasts` も残っている） | 日報の顧客先と同じ顧客の内示が先（`marks_for_customers()`）、その中は期間の早い順 |
 | 参考: 作り置き | 推定の (製品, 工程) の行ごと（同じ製品の工程の行には同じ内示が並ぶ） | 期間の早い順（期間の分からない内示は後ろ） |
 
 - 並べる内示: 取り消していない・製品が決まっている・過去でない（`is_past_forecast()`。期間の分からない内示は含める）・受注済みの状態が未受注か一部受注
@@ -314,15 +323,45 @@ UI文言ガイドライン（[docs/ui-writing-guidelines.md](../ui-writing-guide
 - 「同じ顧客」は割り付けと同じく、顧客先を照合できていない実績ではどの顧客の受注も同じ顧客とみなす（そのため `allocate_other` にならない）
 - 出荷日は `shipped_at` の JST 暦日。送品日時の列（#591）を足す前に出荷した受注は記録が無いので、作り置きの推定と同じく希望納期 → 確定納期で代用する
 - 予備の範囲の「超えた分」は、上の6つに当てはまらなかった `exceeds_order_qty` の実績の (製品, 顧客先, 工程) ごとの合計（後の受注に引き当てる分などは含めない）
-- 参考（`ref_*`、`REFERENCE_DESTINATIONS`）はハブ・③の件数に数えない（数え方は #741）
+- 参考（`ref_*`、`REFERENCE_DESTINATIONS`）はハブ・③の件数に数えない（下の「③の画面」）
 - 判定は純粋関数 `services/daily_report_unordered.py`（`decide_destinations()` / `group_unordered()`）、DB の読み出しは
   `services/daily_report_unordered_service.py`（ユーザー JWT。全件読みは `fetch_all_rows()`、受注の希望納期の列は `orders.deadline_date`）
 
+- 行の説明のため、まとまりごとに `open_order_count` / `open_order_quantity`（日報の顧客先と同じ顧客のその製品の確定済み・生産中の受注の件数・受注数の合計。
+  顧客先を照合できていなければすべての顧客）と `last_shipped_on`（その製品の出荷済み・完了の受注の最後の出荷日）も返す（#741）
+
+## ③の画面（Issue #741、Epic #739）
+
+`/master/daily-reports/unordered` は `GET /daily-reports/unordered` の行き先で並べる。照合状況のまとめ（(製品, 工程名, 理由)）の一覧と
+「要確認」の絞り込みはやめた。
+
+- データは `useDailyReportUnordered(months)`（`hooks/use-daily-report-unordered.ts`）。キーは照合状況の配下（`["daily-report-coverage", "unordered", months]`）に置き、
+  照合状況を無効化するミューテーション（作り置きの引き当て・内示・受注の変更）で一緒に取り直す。`useDailyReportWorklist()` が取り、
+  `classifyDailyReportWorklist()` の `unordered` / `reference.unordered` と `counts.unordered` をハブとページで共有する
+- 見出し・ハブの③の件数 ＝「すべて」の件数 ＝ 絞り込み（やること）の件数の合計。単位は「製品」（まとまりの数）。0件の絞り込みは出さない。
+  取り直しで選んでいた絞り込みが0件になったら「すべて」に戻す
+- 行（`components/daily-report-unordered/unordered-group-list.tsx`）: 品名・行き先のバッジ・今の状態の1文・工程ごとの数量・行き先に合ったリンク・
+  加工日の範囲と日報の顧客先、右に行の数量（最大の工程）と行数。1文とメタは `lib/daily-report-unordered-utils.ts`
+
+| 行き先 | 今の状態（例） | リンク |
+|---|---|---|
+| 後の受注に引き当てる | 受注の前から、12/2受注の #2047 の分を作っています／11/20受注の4件の分 | 引き当てられる受注の詳細（5件まで、残りは「ほか n件」） |
+| 別の顧客の受注に引き当てる | 日報はB社、受注はA社です | 同上 |
+| 受注を起票する | 受注2件（20,000個）を作り終えた後も作っています／11/13に出荷した後も作っています／この製品の受注がありません | まだ受注になっていない内示（#732） |
+| 承認する | 承認前の受注があります | 承認・起票の確認 |
+| 日報を直してもらう | 日報の加工日が空欄です | － |
+
+- 一覧の下に「確かめなくてよい実績 n製品」を畳んで置き、開くと「出荷した受注の分」「作り置き（作り置きのページへのリンク）」「予備の範囲」に分けて並べる
+- 引き当て・起票・予備として残すの操作は #742 / #743 / #745 で行に足す。旧一覧の「行を開いて元の日報の行を見る」は、行き先のまとまりが理由・工程をまたぐので外した
+  （`GET /daily-reports/unallocated-actuals` は画面から使わなくなった）
+- 文言: 「充てる」は使わず「引き当てる」（`DAILY_REPORT_FORBIDDEN_UI_TEXT` に「充て」を足した）。行き先の決め方・予備の範囲（受注数の5%、
+  Frontend `UNORDERED_SPARE_PERCENT` と Backend `SPARE_RATIO` を揃える）・反映のタイミングはヘルプ（`DailyReportHelp`）に置き、行に書かない
+
 ## テスト
 
-- 振り分け: `lib/daily-report-worklist-utils.test.ts`
+- 振り分け: `lib/daily-report-worklist-utils.test.ts`（③の件数と絞り込みの件数の合計の一致・参考を数えないことを含む）
 - 画面に出さない語: `DAILY_REPORT_FORBIDDEN_UI_TEXT`（`test-utils/daily-report.ts`。送品の消し込みの `FORBIDDEN_UI_TEXT` に
-  「割り付け・未割当・類似度・キュー」を足したもの）を、ハブ・各ページ（`pages.test.tsx`）・表記の行・対象外・登録済みの対応付けのテストで検査する
+  「割り付け・未割当・類似度・キュー・充て」を足したもの）を、ハブ・各ページ（`pages.test.tsx`）・表記の行・対象外・登録済みの対応付けのテストで検査する
 - ハブ・各ページ・旧 URL: `app/master/daily-reports/pages.test.tsx`
 - ①の行の候補（#704）: `lib/ordered-product-utils.test.ts`（並べ替え・受注の情報）・`components/daily-report-names/unmatched-name-list.test.tsx`、
   Backend `__tests__/unit/services/test_daily_report_open_order_service.py`（`group_unstarted_ordered_products()`）
@@ -341,4 +380,6 @@ UI文言ガイドライン（[docs/ui-writing-guidelines.md](../ui-writing-guide
 - ③の行き先（#740）: Backend `__tests__/unit/services/test_daily_report_unordered.py`（行き先・まとまり）・
   `test_daily_report_unordered_service.py`（DB 入出力）・`__tests__/api/routers/daily_reports/test_daily_report_progress_router.py`、
   integration `test_daily_report_allocation.py` の `TestUnorderedApi`（受注日・希望納期・進捗・出荷日の列と JST の暦日）
+- ③の画面（#741）: `lib/daily-report-unordered-utils.test.ts`（行の1文）・`pages.test.tsx`（絞り込みの件数・工程を1行に・参考を畳む・リンク・禁止語）。
+  MSW の既定ハンドラに `GET /daily-reports/unordered`（空）がある
 - 見た目: `e2e/daily-report-hub.spec.ts`（API は `page.route()` の固定応答。スクリーンショットは `frontend/test-results/daily-report-hub/`）

@@ -137,6 +137,11 @@ class UnorderedGroup:
     customer_raws: list[str] = field(default_factory=list)
     # allocate_later / allocate_other のとき、引き当てられる受注（希望納期の早い順）
     candidate_order_ids: list[int] = field(default_factory=list)
+    # 日報の顧客先と同じ顧客のその製品の確定済み・生産中の受注の件数・受注数の合計（行の説明に使う。#741）
+    open_order_count: int = 0
+    open_order_quantity: int = 0
+    # その製品の出荷済み・完了の受注の最後の出荷日（行の説明に使う。#741）
+    last_shipped_on: date | None = None
 
     @property
     def qty(self) -> int:
@@ -193,6 +198,16 @@ class _Context:
 
     def has_remaining(self, order: OrderInfo, process_name: str) -> bool:
         return (self.remaining(order, process_name) or 0) > 0
+
+    def same_customer_open_orders(
+        self, product_id: int, customer_id: int | None
+    ) -> list[OrderInfo]:
+        """日報の顧客先と同じ顧客の確定済み・生産中の受注（顧客先が NULL ならすべての顧客）。"""
+        return [
+            o
+            for o in self.open_orders.get(product_id, [])
+            if customer_id is None or o.customer_id == customer_id
+        ]
 
 
 def _same_customer(row: UnorderedActual, order: OrderInfo) -> bool:
@@ -259,8 +274,7 @@ def _spare_or_register(
         if row.reason == "exceeds_order_qty":
             ordered = sum(
                 o.quantity
-                for o in ctx.open_orders.get(row.product_id, [])
-                if _same_customer(row, o)
+                for o in ctx.same_customer_open_orders(row.product_id, row.customer_id)
             )
             key = (row.product_id, row.customer_id, _strip(row.process_name))
             if ordered > 0 and excess[key] <= ordered * SPARE_RATIO:
@@ -276,7 +290,12 @@ def decide_destinations(
     stocked_product_ids: Iterable[int] = (),
 ) -> dict[int, tuple[UnorderedDestination, list[int]]]:
     """未割当の実績の行 ID → (行き先, 引き当てられる受注の ID)。③で扱わない理由の行は含めない。"""
-    ctx = _Context(orders, progress, stocked_product_ids)
+    return _decide_all(rows, _Context(orders, progress, stocked_product_ids))
+
+
+def _decide_all(
+    rows: Iterable[UnorderedActual], ctx: _Context
+) -> dict[int, tuple[UnorderedDestination, list[int]]]:
     result: dict[int, tuple[UnorderedDestination, list[int]]] = {}
     pending: list[UnorderedActual] = []
     for row in rows:
@@ -313,7 +332,8 @@ def group_unordered(
     orders = list(orders)
     order_by_id = {o.id: o for o in orders}
     all_rows = sorted(rows, key=lambda r: r.id)
-    destinations = decide_destinations(all_rows, orders, progress, stocked_product_ids)
+    ctx = _Context(orders, progress, stocked_product_ids)
+    destinations = _decide_all(all_rows, ctx)
     sequence = process_sequence or {}
 
     groups: dict[_GroupKey, UnorderedGroup] = {}
@@ -366,6 +386,10 @@ def group_unordered(
             candidates.get(key, set()),
             key=lambda order_id: _deadline_key(order_by_id.get(order_id), order_id),
         )
+        open_orders = ctx.same_customer_open_orders(product_id, group.customer_id)
+        group.open_order_count = len(open_orders)
+        group.open_order_quantity = sum(o.quantity for o in open_orders)
+        group.last_shipped_on = ctx.last_shipped_on.get(product_id)
 
     return sorted(
         groups.values(),

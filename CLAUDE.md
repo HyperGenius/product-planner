@@ -306,6 +306,11 @@ cd backend && ruff check . && mypy .
     （予備の範囲の「超えた分」が期間で変わらないように）。「同じ顧客」は割り付けと同じく顧客先が NULL の実績ではどの受注も同じ顧客とみなす。
     受注の工程の残りは `order_process_progress` の行がある工程だけ（同じ工程名は `sequence_order` の最小の行）。行き先の表は
     [docs/features/daily-report-hub.md](docs/features/daily-report-hub.md#の行き先issue-740epic-739)
+  - **③の画面（Issue #741）**: 行・件数は `classifyDailyReportWorklist()` の `unordered`（作業）／`reference.unordered`（確かめなくてよい実績。畳んで置き件数に数えない）で、
+    照合状況の③の分類のまとめは振り分けに使わない（同じ実績を重ねて数えない）。行き先のラベル・置き場所・順は `UNORDERED_DESTINATION_META` 等（`daily-report-worklist-utils.ts`）の1か所で、
+    行き先を足すときは作業か参考のどちらか1つに入れる。取得は `useDailyReportUnordered()`（キーは `["daily-report-coverage"]` の配下なので照合状況の無効化で一緒に取り直す）。
+    予備の範囲の割合は Frontend `UNORDERED_SPARE_PERCENT` と Backend `SPARE_RATIO` を揃える。画面に「充て」を出さない（「引き当てる」。禁止語に入れた）。
+    ③を描画するテストは MSW の既定ハンドラ `GET /daily-reports/unordered` に依存する
   - 行ごとに発火するクエリ（製品の類似候補）は、ミューテーション後にまとめて無効化するクエリキー（`["daily-report-names"]`）の
     **配下に置かない**。配下に置くと登録1回ごとに行数分の pg_trgm 検索が再実行される（PR #498 Copilotレビュー）
 - **日報の実績の割り付けと進捗（Issue #490）**: 計算は純粋関数 `daily_report_allocator.allocate_actuals()`、DB 入出力は
@@ -320,7 +325,7 @@ cd backend && ruff check . && mypy .
     割り付けで**進捗の行を作らない**（ガントは「計画のみ」、受注の最終工程の判定は日報で追う最後の工程になる）。
     設定する画面は日報の実績の製品の工程の比較（#716）だけで、製品の工程管理ダイアログには置かない（全製品に効く設定で、判断の材料の日報がそこにあるため。#717）。日報の名寄せの「対象外」で
     表さない（名寄せの途中の工程と区別できない）。実績が来たら未割当 `untracked_process`（工程ルートの有無より先に判定）。未割当の理由を足すときは
-    Backend の `UnallocatedReason`（allocator・models）/`UnallocatedCategory`（coverage・models）、Frontend の型と `CATEGORY_META`・`CATEGORY_ORDER`、
+    Backend の `UnallocatedReason`（allocator・models）/`UnallocatedCategory`（coverage・models）、Frontend の型と `UNALLOCATED_CATEGORY_PLACEMENT`（③の理由なら Backend `UNORDERED_REASONS` と行き先の判定も）、
     `daily_report_unallocated_actuals_reason_check` の張り直しを揃える。受注詳細の「工程の進捗」は製品の工程ルートも読むので、描画するテストは
     MSW の既定ハンドラ `GET /process-routings`・`GET /untracked-process-names` に依存する
   - **ガント・受注詳細への進捗表示（Issue #491）**: ガントは表示中の受注 ID をまとめて `GET /daily-reports/order-progress` で

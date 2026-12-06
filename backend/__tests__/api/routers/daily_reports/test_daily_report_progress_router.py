@@ -279,6 +279,9 @@ class TestDailyReportProgressRouter:
                     ],
                     "product_raws": ["ピン"],
                     "customer_raws": ["A社"],
+                    "open_order_count": 1,
+                    "open_order_quantity": 100,
+                    "last_shipped_on": None,
                     "candidate_orders": [
                         {
                             "id": 2,
@@ -315,6 +318,9 @@ class TestDailyReportProgressRouter:
                     "processes": [{"process_name": "プレス", "row_count": 1, "qty": 8}],
                     "product_raws": [],
                     "customer_raws": [],
+                    "open_order_count": 0,
+                    "open_order_quantity": 0,
+                    "last_shipped_on": "2026-09-30",
                     "candidate_orders": [],
                     "forecasts": [],
                 },

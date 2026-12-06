@@ -6,14 +6,21 @@ import type {
 } from "@/types/daily-report-progress"
 import type { ProductProcessMismatch, UnmatchedName } from "@/types/daily-report-names"
 import type { StockEstimates } from "@/types/daily-report-stock"
+import type {
+  DailyReportUnordered,
+  UnorderedDestination,
+  UnorderedGroup,
+} from "@/types/daily-report-unordered"
 import { groupProductsByCustomerRaw, type CustomerRawGroups } from "@/lib/daily-report-name-utils"
 
 /**
  * 日報の実績（仮称）のハブの振り分け（Issue #707、Epic #701）。
  *
- * 日報の表記（`GET /daily-reports/unmatched-names`）と未割当の実績のまとめ（`GET /daily-reports/coverage` の `groups`）を
- * 「次に何をするか」で振り分ける。②の行は製品の工程ルートと日報の工程が合わない製品（`GET /daily-reports/product-processes`、#708）。どの表記・まとめも、前提・① 日報の製品をつなぐ・② 製品の工程を日報に合わせる・
- * ③ 受注の無い製造を確かめる・対象外の**どれか1か所にだけ**置く（送品の消し込みの #691 と同じ考え方）。
+ * 日報の表記（`GET /daily-reports/unmatched-names`）と未割当の実績のまとめを「次に何をするか」で振り分ける。
+ * ②の行は製品の工程ルートと日報の工程が合わない製品（`GET /daily-reports/product-processes`、#708）、
+ * ③の行は受注の無い製造の行き先（`GET /daily-reports/unordered`、#740 / #741）。どの表記・まとめも、前提・① 日報の製品をつなぐ・
+ * ② 製品の工程を日報に合わせる・③ 受注の無い製造を確かめる・参考（確かめなくてよい実績）・対象外の**どれか1か所にだけ**置く
+ * （送品の消し込みの #691 と同じ考え方）。
  *
  * ハブの件数と各ページの行は、必ず `classifyDailyReportWorklist()` の結果から出す（別々に数えない）。
  * 分類ルール表は docs/features/daily-report-hub.md
@@ -69,7 +76,13 @@ export function dailyReportHrefFromLegacyCoverageHash(hash: string): string {
 // ---------------------------------------------------------------------------
 
 /** 振り分けの行き先 */
-export type DailyReportPlacement = "prerequisite" | "products" | "processes" | "unordered" | "excluded"
+export type DailyReportPlacement =
+  | "prerequisite"
+  | "products"
+  | "processes"
+  | "unordered"
+  | "reference"
+  | "excluded"
 
 /** 作業のキュー（依存関係の順に並べる） */
 export type DailyReportWorkKind = Extract<DailyReportPlacement, "products" | "processes" | "unordered">
@@ -91,12 +104,12 @@ export interface DailyReportWorkMeta {
  * 作業ごとの見出しと件数の単位。
  * - ① 日報の (顧客先, 商品名) の組が1行（製品の別名は顧客単位）
  * - ② 製品が1行
- * - ③ 今の照合状況の未割当と同じ (製品, 工程名, 理由) のまとまりが1行
+ * - ③ (製品, 日報の顧客先, 行き先) のまとまりが1行（同じ製品の工程違いは1行。#741）。参考の行き先は数えない
  */
 export const DAILY_REPORT_WORK_META: Record<DailyReportWorkKind, DailyReportWorkMeta> = {
   products: { label: "日報の製品をつなぐ", unit: "品名" },
   processes: { label: "製品の工程を日報に合わせる", unit: "製品" },
-  unordered: { label: "受注の無い製造を確かめる", unit: "件" },
+  unordered: { label: "受注の無い製造を確かめる", unit: "製品" },
 }
 
 /** 前提の種類 */
@@ -119,6 +132,54 @@ export const DAILY_REPORT_PREREQUISITE_PRODUCT_UNIT = "品名"
 export const DAILY_REPORT_STOCK_META: DailyReportWorkMeta = {
   label: `${STOCK_LABEL}（推定）`,
   unit: "製品",
+}
+
+/**
+ * ③の行き先（次にやること）の見出し（Issue #741、Epic #739）。行き先の決め方は `DailyReportHelp` に書く。
+ * - unordered: ③の作業。絞り込みに並べ、件数に数える
+ * - reference: 確かめなくてよい実績。一覧の下に畳んで置き、件数に数えない
+ */
+export const UNORDERED_DESTINATION_META: Record<
+  UnorderedDestination,
+  { label: string; placement: Extract<DailyReportPlacement, "unordered" | "reference"> }
+> = {
+  allocate_later: { label: "後の受注に引き当てる", placement: "unordered" },
+  allocate_other: { label: "別の顧客の受注に引き当てる", placement: "unordered" },
+  register: { label: "受注を起票する", placement: "unordered" },
+  approve: { label: "承認する", placement: "unordered" },
+  fix_report: { label: "日報を直してもらう", placement: "unordered" },
+  ref_shipped: { label: "出荷した受注の分", placement: "reference" },
+  ref_stock: { label: STOCK_LABEL, placement: "reference" },
+  ref_spare: { label: "予備の範囲", placement: "reference" },
+}
+
+/** ③の絞り込みの順 */
+export const UNORDERED_WORK_DESTINATIONS: readonly UnorderedDestination[] = [
+  "allocate_later",
+  "allocate_other",
+  "register",
+  "approve",
+  "fix_report",
+]
+
+/** 確かめなくてよい実績の並びの順 */
+export const UNORDERED_REFERENCE_DESTINATIONS: readonly UnorderedDestination[] = [
+  "ref_shipped",
+  "ref_stock",
+  "ref_spare",
+]
+
+/** 予備の範囲の割合（%）。Backend の `SPARE_RATIO`（`services/daily_report_unordered.py`）と揃える */
+export const UNORDERED_SPARE_PERCENT = 5
+
+/** 確かめなくてよい実績の見出し */
+export const UNORDERED_REFERENCE_LABEL = "確かめなくてよい実績"
+
+/** ③のまとまり1行のキー */
+export function unorderedGroupKey(
+  group: Pick<UnorderedGroup, "product_id" | "customer_id" | "destination">,
+): string {
+  return JSON.stringify([group.product_id, group.customer_id, group.destination])
 }
 
 /** 参考: 登録済みの対応付け・対象外（管理のためのページ） */
@@ -151,9 +212,10 @@ export function placeUnmatchedName(
 }
 
 /**
- * 未割当の分類の行き先。工程に関する未割当（製品の工程ルートに無い工程・日報で追わない工程の実績）は②
- * （製品の比較の画面の右だけの工程・日報で追わない工程の行に出る。#708）、
- * それ以外は今の分類のまま③に置く（どの理由を③に残すかは #706 で本番のデータを見てから決める）
+ * 照合状況の未割当の分類の行き先。工程に関する未割当（製品の工程ルートに無い工程・日報で追わない工程の実績）は②
+ * （製品の比較の画面の右だけの工程・日報で追わない工程の行に出る。#708）。
+ * それ以外の実績は③だが、③の行は照合状況のまとめではなく `GET /daily-reports/unordered` の行き先から出す（#741）ので、
+ * `classifyDailyReportWorklist()` は照合状況のまとめのうち②の分だけを使う
  */
 export const UNALLOCATED_CATEGORY_PLACEMENT: Record<
   UnallocatedCategory,
@@ -179,7 +241,7 @@ export interface DailyReportWorklistCounts {
   products: number | null
   /** 製品の工程の突き合わせが届いていない間は null */
   processProducts: number | null
-  /** 照合状況が届いていない間は null */
+  /** ③の行き先が届いていない間は null。参考の行き先は数えない */
   unordered: number | null
 }
 
@@ -206,8 +268,10 @@ export interface DailyReportWorklist {
     /** 工程に関する未割当のまとめ（製品の比較の右だけの工程・日報で追わない工程に出る） */
     unallocated: UnallocatedGroup[]
   }
-  /** ③ 受注の無い製造を確かめる（数量の多い順） */
-  unordered: UnallocatedGroup[]
+  /** ③ 受注の無い製造を確かめる（数量の多い順。参考の行き先を除く） */
+  unordered: UnorderedGroup[]
+  /** 参考: 確かめなくてよい実績（③の一覧の下に畳んで置く。件数に数えない） */
+  reference: { unordered: UnorderedGroup[] }
   /** 対象外（日報の設備） */
   excluded: { names: UnmatchedName[] }
   counts: DailyReportWorklistCounts
@@ -216,8 +280,10 @@ export interface DailyReportWorklist {
 export interface DailyReportWorklistSources {
   /** `GET /daily-reports/unmatched-names`（出現件数の多い順） */
   unmatchedNames?: readonly UnmatchedName[]
-  /** `GET /daily-reports/coverage` */
+  /** `GET /daily-reports/coverage`（②の工程に関する未割当だけを使う） */
   coverage?: DailyReportCoverage
+  /** `GET /daily-reports/unordered`（③と参考） */
+  unordered?: DailyReportUnordered
   /** `GET /daily-reports/product-processes`（合わない工程の明細の多い順） */
   productProcesses?: readonly ProductProcessMismatch[]
 }
@@ -231,6 +297,7 @@ export function classifyDailyReportWorklist(
     products: [],
     processes: { products: [], names: [], unallocated: [] },
     unordered: [],
+    reference: { unordered: [] },
     excluded: { names: [] },
     counts: {
       customer: null,
@@ -267,8 +334,13 @@ export function classifyDailyReportWorklist(
   for (const group of sources.coverage?.groups ?? []) {
     if (UNALLOCATED_CATEGORY_PLACEMENT[group.category] === "processes") {
       worklist.processes.unallocated.push(group)
-    } else {
+    }
+  }
+  for (const group of sources.unordered?.items ?? []) {
+    if (UNORDERED_DESTINATION_META[group.destination].placement === "unordered") {
       worklist.unordered.push(group)
+    } else {
+      worklist.reference.unordered.push(group)
     }
   }
   worklist.processes.products = [...(sources.productProcesses ?? [])]
@@ -284,7 +356,7 @@ export function classifyDailyReportWorklist(
   if (sources.productProcesses) {
     worklist.counts.processProducts = worklist.processes.products.length
   }
-  if (sources.coverage) {
+  if (sources.unordered) {
     worklist.counts.unordered = worklist.unordered.length
   }
   return worklist
