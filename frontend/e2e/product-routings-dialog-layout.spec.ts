@@ -73,6 +73,9 @@ async function openDialog(page: Page) {
   )
   await page.route(isApi("/process-routings"), (route) => route.fulfill({ json: ROUTINGS }))
   await page.route(isApi("/equipment-groups"), (route) => route.fulfill({ json: GROUPS }))
+  await page.route(isApi("/daily-reports/process-names"), (route) =>
+    route.fulfill({ json: [...new Set(ROUTINGS.map((r) => r.process_name))] }),
+  )
   await page.route(isApi("/orders/simulate"), (route) =>
     route.fulfill({
       json: {
@@ -138,7 +141,7 @@ for (const vp of VIEWPORTS) {
       // 行を押すと表の下のフォームが編集に切り替わり、削除もそこに出る
       await dialog.getByRole("cell", { name: "バリ取り・面取り", exact: true }).click()
       const form = dialog.getByRole("region", { name: "工程を編集" })
-      await expect(form.getByLabel("工程名")).toHaveValue("バリ取り・面取り")
+      await expect(form.getByLabel("工程名")).toHaveText("バリ取り・面取り")
       await expect(form.getByRole("button", { name: "削除" })).toBeVisible()
       await page.mouse.move(0, 0)
       await page.waitForTimeout(300) // 行のホバーの色（transition）が消えるのを待つ

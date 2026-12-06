@@ -230,7 +230,9 @@ describe("製品の工程の比較（Issue #708 / #716）", () => {
       within(rightOnlyRow("研磨")).getByRole("button", { name: "この製品の工程に足す" }),
     )
     const dialog = await screen.findByRole("dialog", { name: "工程管理 - テスト製品A" })
-    await waitFor(() => expect(within(dialog).getByDisplayValue("研磨")).toBeInTheDocument())
+    await waitFor(() =>
+      expect(within(dialog).getByRole("combobox", { name: "工程名" })).toHaveTextContent("研磨"),
+    )
   })
 
   it("社長は日報に出てこない工程を、確認を経て日報で追わない工程にできる", async () => {

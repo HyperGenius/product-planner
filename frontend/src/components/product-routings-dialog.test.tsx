@@ -31,9 +31,10 @@ function routing(
   }
 }
 
-function setup(role = "president") {
+function setup(role = "president", masterProcessNames: string[] = []) {
   let untrackedRequested = false
   server.use(
+    http.get(`${API_BASE}/daily-reports/process-names`, () => HttpResponse.json(masterProcessNames)),
     http.get(`${API_BASE}/tenant/members/me`, () =>
       HttpResponse.json({ user_id: "u-1", email: "member@example.com", full_name: "テスト", role }),
     ),
@@ -112,7 +113,7 @@ describe("ProductRoutingsDialog の行での編集・削除（Issue #717）", ()
     await user.click(await screen.findByRole("cell", { name: "プレス" }))
 
     const form = screen.getByRole("region", { name: "工程を編集" })
-    expect(within(form).getByLabelText("工程名")).toHaveValue("プレス")
+    expect(within(form).getByLabelText("工程名")).toHaveTextContent("プレス")
     expect(within(form).getByLabelText("段取り (秒)")).toHaveValue(1800)
     expect(within(form).getByRole("button", { name: "更新" })).toBeInTheDocument()
     expect(rowOf("プレス")).toHaveAttribute("aria-selected", "true")
@@ -131,7 +132,7 @@ describe("ProductRoutingsDialog の行での編集・削除（Issue #717）", ()
     rowOf("検査").focus()
     await user.keyboard("{Enter}")
 
-    expect(within(screen.getByRole("region", { name: "工程を編集" })).getByLabelText("工程名")).toHaveValue("検査")
+    expect(within(screen.getByRole("region", { name: "工程を編集" })).getByLabelText("工程名")).toHaveTextContent("検査")
   })
 
   it("行の中の並べ替えのボタンを押しても編集に切り替わらない", async () => {
@@ -168,5 +169,82 @@ describe("ProductRoutingsDialog の行での編集・削除（Issue #717）", ()
 
     const form = screen.getByRole("region", { name: "工程を追加" })
     expect(within(form).queryByRole("button", { name: "削除" })).toBeNull()
+  })
+})
+
+describe("ProductRoutingsDialog の工程名の選択", () => {
+  const MASTER_NAMES = ["検査", "切削加工", "プレス"]
+
+  async function openProcessNamePicker(user: ReturnType<typeof userEvent.setup>) {
+    await screen.findByRole("cell", { name: "プレス" })
+    const form = screen.getByRole("region", { name: "工程を追加" })
+    await user.click(within(form).getByRole("combobox", { name: "工程名" }))
+    return form
+  }
+
+  // 設備グループの <select> の option と分けるため、工程名の一覧（cmdk の listbox）に絞る
+  function optionNames() {
+    return within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)
+  }
+
+  it("登録済みの工程名から選んで追加できる", async () => {
+    setup("president", MASTER_NAMES)
+    const user = userEvent.setup()
+
+    const form = await openProcessNamePicker(user)
+    await waitFor(() => expect(optionNames()).toEqual(MASTER_NAMES))
+    await user.click(screen.getByRole("option", { name: "切削加工" }))
+
+    const trigger = within(form).getByRole("combobox", { name: "工程名" })
+    expect(trigger).toHaveTextContent("切削加工")
+    await user.selectOptions(within(form).getByLabelText("設備グループ"), "none")
+    await user.click(within(form).getByRole("button", { name: "追加" }))
+
+    expect(await screen.findByRole("row", { name: "切削加工を編集" })).toBeInTheDocument()
+    // 追加したらフォームは空に戻る
+    expect(trigger).toHaveTextContent("工程名を選択")
+  })
+
+  it("検索欄で絞り込み、一覧に無い工程名は新しい工程名として使える", async () => {
+    setup("president", MASTER_NAMES)
+    const user = userEvent.setup()
+
+    const form = await openProcessNamePicker(user)
+    await waitFor(() => expect(optionNames()).toEqual(MASTER_NAMES))
+    const search = screen.getByPlaceholderText("工程名で検索・新しい工程名を入力")
+
+    // 一部が合う工程名を残し、入力した名前もそのまま使えるようにする
+    await user.type(search, "切削")
+    expect(optionNames()).toEqual(["切削加工", "新しい工程名「切削」"])
+
+    // 登録済みと同じ名前なら新しい工程名としては出さない
+    await user.clear(search)
+    await user.type(search, "検査")
+    expect(optionNames()).toEqual(["検査"])
+
+    await user.clear(search)
+    await user.type(search, " バリ取り ")
+    await user.click(screen.getByRole("option", { name: "新しい工程名「バリ取り」" }))
+    expect(within(form).getByRole("combobox", { name: "工程名" })).toHaveTextContent("バリ取り")
+
+    // 未保存で足した工程名も、次からは選択肢に出る
+    await user.selectOptions(within(form).getByLabelText("設備グループ"), "none")
+    await user.click(within(form).getByRole("button", { name: "追加" }))
+    await screen.findByRole("row", { name: "バリ取りを編集" })
+    await user.click(within(form).getByRole("combobox", { name: "工程名" }))
+    await waitFor(() => expect(optionNames()).toEqual([...MASTER_NAMES, "バリ取り"]))
+  })
+
+  it("行を押して編集するときは、その工程名に印を付ける", async () => {
+    setup("president", MASTER_NAMES)
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole("cell", { name: "検査" }))
+    const form = screen.getByRole("region", { name: "工程を編集" })
+    await user.click(within(form).getByRole("combobox", { name: "工程名" }))
+
+    const selected = await screen.findByRole("option", { name: "検査" })
+    expect(selected.querySelector("svg")).not.toHaveClass("opacity-0")
+    expect(screen.getByRole("option", { name: "プレス" }).querySelector("svg")).toHaveClass("opacity-0")
   })
 })

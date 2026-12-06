@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { apiClient } from "@/lib/api-client"
 import { PRODUCTS_QUERY_KEY } from "@/hooks/use-products"
+import { MASTER_PROCESS_NAMES_QUERY_KEY } from "@/hooks/use-daily-report-names"
 import type {
   ProcessRouting,
   ProcessRoutingBulkItem,
@@ -93,6 +94,8 @@ export function useBulkSaveProcessRoutings() {
         queryKey: getProcessRoutingsQueryKey(variables.productId),
       })
       queryClient.invalidateQueries({ queryKey: PRODUCTS_QUERY_KEY })
+      // 足した・消した工程名を工程名の選択肢に反映する
+      queryClient.invalidateQueries({ queryKey: MASTER_PROCESS_NAMES_QUERY_KEY })
     },
   })
 }

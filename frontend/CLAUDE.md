@@ -76,7 +76,10 @@ Next.js + TanStack Query + shadcn/ui のフロントエンド全体に効く規�
   （`SelectContent` は最大高さが無く、ダイアログ内で画面からはみ出す。Issue #509）。`CommandItem` の `value` を ID にするときは、
   表示名・略称等を `keywords` に渡して `Command` の `filter` で照合する（cmdk 既定は `value` 照合なので ID で検索されてしまう）。
   任意項目は「選択を解除」項目を `keywords` 無しで置くと検索中は自動で隠れる。分割ダイアログ等で1画面に複数並ぶ部品はラベルと
-  トリガーの `id` を固定にせず `React.useId()` にする（前例は `components/customer-selector.tsx`）
+  トリガーの `id` を固定にせず `React.useId()` にする（前例は `components/customer-selector.tsx`）。
+  入力した文字で現れる項目（「新しい工程名「…」」のように一覧に無い値を使う項目）は、cmdk が入力前の `keywords` で絞って隠すので、
+  出す条件を自前で決めて `CommandItem` と、それを入れた `CommandGroup` の両方に `forceMount` を付ける（グループは中の項目が絞り込みに
+  1つも当たらないと隠れる）。この場合 `CommandEmpty` は項目の数に `forceMount` 分を数えないので、空の表示も自前で出す（`components/products/process-name-combobox.tsx`）
 - **工程などで中身が切り替わるダイアログ（Issue #633）**: 切り替えで件数が変わるリスト（引き当て元の候補）は、`DialogContent` が
   中央寄せのため高さの変化で上下とも動く。リストは固定高＋`overflow-y-auto` の枠に入れ、0件でも枠を消さずに空表示を枠内に出す。
   見出しに件数を出して隠れた分に気づけるようにする。折り返す説明文には `min-h-*` を付ける
