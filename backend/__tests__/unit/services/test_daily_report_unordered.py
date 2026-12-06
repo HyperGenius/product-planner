@@ -355,3 +355,27 @@ class TestGroupUnordered:
         ]
         groups = group_unordered(rows, [], [])
         assert [g.product_id for g in groups] == [2, 3, 1]
+
+    def test_group_has_same_customer_open_orders_and_last_shipped_date(self):
+        # 行の説明（「受注2件（…個）を作り終えた後も作っています」等）に使う (#741)
+        orders = [
+            _order(1, quantity=100),
+            _order(2, quantity=50),
+            _order(3, customer_id=OTHER_CUSTOMER, quantity=70),
+            _order(5, status="shipped", shipped_on=date(2026, 9, 5)),
+            _order(6, status="completed", shipped_on=date(2026, 9, 20)),
+        ]
+        progress = [_progress(1, 100), _progress(2, 50), _progress(3, 70)]
+        rows = [
+            _row(1, "exceeds_order_qty", date(2026, 9, 25), qty=40),
+            _row(2, "exceeds_order_qty", date(2026, 9, 25), qty=40, customer_id=None),
+        ]
+        groups = {g.customer_id: g for g in group_unordered(rows, orders, progress)}
+        same = groups[CUSTOMER]
+        assert same.destination == "register"
+        # 同じ顧客の確定済み・生産中の受注だけ（出荷済み・別の顧客の受注は数えない）
+        assert (same.open_order_count, same.open_order_quantity) == (2, 150)
+        assert same.last_shipped_on == date(2026, 9, 20)
+        # 顧客先が照合できていなければ、どの顧客の受注も数える
+        unknown = groups[None]
+        assert (unknown.open_order_count, unknown.open_order_quantity) == (3, 220)

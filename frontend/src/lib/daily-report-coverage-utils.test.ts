@@ -3,7 +3,6 @@ import type { UnallocatedGroup } from "@/types/daily-report-progress"
 import {
   allocatedRatio,
   formatPercent,
-  matchesCategoryFilter,
   productLabel,
 } from "./daily-report-coverage-utils"
 
@@ -26,24 +25,6 @@ function group(overrides: Partial<UnallocatedGroup>): UnallocatedGroup {
     ...overrides,
   }
 }
-
-describe("matchesCategoryFilter", () => {
-  it("要確認は出荷済みの受注のみの実績を除く", () => {
-    expect(matchesCategoryFilter(group({ category: "no_order" }), "hearing")).toBe(true)
-    expect(matchesCategoryFilter(group({ category: "closed_order_only" }), "hearing")).toBe(false)
-    expect(matchesCategoryFilter(group({ category: "closed_order_only" }), "all")).toBe(true)
-    expect(
-      matchesCategoryFilter(group({ category: "closed_order_only" }), "closed_order_only"),
-    ).toBe(true)
-    expect(matchesCategoryFilter(group({ category: "no_order" }), "before_order_date")).toBe(false)
-  })
-
-  it("要確認は作り置き（#591）とみなした受注日より前の実績を除く", () => {
-    expect(matchesCategoryFilter(group({ category: "before_order_date" }), "hearing")).toBe(true)
-    expect(matchesCategoryFilter(group({ category: "stocked" }), "hearing")).toBe(false)
-    expect(matchesCategoryFilter(group({ category: "stocked" }), "stocked")).toBe(true)
-  })
-})
 
 describe("allocatedRatio / formatPercent", () => {
   const summary = {

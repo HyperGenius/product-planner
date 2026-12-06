@@ -1,27 +1,26 @@
 "use client"
 
 import * as React from "react"
-import { UnallocatedGroupList } from "@/components/daily-report-coverage/unallocated-group-list"
+import { UnorderedGroupList } from "@/components/daily-report-unordered/unordered-group-list"
 import {
   DailyReportPageLayout,
   ListStatus,
   PeriodFilter,
 } from "@/components/daily-reports/daily-report-page-layout"
 import { useDailyReportWorklist } from "@/hooks/use-daily-report-worklist"
-import { DEFAULT_PERIOD_MONTHS, type CategoryFilter } from "@/lib/daily-report-coverage-utils"
+import { DEFAULT_PERIOD_MONTHS } from "@/lib/daily-report-coverage-utils"
 import { DAILY_REPORT_WORK_META } from "@/lib/daily-report-worklist-utils"
 
 /**
- * 日報の実績の③ 受注の無い製造を確かめる（Issue #707）
+ * 日報の実績の③ 受注の無い製造を確かめる（Issue #707 / #741、Epic #739）
  * URL: /master/daily-reports/unordered
  *
- * 旧照合状況の「未割当」を今の分類のまま置く（工程に関する未割当は②）。どの理由を残すかは #706 で決める。
- * 件数は (製品, 工程名, 理由) のまとまりの数で、絞り込みの「すべて」（既定）の行数と一致する
+ * 行は `GET /daily-reports/unordered` の (製品, 日報の顧客先, 行き先) のまとまりで、絞り込みは「やること」（行き先）。
+ * 件数は参考の行き先を除いたまとまりの数（製品）で、ハブの③・「すべて」の行数と一致する
  */
 export default function DailyReportUnorderedPage() {
   const [months, setMonths] = React.useState<number | null>(DEFAULT_PERIOD_MONTHS)
-  const [filter, setFilter] = React.useState<CategoryFilter>("all")
-  const { worklist, counts, coverage, computedAt } = useDailyReportWorklist(months)
+  const { worklist, counts, coverage, unordered, computedAt } = useDailyReportWorklist(months)
   const meta = DAILY_REPORT_WORK_META.unordered
 
   return (
@@ -33,15 +32,13 @@ export default function DailyReportUnorderedPage() {
       isCoverageError={coverage.isError}
     >
       <PeriodFilter months={months} onChange={setMonths} />
-      {coverage.isLoading || coverage.isError ? (
-        <ListStatus isLoading={coverage.isLoading} isError={coverage.isError} />
+      {unordered.isLoading || unordered.isError ? (
+        <ListStatus isLoading={unordered.isLoading} isError={unordered.isError} />
       ) : (
-        <UnallocatedGroupList
-          key={`${filter}-${months}`}
+        <UnorderedGroupList
+          key={String(months)}
           groups={worklist.unordered}
-          months={months}
-          filter={filter}
-          onFilterChange={setFilter}
+          references={worklist.reference.unordered}
         />
       )}
     </DailyReportPageLayout>
