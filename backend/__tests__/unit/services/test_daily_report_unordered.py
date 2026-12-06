@@ -6,7 +6,10 @@ from app.services.daily_report_unordered import (
     SPARE_RATIO,
     OrderInfo,
     OrderProcessProgress,
+    PendingAssignment,
     UnorderedActual,
+    apply_pending_assignments,
+    assignable_quantities,
     decide_destinations,
     group_unordered,
 )
@@ -379,3 +382,83 @@ class TestGroupUnordered:
         # 顧客先が照合できていなければ、どの顧客の受注も数える
         unknown = groups[None]
         assert (unknown.open_order_count, unknown.open_order_quantity) == (3, 220)
+
+
+def _pending(order_id, qty, process_name="プレス", assigned_on=date(2026, 10, 21)):
+    return PendingAssignment(
+        order_id=order_id, process_name=process_name, qty=qty, assigned_on=assigned_on
+    )
+
+
+class TestApplyPendingAssignments:
+    """反映待ちの引き当て (Issue #742)。割り付けの作り置きの引き当てと同じ順・上限で差し引く。"""
+
+    def test_takes_newest_actuals_first_regardless_of_customer(self):
+        rows = [
+            _row(1, "exceeds_order_qty", date(2026, 10, 1), qty=30),
+            _row(
+                2,
+                "no_candidate_order",
+                date(2026, 10, 5),
+                qty=30,
+                customer_id=OTHER_CUSTOMER,
+            ),
+            _row(3, "exceeds_order_qty", date(2026, 10, 5), qty=30, entry_id=9),
+        ]
+        orders = [_order(1)]
+        adjusted, progress = apply_pending_assignments(
+            rows, orders, [_progress(1, 20)], [_pending(1, 50)]
+        )
+        # 加工日・明細の新しい順: 3 (entry 9) → 2 → 1
+        assert [(r.id, r.qty) for r in adjusted] == [(1, 30), (2, 10)]
+        assert progress[0].good_qty == 70
+
+    def test_caps_by_order_remaining_and_available(self):
+        rows = [_row(1, "exceeds_order_qty", date(2026, 10, 1), qty=500)]
+        adjusted, progress = apply_pending_assignments(
+            rows, [_order(1)], [_progress(1, 90)], [_pending(1, 400)]
+        )
+        assert [(r.id, r.qty) for r in adjusted] == [(1, 490)]
+        assert progress[0].good_qty == 100
+
+    def test_skips_non_open_orders_untracked_processes_and_later_actuals(self):
+        rows = [
+            _row(1, "exceeds_order_qty", date(2026, 10, 1)),
+            # 引き当てた日より後の加工日・加工日の無い実績は充てない
+            _row(2, "exceeds_order_qty", date(2026, 10, 25)),
+            _row(3, "no_work_date", None),
+        ]
+        orders = [_order(1), _order(2, status="shipped")]
+        adjusted, _ = apply_pending_assignments(
+            rows,
+            orders,
+            [_progress(1, 0), _progress(2, 0)],
+            [
+                _pending(2, 10),
+                # 進捗の行が無い工程（日報で追わない工程）
+                _pending(1, 10, process_name="検査"),
+                _pending(1, 10, assigned_on=date(2026, 10, 20)),
+            ],
+        )
+        assert [(r.id, r.qty) for r in adjusted] == [(2, 10), (3, 10)]
+
+
+class TestAssignableQuantities:
+    def test_min_of_actual_and_remaining_in_routing_order(self):
+        order = _order(1, quantity=2000)
+        progress = [
+            _progress(1, 1200, "仕上げ", sequence_order=2),
+            _progress(1, 1200, "カシメ", sequence_order=1),
+            _progress(2, 0, "カシメ", sequence_order=1),
+        ]
+        assert assignable_quantities(
+            {"カシメ": 4202, "仕上げ": 700, "検査": 50}, order, progress
+        ) == [("カシメ", 800), ("仕上げ", 700)]
+
+    def test_skips_processes_without_remaining_or_actuals(self):
+        order = _order(1, quantity=100)
+        progress = [
+            _progress(1, 100, "カシメ", sequence_order=1),
+            _progress(1, 0, "仕上げ", sequence_order=2),
+        ]
+        assert assignable_quantities({"カシメ": 50}, order, progress) == []

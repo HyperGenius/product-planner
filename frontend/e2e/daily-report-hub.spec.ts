@@ -143,6 +143,7 @@ function candidateOrder(fields: Record<string, unknown>) {
 const UNORDERED = {
   computed_at: "2026-11-25T00:15:00Z",
   since: "2026-09-01",
+  assignments: [] as unknown[],
   items: [
     unorderedItem({
       destination: "allocate_later",
@@ -369,6 +370,92 @@ test.describe("日報の実績のハブと各ページ（Issue #707）", () => {
     await screenshot(page, "unordered-references-1920")
     await page.setViewportSize({ width: 1180, height: 820 })
     await screenshot(page, "unordered-1180")
+  })
+
+  test("③ 行から受注に引き当てるダイアログ・引き当てた実績（#742）", async ({ page }) => {
+    const twoProcessOrder = candidateOrder({
+      processes: [
+        { process_name: "カシメ加工", good_qty: 1200, remaining: 800 },
+        { process_name: "仕上げ", good_qty: 1200, remaining: 800 },
+      ],
+    })
+    const unordered = {
+      ...UNORDERED,
+      items: UNORDERED.items.map((item) =>
+        item.destination === "allocate_later"
+          ? {
+              ...item,
+              processes: [
+                { process_name: "カシメ加工", row_count: 2, qty: 4202 },
+                { process_name: "仕上げ", row_count: 2, qty: 700 },
+              ],
+              candidate_orders: [twoProcessOrder],
+            }
+          : item.destination === "allocate_other"
+            ? {
+                ...item,
+                candidate_orders: [
+                  candidateOrder({ id: 7, order_number: "S-0007", customer_id: 2, customer_name: "テスト精機", quantity: 3000, processes: [{ process_name: "プレス", good_qty: 0, remaining: 3000 }] }),
+                  candidateOrder({ id: 8, order_number: "S-0008", customer_id: 3, customer_name: "サンプル工業", desired_deadline: "2027-02-01", quantity: 5000, processes: [{ process_name: "プレス", good_qty: 1000, remaining: 4000 }] }),
+                ],
+              }
+            : item,
+      ),
+      assignments: [
+        {
+          id: "u-1",
+          order_id: 2040,
+          order: candidateOrder({ id: 2040, order_number: "R-2040" }),
+          product_id: 101,
+          product_name: "ブラケットA",
+          product_code: "DW-101",
+          customer_id: 1,
+          customer_name: "サンプル",
+          destination: "allocate_later",
+          product_raws: ["ﾌﾞﾗｹｯﾄA"],
+          customer_raws: ["サンプル"],
+          first_work_date: "2026-10-01",
+          last_work_date: "2026-10-12",
+          row_count: 3,
+          processes: [{ process_name: "プレス", qty: 500, previous_qty: 0 }],
+          qty: 500,
+          status: "pending",
+          created_at: "2026-11-25T01:05:00Z",
+          canceled_at: null,
+          retarget_orders: [candidateOrder({})],
+        },
+      ],
+    }
+    await open(page, "/master/daily-reports/unordered", { unordered })
+    await expect(page.getByRole("region", { name: "引き当てた・確かめた実績" })).toBeVisible({ timeout: 30000 })
+    await screenshot(page, "unordered-assigned-1920")
+
+    // 受注1件: 確認。仕上げが足りないので警告し、既定のフォーカスは「やめる」
+    await page.getByRole("button", { name: "#2047 に引き当てる" }).click()
+    const dialog = page.getByRole("dialog")
+    await expect(dialog.getByRole("heading", { name: "#2047 に引き当てますか？" })).toBeVisible()
+    await expect(dialog.getByRole("button", { name: "やめる" })).toBeFocused()
+    await expect(dialog.getByRole("button", { name: "足りないまま引き当てる" })).toBeVisible()
+    await screenshot(page, "unordered-assign-single-1920")
+    await page.setViewportSize({ width: 1180, height: 820 })
+    await screenshot(page, "unordered-assign-single-1180")
+    // 本文が狭いと引き当て元と引き当て先を上下に並べる
+    await page.setViewportSize({ width: 600, height: 820 })
+    await screenshot(page, "unordered-assign-single-600")
+    await dialog.getByRole("button", { name: "やめる" }).click()
+
+    // 受注複数: 選ぶ。別の顧客の受注なので顧客の行を目立たせる。選び直しても表の高さは変わらない
+    await page.setViewportSize({ width: 1180, height: 820 })
+    await page.getByRole("button", { name: "引き当てる受注を選ぶ" }).click()
+    await expect(dialog.getByRole("radio", { name: "S-0007" })).toBeChecked()
+    // 開くアニメーションが終わってから測る
+    await page.waitForTimeout(500)
+    const before = await dialog.boundingBox()
+    await dialog.getByRole("radio", { name: "S-0008" }).check()
+    await expect(dialog.getByRole("list", { name: "足りない工程" })).toBeVisible()
+    const after = await dialog.boundingBox()
+    expect(before && after && Math.abs(before.y - after.y) < 1 && Math.abs(before.height - after.height) < 1).toBeTruthy()
+    await screenshot(page, "unordered-assign-choose-1180")
   })
 
   test("作り置き（推定）", async ({ page }) => {

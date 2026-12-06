@@ -3,16 +3,31 @@
 import * as React from "react"
 import Link from "next/link"
 import { ChevronDown, ChevronRight } from "lucide-react"
+import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Dialog } from "@/components/ui/dialog"
 import { ProductForecastMarks } from "@/components/daily-report-coverage/product-forecast-marks"
+import { UnorderedAssignDialog } from "@/components/daily-report-unordered/unordered-assign-dialog"
+import { useCurrentMember } from "@/hooks/use-tenant-members"
+import {
+  useAddUnorderedAssignment,
+  useCancelUnorderedAssignment,
+  useRetargetUnorderedAssignment,
+} from "@/hooks/use-unordered-assignments"
 import { productLabel } from "@/lib/daily-report-coverage-utils"
 import {
   candidateOrderLabel,
   countByDestination,
   unorderedMeta,
   unorderedSituation,
+  workDateRange,
 } from "@/lib/daily-report-unordered-utils"
+import {
+  assignmentErrorMessage,
+  sourceFromAssignment,
+  sourceFromGroup,
+} from "@/lib/unordered-assignment-utils"
 import {
   DAILY_REPORT_WORK_META,
   UNORDERED_DESTINATION_META,
@@ -22,7 +37,14 @@ import {
   dailyReportPageHref,
   unorderedGroupKey,
 } from "@/lib/daily-report-worklist-utils"
-import type { UnorderedDestination, UnorderedGroup } from "@/types/daily-report-unordered"
+import { DAILY_REPORT_NAME_EDITOR_ROLES } from "@/types/member"
+import type {
+  UnorderedAssignment,
+  UnorderedAssignmentStatus,
+  UnorderedCandidateOrder,
+  UnorderedDestination,
+  UnorderedGroup,
+} from "@/types/daily-report-unordered"
 
 /** 一度に描画する行数。残りは「さらに表示」で出す */
 const PAGE_SIZE = 50
@@ -31,6 +53,14 @@ const PAGE_SIZE = 50
 const CANDIDATE_LINK_LIMIT = 5
 
 type DestinationFilter = "all" | UnorderedDestination
+
+/** 開いている引き当てのダイアログ。③の行から引き当てる・引き当てた実績の引き当て先を変える */
+type AssignDialogState =
+  | { kind: "assign"; group: UnorderedGroup }
+  | { kind: "retarget"; assignment: UnorderedAssignment }
+
+/** 引き当てた実績の欄の見出し。確かめた結果（#745）もここに並べる */
+export const UNORDERED_ASSIGNED_LABEL = "引き当てた・確かめた実績"
 
 /**
  * ③「受注の無い製造を確かめる」の一覧（Issue #741、Epic #739）。
@@ -41,14 +71,68 @@ type DestinationFilter = "all" | UnorderedDestination
 export function UnorderedGroupList({
   groups,
   references,
+  assignments = [],
 }: {
   /** ③の作業（`classifyDailyReportWorklist()` の `unordered`） */
   groups: UnorderedGroup[]
   /** 確かめなくてよい実績（同 `reference.unordered`） */
   references: UnorderedGroup[]
+  /** ③から引き当てた実績（`GET /daily-reports/unordered` の `assignments`、Issue #742） */
+  assignments?: UnorderedAssignment[]
 }) {
   const [filter, setFilter] = React.useState<DestinationFilter>("all")
   const [visible, setVisible] = React.useState(PAGE_SIZE)
+  const { data: member } = useCurrentMember()
+  const canEdit = member != null && DAILY_REPORT_NAME_EDITOR_ROLES.includes(member.role)
+  const [dialog, setDialog] = React.useState<AssignDialogState | null>(null)
+  const add = useAddUnorderedAssignment()
+  const retarget = useRetargetUnorderedAssignment()
+  const cancel = useCancelUnorderedAssignment()
+
+  // 引き当てた行は一覧から消えて unmount するので、ダイアログと結果の知らせは一覧が持ち、mutateAsync の結果で出す
+  const undo = async (assignmentId: string) => {
+    try {
+      await cancel.mutateAsync(assignmentId)
+      toast.success("元に戻しました")
+    } catch (error) {
+      toast.error(assignmentErrorMessage(error, "元に戻せませんでした"))
+    }
+  }
+
+  const confirm = async (order: UnorderedCandidateOrder) => {
+    if (!dialog) return
+    const label = candidateOrderLabel(order)
+    try {
+      if (dialog.kind === "assign") {
+        const { group } = dialog
+        const result = await add.mutateAsync({
+          order_id: order.id,
+          product_id: group.product_id,
+          customer_id: group.customer_id,
+          destination: group.destination === "allocate_other" ? "allocate_other" : "allocate_later",
+        })
+        setDialog(null)
+        toast.success(`${label} に引き当てました`, {
+          action: { label: "元に戻す", onClick: () => void undo(result.id) },
+        })
+      } else {
+        await retarget.mutateAsync({ assignmentId: dialog.assignment.id, orderId: order.id })
+        setDialog(null)
+        toast.success(`引き当て先を ${label} に変えました`)
+      }
+    } catch (error) {
+      toast.error(assignmentErrorMessage(error, "引き当てられませんでした"))
+    }
+  }
+
+  const cancelAssignment = async (assignment: UnorderedAssignment) => {
+    try {
+      await cancel.mutateAsync(assignment.id)
+      toast.success("引き当てを取り消しました")
+    } catch (error) {
+      toast.error(assignmentErrorMessage(error, "引き当てを取り消せませんでした"))
+    }
+  }
 
   const counts = countByDestination(groups)
   const options: { value: DestinationFilter; label: string; count: number }[] = [
@@ -91,7 +175,11 @@ export function UnorderedGroupList({
         ) : (
           <ul className="divide-y rounded-lg border bg-card" aria-label="やること">
             {filtered.slice(0, visible).map((group) => (
-              <UnorderedGroupRow key={unorderedGroupKey(group)} group={group} />
+              <UnorderedGroupRow
+                key={unorderedGroupKey(group)}
+                group={group}
+                onAssign={canEdit ? () => setDialog({ kind: "assign", group }) : undefined}
+              />
             ))}
           </ul>
         )}
@@ -102,14 +190,55 @@ export function UnorderedGroupList({
             </Button>
           </div>
         )}
+        <UnorderedAssignments
+          assignments={assignments}
+          canEdit={canEdit}
+          isCanceling={cancel.isPending}
+          onCancel={(assignment) => void cancelAssignment(assignment)}
+          onRetarget={(assignment) => setDialog({ kind: "retarget", assignment })}
+        />
         <UnorderedReferences groups={references} />
       </div>
+
+      <Dialog
+        open={dialog !== null}
+        onOpenChange={(open) => {
+          if (!open && !add.isPending && !retarget.isPending) setDialog(null)
+        }}
+      >
+        {dialog && (
+          <UnorderedAssignDialog
+            key={dialog.kind === "assign" ? unorderedGroupKey(dialog.group) : dialog.assignment.id}
+            mode={dialog.kind}
+            source={
+              dialog.kind === "assign"
+                ? sourceFromGroup(dialog.group)
+                : sourceFromAssignment(dialog.assignment)
+            }
+            orders={
+              dialog.kind === "assign"
+                ? dialog.group.candidate_orders
+                : dialog.assignment.retarget_orders
+            }
+            isPending={add.isPending || retarget.isPending}
+            onConfirm={(order) => void confirm(order)}
+            onCancel={() => setDialog(null)}
+          />
+        )}
+      </Dialog>
     </section>
   )
 }
 
 /** ③の1行。品名・行き先・今の状態・工程ごとの数量・加工日の範囲と日報の顧客先、右に行の数量と行数 */
-export function UnorderedGroupRow({ group }: { group: UnorderedGroup }) {
+export function UnorderedGroupRow({
+  group,
+  onAssign,
+}: {
+  group: UnorderedGroup
+  /** 引き当ての行から受注に引き当てる（引き当てられるロールのときだけ。Issue #742） */
+  onAssign?: () => void
+}) {
   return (
     <li className="flex flex-wrap items-start gap-x-4 gap-y-2 px-3 py-2.5" data-testid="unordered-row">
       <div className="min-w-[min(100%,16rem)] flex-1 space-y-1">
@@ -121,6 +250,7 @@ export function UnorderedGroupRow({ group }: { group: UnorderedGroup }) {
         <ProcessQuantities group={group} />
         <DestinationLinks group={group} />
         <p className="text-xs text-muted-foreground">{unorderedMeta(group)}</p>
+        {onAssign && <AssignButton group={group} onClick={onAssign} />}
       </div>
       <RowQuantity group={group} />
     </li>
@@ -156,9 +286,147 @@ function RowQuantity({ group }: { group: UnorderedGroup }) {
 
 const LINK_CLASS = "text-primary underline underline-offset-2"
 
+/** 引き当ての行の操作。受注が1件なら「#ID に引き当てる」、複数なら選ぶ */
+function AssignButton({ group, onClick }: { group: UnorderedGroup; onClick: () => void }) {
+  if (group.destination !== "allocate_later" && group.destination !== "allocate_other") return null
+  const orders = group.candidate_orders
+  if (orders.length === 0) return null
+  return (
+    <div className="pt-1">
+      <Button size="sm" variant="outline" onClick={onClick}>
+        {orders.length === 1
+          ? `${candidateOrderLabel(orders[0])} に引き当てる`
+          : "引き当てる受注を選ぶ"}
+      </Button>
+    </div>
+  )
+}
+
+const ASSIGNMENT_STATUS_META: Record<UnorderedAssignmentStatus, { label: string; className: string }> = {
+  pending: { label: "反映待ち", className: "bg-amber-100 text-amber-800 hover:bg-amber-100" },
+  applied: { label: "反映済み", className: "bg-green-100 text-green-800 hover:bg-green-100" },
+  cancel_pending: {
+    label: "取り消し・反映待ち",
+    className: "bg-muted text-muted-foreground hover:bg-muted",
+  },
+}
+
+/** 引き当てた日時（「12/6 14:05」） */
+function assignedAt(value: string): string {
+  const date = new Date(value)
+  return `${date.getMonth() + 1}/${date.getDate()} ${String(date.getHours()).padStart(2, "0")}:${String(
+    date.getMinutes(),
+  ).padStart(2, "0")}`
+}
+
+/**
+ * ③から引き当てた実績（反映待ちと直近7日。Issue #742）。各行から取り消す・引き当て先を変えるができる。
+ * 引き当てた行は③の一覧から消えてここに移る
+ */
+function UnorderedAssignments({
+  assignments,
+  canEdit,
+  isCanceling,
+  onCancel,
+  onRetarget,
+}: {
+  assignments: UnorderedAssignment[]
+  canEdit: boolean
+  isCanceling: boolean
+  onCancel: (assignment: UnorderedAssignment) => void
+  onRetarget: (assignment: UnorderedAssignment) => void
+}) {
+  const [open, setOpen] = React.useState(true)
+  if (assignments.length === 0) return null
+  return (
+    <section aria-label={UNORDERED_ASSIGNED_LABEL} className="space-y-2">
+      <button
+        type="button"
+        className="flex min-h-10 items-center gap-1 px-1 text-sm text-muted-foreground hover:text-foreground"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+        {UNORDERED_ASSIGNED_LABEL}
+        <span className="tabular-nums">{assignments.length}件</span>
+      </button>
+      {open && (
+        <ul className="divide-y rounded-lg border bg-card">
+          {assignments.map((assignment) => {
+            const status = ASSIGNMENT_STATUS_META[assignment.status]
+            const order = assignment.order
+            const editable = canEdit && assignment.status !== "cancel_pending"
+            return (
+              <li
+                key={assignment.id}
+                className="flex flex-wrap items-start gap-x-4 gap-y-2 px-3 py-2.5"
+                data-testid="unordered-assignment"
+              >
+                <div className="min-w-[min(100%,16rem)] flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="break-all font-medium">
+                      {assignment.product_name
+                        ? productLabel({
+                            product_id: assignment.product_id ?? 0,
+                            product_name: assignment.product_name,
+                            product_code: assignment.product_code,
+                          })
+                        : assignment.product_raws.join(" / ")}
+                    </span>
+                    <Badge className={status.className}>{status.label}</Badge>
+                  </div>
+                  <p className="text-sm">
+                    <Link href={`/orders/${assignment.order_id}`} className={LINK_CLASS}>
+                      {order ? candidateOrderLabel(order) : `#${assignment.order_id}`}
+                    </Link>
+                    （{order?.customer_name ?? "顧客不明"}）に引き当て
+                  </p>
+                  <ul className="flex flex-wrap gap-1.5" aria-label="工程ごとに引き当てた数">
+                    {assignment.processes.map((p) => (
+                      <li key={p.process_name} className="rounded-md border px-2 py-0.5 text-xs">
+                        {p.process_name}{" "}
+                        <span className="tabular-nums">{p.qty.toLocaleString()}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-xs text-muted-foreground">
+                    {assignedAt(assignment.created_at)} に引き当て・{workDateRange(assignment)}
+                    {assignment.customer_raws.length > 0 &&
+                      `・日報の顧客先 ${assignment.customer_raws.join("、")}`}
+                  </p>
+                  {editable && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={isCanceling}
+                        onClick={() => onCancel(assignment)}
+                      >
+                        取り消す
+                      </Button>
+                      {assignment.retarget_orders.length > 0 && (
+                        <Button size="sm" variant="outline" onClick={() => onRetarget(assignment)}>
+                          引き当て先を変える
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <span className="ml-auto text-right text-sm tabular-nums">
+                  {assignment.qty.toLocaleString()} 個
+                </span>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}
+
 /**
  * 行き先に合ったリンク。引き当ての行は引き当てられる受注の詳細、承認の行は承認・起票の確認、
- * 起票の行はその製品のまだ受注になっていない内示（#732）。引き当て・起票の操作は #742 / #743 で足す
+ * 起票の行はその製品のまだ受注になっていない内示（#732）。引き当ての操作は `AssignButton`（#742）、起票の操作は #743 で足す
  */
 function DestinationLinks({ group }: { group: UnorderedGroup }) {
   switch (group.destination) {

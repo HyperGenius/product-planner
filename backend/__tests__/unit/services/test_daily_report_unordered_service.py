@@ -1,6 +1,6 @@
 """③「受注の無い製造を確かめる」の行き先の参照のテスト (Issue #740)。"""
 
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -39,6 +39,10 @@ class _FakeQuery:
 
     def in_(self, column, values):
         self._rows = [r for r in self._rows if r.get(column) in values]
+        return self
+
+    def gte(self, column, value):
+        self._rows = [r for r in self._rows if (r.get(column) or "") >= value]
         return self
 
     def order(self, *_args, **_kwargs):
@@ -285,3 +289,277 @@ def test_get_unordered_without_run(forecast_marks):
 
     assert result["computed_at"] is None
     assert result["items"] == []
+
+
+# --- 反映待ちの引き当て・③からの引き当て (Issue #742) ---
+
+NOW = datetime(2026, 10, 21, 4, 0, tzinfo=UTC)
+
+
+def _stock_assignment(order_id, process_name, qty, updated_at, **extra):
+    return {
+        "tenant_id": TENANT,
+        "id": f"a-{order_id}-{process_name}",
+        "order_id": order_id,
+        "process_name": process_name,
+        "qty": qty,
+        "assigned_on": "2026-10-21",
+        "updated_at": updated_at,
+        **extra,
+    }
+
+
+def _unordered_assignment(assignment_id, created_at, **extra):
+    return {
+        "tenant_id": TENANT,
+        "id": assignment_id,
+        "order_id": 2,
+        "customer_id": 10,
+        "destination": "allocate_later",
+        "processes": [{"process_name": "プレス", "qty": 50, "previous_qty": 0}],
+        "product_raws": ["ピン"],
+        "customer_raws": ["A社"],
+        "first_work_date": "2026-09-25",
+        "last_work_date": "2026-09-25",
+        "row_count": 1,
+        "created_at": created_at,
+        "canceled_at": None,
+        "replaced_by": None,
+        **extra,
+    }
+
+
+def test_get_unordered_subtracts_pending_assignments(forecast_marks):
+    """反映待ちの引き当ては未割当の実績から引き、受注の良品数に足す。0 になった工程は③の行から消える。"""
+    tables = _tables()
+    tables["daily_report_stock_assignments"] = [
+        # 計算の後に足した（反映待ち）。前回の割り付けで 10 を充当済みなので増えたのは 60
+        _stock_assignment(2, "カシメ", 70, "2026-10-21T03:30:00+00:00"),
+        # 計算の前（反映済み）は差し引かない
+        _stock_assignment(2, "プレス", 5, "2026-10-21T02:00:00+00:00"),
+    ]
+    tables["daily_report_stock_assignment_sources"] = [
+        {
+            "tenant_id": TENANT,
+            "order_id": 2,
+            "process_name": "カシメ",
+            "entry_id": 1,
+            "qty": 10,
+        }
+    ]
+    tables["daily_report_unordered_assignments"] = [
+        _unordered_assignment(
+            "u-1",
+            "2026-10-21T03:30:00+00:00",
+            processes=[{"process_name": "カシメ", "qty": 60, "previous_qty": 10}],
+        ),
+        # 8日前（反映済み）は並べない
+        _unordered_assignment("u-old", "2026-10-13T03:30:00+00:00"),
+    ]
+    result = service.get_unordered(
+        _fake_db(tables), TENANT, months=3, today=TODAY, now=NOW
+    )
+
+    later = result["items"][0]
+    assert later["destination"] == "allocate_later"
+    # カシメの実績 60 はすべて引き当て済み
+    assert later["processes"] == [{"process_name": "プレス", "row_count": 1, "qty": 70}]
+    assert later["candidate_orders"][0]["processes"] == [
+        {"process_name": "プレス", "good_qty": 30, "remaining": 70},
+        {"process_name": "カシメ", "good_qty": 100, "remaining": 0},
+    ]
+
+    [assignment] = result["assignments"]
+    assert assignment["id"] == "u-1"
+    assert assignment["status"] == "pending"
+    assert assignment["order"]["id"] == 2
+    assert assignment["customer_name"] == "A"
+    assert assignment["processes"] == [
+        {"process_name": "カシメ", "qty": 60, "previous_qty": 10}
+    ]
+    assert assignment["qty"] == 60
+
+
+def _row(**extra):
+    return {
+        "order_id": 2,
+        "processes": [{"process_name": "プレス", "qty": 5}],
+        "created_at": "2026-10-21T03:30:00+00:00",
+        "canceled_at": None,
+        "replaced_by": None,
+        **extra,
+    }
+
+
+COMPUTED = datetime(2026, 10, 21, 3, 0, tzinfo=UTC)
+KEYS = {(2, "プレス")}
+
+
+@pytest.mark.parametrize(
+    ("row", "keys", "expected"),
+    [
+        (_row(), KEYS, "pending"),
+        (_row(created_at="2026-10-21T02:00:00+00:00"), KEYS, "applied"),
+        # 受注詳細で工程ごと取り消した
+        (_row(), set(), None),
+        # 反映前に元に戻した
+        (_row(canceled_at="2026-10-21T03:40:00+00:00"), set(), None),
+        # 反映済みを取り消した
+        (
+            _row(
+                created_at="2026-10-21T02:00:00+00:00",
+                canceled_at="2026-10-21T03:40:00+00:00",
+            ),
+            set(),
+            "cancel_pending",
+        ),
+        # 取り消しも反映済み
+        (
+            _row(
+                created_at="2026-10-21T01:00:00+00:00",
+                canceled_at="2026-10-21T02:00:00+00:00",
+            ),
+            set(),
+            None,
+        ),
+        # 引き当て先を変えた元の記録
+        (
+            _row(
+                created_at="2026-10-21T02:00:00+00:00",
+                canceled_at="2026-10-21T03:40:00+00:00",
+                replaced_by="u-2",
+            ),
+            set(),
+            None,
+        ),
+    ],
+)
+def test_assignment_status(row, keys, expected):
+    assert service.assignment_status(row, COMPUTED, keys) == expected
+
+
+def _rpc_db(tables, rpc_row):
+    db = _fake_db(tables)
+    db.rpc.return_value.execute.return_value = MagicMock(data=rpc_row)
+    return db
+
+
+def test_add_assignment_computes_quantities():
+    """引き当てる数は工程ごとに min(実績の数, 受注の残り)。画面からは受け取らない。"""
+    rpc_row = {
+        "id": "u-1",
+        "order_id": 2,
+        "processes": [
+            {"process_name": "プレス", "qty": 70, "previous_qty": 0},
+            {"process_name": "カシメ", "qty": 60, "previous_qty": 0},
+        ],
+    }
+    db = _rpc_db(_tables(), rpc_row)
+    result = service.add_assignment(
+        db,
+        TENANT,
+        order_id=2,
+        product_id=100,
+        customer_id=10,
+        destination="allocate_later",
+    )
+
+    assert result == rpc_row
+    name, params = db.rpc.call_args.args
+    assert name == "add_daily_report_unordered_assignment"
+    assert params["p_processes"] == [
+        {"process_name": "プレス", "qty": 70},
+        {"process_name": "カシメ", "qty": 60},
+    ]
+    assert params["p_customer_id"] == 10
+    assert params["p_product_raws"] == ["ピン"]
+    assert params["p_customer_raws"] == ["A社", "Ａ社"]
+    assert params["p_first_work_date"] == "2026-09-25"
+    assert params["p_row_count"] == 2
+    assert params["p_replaces"] is None
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        # 行き先が違う（取り直す前の画面）
+        {"order_id": 2, "customer_id": 10, "destination": "allocate_other"},
+        # 引き当てられる受注でない
+        {"order_id": 1, "customer_id": 10, "destination": "allocate_later"},
+    ],
+)
+def test_add_assignment_rejects_stale(kwargs):
+    db = _rpc_db(_tables(), {})
+    with pytest.raises(service.UnorderedAssignmentError) as exc:
+        service.add_assignment(db, TENANT, product_id=100, **kwargs)
+    assert exc.value.status_code == 409
+    db.rpc.assert_not_called()
+
+
+def test_add_assignment_rejects_pending_double_assignment():
+    """反映待ちで受注の残りが無くなったら、同じ実績をもう一度引き当てられない。"""
+    tables = _tables()
+    tables["daily_report_stock_assignments"] = [
+        _stock_assignment(2, "プレス", 70, "2026-10-21T03:30:00+00:00"),
+        _stock_assignment(2, "カシメ", 60, "2026-10-21T03:30:00+00:00"),
+    ]
+    db = _rpc_db(tables, {})
+    with pytest.raises(service.UnorderedAssignmentError):
+        service.add_assignment(
+            db,
+            TENANT,
+            order_id=2,
+            product_id=100,
+            customer_id=10,
+            destination="allocate_later",
+        )
+    db.rpc.assert_not_called()
+
+
+def test_retarget_assignment():
+    tables = _tables()
+    tables["orders"].append(
+        _order(4, "confirmed", customer_id=20, deadline_date="2026-11-10")
+    )
+    tables["order_process_progress"].append(
+        {
+            "tenant_id": TENANT,
+            "order_id": 4,
+            "process_routing_id": 21,
+            "good_qty": 80,
+            "process_routings": {"sequence_order": 1, "process_name": "プレス"},
+        }
+    )
+    tables["daily_report_unordered_assignments"] = [
+        _unordered_assignment(
+            "u-1",
+            "2026-10-21T03:30:00+00:00",
+            processes=[{"process_name": "プレス", "qty": 50, "previous_qty": 0}],
+        )
+    ]
+    rpc_row = {"id": "u-2", "order_id": 4, "processes": []}
+    db = _rpc_db(tables, [rpc_row])
+    result = service.retarget_assignment(db, TENANT, "u-1", 4)
+
+    assert result == {"id": "u-2", "order_id": 4, "processes": []}
+    _, params = db.rpc.call_args.args
+    assert params["p_order_id"] == 4
+    # 受注4の残りは 20
+    assert params["p_processes"] == [{"process_name": "プレス", "qty": 20}]
+    assert params["p_destination"] == "allocate_other"
+    assert params["p_replaces"] == "u-1"
+
+
+def test_retarget_assignment_rejects_unknown_order():
+    tables = _tables()
+    tables["daily_report_unordered_assignments"] = [
+        _unordered_assignment("u-1", "2026-10-21T03:30:00+00:00")
+    ]
+    db = _rpc_db(tables, {})
+    # 今の受注には付け替えられない
+    with pytest.raises(service.UnorderedAssignmentError) as exc:
+        service.retarget_assignment(db, TENANT, "u-1", 2)
+    assert exc.value.status_code == 409
+    with pytest.raises(service.UnorderedAssignmentError) as exc:
+        service.retarget_assignment(db, TENANT, "missing", 2)
+    assert exc.value.status_code == 404

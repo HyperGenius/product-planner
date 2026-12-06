@@ -3,10 +3,15 @@
 判定は `daily_report_unordered`（純粋関数）。ここではルーターからユーザー JWT（RLS）で呼ばれ、cron が保存した
 割り付けの結果（未割当・受注×工程の進捗・作り置きの推定）と受注を読んで、(製品, 日報の顧客先, 行き先) の
 まとまりを返す。行き先は保存しない（割り付けは cron がテナント単位で全量を置き換える。Issue #490）。
+
+③の行から受注への引き当て（Issue #742）: 引き当ては受注詳細の作り置きの引き当て（#624）と同じ記録に RPC
+`add_daily_report_unordered_assignment` で加算し、③からの1回の引き当てを `daily_report_unordered_assignments` に残す。
+引き当てる数は画面から受け取らず、ここで反映待ちの引き当てを差し引いた割り付けの結果から求め直す（二重に引き当てさせない）。
 """
 
-from datetime import date, datetime
-from typing import Any
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, cast
 
 from app.repositories.supa_infra.common.table_name import SupabaseTableName
 from app.services.daily_report_allocation_service import (
@@ -27,8 +32,11 @@ from app.services.daily_report_unordered import (
     UNORDERED_REASONS,
     OrderInfo,
     OrderProcessProgress,
+    PendingAssignment,
     UnorderedActual,
     UnorderedGroup,
+    apply_pending_assignments,
+    assignable_quantities,
     group_unordered,
 )
 from app.services.forecast_mark_service import load_product_forecast_marks
@@ -49,8 +57,8 @@ def _fetch_unordered_actuals(db: Client, tenant_id: str) -> list[UnorderedActual
         lambda: (
             db.table(SupabaseTableName.DAILY_REPORT_UNALLOCATED_ACTUALS.value)
             .select(
-                "id, product_id, customer_id, process_name, work_date, qty, reason, "
-                "daily_report_entries(product_raw, customer_raw)"
+                "id, entry_id, product_id, customer_id, process_name, work_date, qty, "
+                "reason, daily_report_entries(product_raw, customer_raw)"
             )
             .eq("tenant_id", tenant_id)
             .in_("reason", list(UNORDERED_REASONS))
@@ -72,6 +80,7 @@ def _fetch_unordered_actuals(db: Client, tenant_id: str) -> list[UnorderedActual
                 reason=row["reason"],
                 product_raw=entry.get("product_raw"),
                 customer_raw=entry.get("customer_raw"),
+                entry_id=int(row.get("entry_id") or 0),
             )
         )
     return actuals
@@ -176,32 +185,244 @@ def _iso(value: date | None) -> str | None:
     return value.isoformat() if value else None
 
 
+def _parse_timestamp(value: Any) -> datetime | None:
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
+def _is_after(value: Any, computed_at: datetime | None) -> bool:
+    """割り付けの最終計算より後か（一度も計算していなければ常に後）。`isAssignmentPending()` と同じ。"""
+    at = _parse_timestamp(value)
+    return computed_at is None or (at is not None and at > computed_at)
+
+
+def _fetch_pending_assignments(
+    db: Client, tenant_id: str, computed_at: datetime | None
+) -> list[PendingAssignment]:
+    """反映待ちの引き当て（受注詳細・③のどちらから登録したものも）の、前回の割り付けの後に増えた数。
+
+    前回の割り付けで充当した数は引き当て元（`daily_report_stock_assignment_sources`）の合計。
+    減らした（取り消した）分は、次の割り付けまで未割当に戻らない。
+    """
+    assignments = fetch_all_rows(
+        lambda: (
+            db.table(SupabaseTableName.DAILY_REPORT_STOCK_ASSIGNMENTS.value)
+            .select("id, order_id, process_name, qty, assigned_on, updated_at")
+            .eq("tenant_id", tenant_id)
+            .order("id")
+        )
+    )
+    changed = [a for a in assignments if _is_after(a.get("updated_at"), computed_at)]
+    if not changed:
+        return []
+    applied: dict[tuple[int, str], int] = {}
+    for row in fetch_all_rows(
+        lambda: (
+            db.table(SupabaseTableName.DAILY_REPORT_STOCK_ASSIGNMENT_SOURCES.value)
+            .select("order_id, process_name, entry_id, qty")
+            .eq("tenant_id", tenant_id)
+            .order("order_id")
+            .order("process_name")
+            .order("entry_id")
+        )
+    ):
+        key = (int(row["order_id"]), row["process_name"])
+        applied[key] = applied.get(key, 0) + int(row["qty"])
+    pending: list[PendingAssignment] = []
+    for a in changed:
+        key = (int(a["order_id"]), a["process_name"])
+        qty = int(a["qty"]) - applied.get(key, 0)
+        assigned_on = _parse_date(a.get("assigned_on"))
+        if qty > 0 and assigned_on is not None:
+            pending.append(
+                PendingAssignment(
+                    order_id=key[0],
+                    process_name=key[1],
+                    qty=qty,
+                    assigned_on=assigned_on,
+                )
+            )
+    return pending
+
+
+@dataclass
+class UnorderedState:
+    """③の判定に使う割り付けの結果（反映待ちの引き当てを差し引いた後）。"""
+
+    computed_at: str | None
+    actuals: list[UnorderedActual]
+    order_rows: list[dict[str, Any]]
+    orders: list[OrderInfo]
+    progress: list[OrderProcessProgress]
+    stocked_product_ids: set[int]
+    sequence: dict[tuple[int, str], int]
+
+    def groups(self, since: date | None = None) -> list[UnorderedGroup]:
+        return group_unordered(
+            self.actuals,
+            self.orders,
+            self.progress,
+            self.stocked_product_ids,
+            since=since,
+            process_sequence=self.sequence,
+        )
+
+    @property
+    def order_by_id(self) -> dict[int, OrderInfo]:
+        return {o.id: o for o in self.orders}
+
+
+def load_state(db: Client, tenant_id: str) -> UnorderedState:
+    computed_at = fetch_last_computed_at(db, tenant_id)
+    order_rows = _fetch_orders(db, tenant_id)
+    orders = [_order_info(row) for row in order_rows]
+    actuals, progress = apply_pending_assignments(
+        _fetch_unordered_actuals(db, tenant_id),
+        orders,
+        _fetch_progress(db, tenant_id),
+        _fetch_pending_assignments(db, tenant_id, _parse_timestamp(computed_at)),
+    )
+    return UnorderedState(
+        computed_at=computed_at,
+        actuals=actuals,
+        order_rows=order_rows,
+        orders=orders,
+        progress=progress,
+        stocked_product_ids=set(fetch_stocked_product_ids(db, tenant_id)),
+        sequence=_process_sequence(db, tenant_id),
+    )
+
+
+# 「引き当てた・確かめた実績」に並べる③からの引き当ての期間（反映待ちのものは期間にかかわらず並べる）
+RECENT_ASSIGNMENT_DAYS = 7
+
+_UNORDERED_ASSIGNMENT_COLUMNS = (
+    "id, order_id, customer_id, destination, processes, product_raws, customer_raws, "
+    "first_work_date, last_work_date, row_count, created_at, canceled_at, replaced_by"
+)
+
+
+def _fetch_recent_assignments(
+    db: Client, tenant_id: str, computed_at: datetime | None, now: datetime
+) -> list[dict[str, Any]]:
+    cutoff = now - timedelta(days=RECENT_ASSIGNMENT_DAYS)
+    if computed_at is not None and computed_at < cutoff:
+        cutoff = computed_at
+    return fetch_all_rows(
+        lambda: (
+            db.table(SupabaseTableName.DAILY_REPORT_UNORDERED_ASSIGNMENTS.value)
+            .select(_UNORDERED_ASSIGNMENT_COLUMNS)
+            .eq("tenant_id", tenant_id)
+            .gte("created_at", cutoff.isoformat())
+            .order("created_at", desc=True)
+            .order("id")
+        )
+    )
+
+
+def _fetch_assigned_keys(db: Client, tenant_id: str) -> set[tuple[int, str]]:
+    """今ある引き当ての (受注, 工程名)。受注詳細で取り消した引き当ては③の記録だけが残る。"""
+    rows = fetch_all_rows(
+        lambda: (
+            db.table(SupabaseTableName.DAILY_REPORT_STOCK_ASSIGNMENTS.value)
+            .select("id, order_id, process_name")
+            .eq("tenant_id", tenant_id)
+            .order("id")
+        )
+    )
+    return {(int(r["order_id"]), r["process_name"]) for r in rows}
+
+
+def assignment_status(
+    row: dict[str, Any],
+    computed_at: datetime | None,
+    assigned_keys: set[tuple[int, str]],
+) -> str | None:
+    """③からの引き当ての状態。「引き当てた・確かめた実績」に並べないものは None。
+
+    - `pending`: 引き当てた後、まだ割り付けに反映されていない
+    - `applied`: 反映済み
+    - `cancel_pending`: 反映済みの引き当てを取り消し、まだ割り付けに反映されていない（実績は次の集計で③に戻る）
+
+    反映前に取り消した（元に戻した）もの・引き当て先を変えた元のもの・受注詳細で工程ごと取り消したものは並べない。
+    """
+    order_id = int(row["order_id"])
+    if row.get("canceled_at"):
+        if row.get("replaced_by"):
+            return None
+        applied = not _is_after(row.get("created_at"), computed_at)
+        return (
+            "cancel_pending"
+            if applied and _is_after(row.get("canceled_at"), computed_at)
+            else None
+        )
+    processes = cast(list[dict[str, Any]], row.get("processes") or [])
+    if not any((order_id, p.get("process_name")) in assigned_keys for p in processes):
+        return None
+    return "pending" if _is_after(row.get("created_at"), computed_at) else "applied"
+
+
+def _assignment_source(row: dict[str, Any]) -> dict[str, int]:
+    return {
+        p["process_name"]: int(p["qty"])
+        for p in cast(list[dict[str, Any]], row.get("processes") or [])
+    }
+
+
+def retarget_orders(state: UnorderedState, row: dict[str, Any]) -> list[OrderInfo]:
+    """引き当て先を変えられる受注: 同じ製品の確定済み・生産中の、今の受注でない受注のうち、引き当てられる工程があるもの。"""
+    current = state.order_by_id.get(int(row["order_id"]))
+    if current is None:
+        return []
+    source = _assignment_source(row)
+    candidates = [
+        o
+        for o in state.orders
+        if o.product_id == current.product_id
+        and o.id != current.id
+        and o.status in OPEN_ORDER_STATUSES
+        and assignable_quantities(source, o, state.progress)
+    ]
+    return sorted(
+        candidates,
+        key=lambda o: (
+            o.desired_deadline is None,
+            o.desired_deadline or date.min,
+            o.id,
+        ),
+    )
+
+
 def get_unordered(
     db: Client,
     tenant_id: str,
     months: int | None,
     today: date | None = None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
-    """未割当の実績の (製品, 日報の顧客先, 行き先) ごとのまとまり（数量の多い順）。
+    """未割当の実績の (製品, 日報の顧客先, 行き先) ごとのまとまり（数量の多い順）と、③からの最近の引き当て。
 
     `months` は直近何か月（今月を含む、JST）の加工日で絞り込むか。None ならすべての期間。
-    加工日の無い実績は常に含める（照合状況と同じ）。
+    加工日の無い実績は常に含める（照合状況と同じ）。反映待ちの引き当ての分は実績から差し引く（Issue #742）。
     """
-    today = today or datetime.now(JST).date()
+    now = now or datetime.now(UTC)
+    today = today or now.astimezone(JST).date()
     since = period_start(today, months)
-    actuals = _fetch_unordered_actuals(db, tenant_id)
-    order_rows = _fetch_orders(db, tenant_id)
-    orders = [_order_info(row) for row in order_rows]
-    progress = _fetch_progress(db, tenant_id)
-    sequence = _process_sequence(db, tenant_id)
-    groups = group_unordered(
-        actuals,
-        orders,
-        progress,
-        fetch_stocked_product_ids(db, tenant_id),
-        since=since,
-        process_sequence=sequence,
-    )
+    state = load_state(db, tenant_id)
+    groups = state.groups(since)
+    computed_at = _parse_timestamp(state.computed_at)
+    recent = _fetch_recent_assignments(db, tenant_id, computed_at, now)
+    assigned_keys = _fetch_assigned_keys(db, tenant_id) if recent else set()
+    assignment_rows = [
+        (row, status_)
+        for row in recent
+        if (status_ := assignment_status(row, computed_at, assigned_keys)) is not None
+    ]
 
     customer_labels = {
         int(c["id"]): c.get("alias") or c["name"]
@@ -221,15 +442,17 @@ def get_unordered(
         if any(g.destination == "register" for g in groups)
         else {}
     )
-    order_numbers = {int(r["id"]): r.get("order_number") for r in order_rows}
-    order_by_id = {o.id: o for o in orders}
+    order_numbers = {int(r["id"]): r.get("order_number") for r in state.order_rows}
+    order_by_id = state.order_by_id
     # 受注ごとの工程（工程ルートの順）。同じ工程名の行は最小の sequence_order の行だけ（割り付けが計上する行）
     progress_by_order: dict[int, dict[str, OrderProcessProgress]] = {}
-    for p in sorted(progress, key=lambda p: (p.order_id, p.sequence_order)):
+    for p in sorted(state.progress, key=lambda p: (p.order_id, p.sequence_order)):
         progress_by_order.setdefault(p.order_id, {}).setdefault(p.process_name, p)
 
-    def candidate(order_id: int) -> dict[str, Any]:
-        order = order_by_id[order_id]
+    def customer_label(customer_id: int | None) -> str | None:
+        return customer_labels.get(customer_id) if customer_id is not None else None
+
+    def candidate(order: OrderInfo) -> dict[str, Any]:
         product = products.get(order.product_id) or {}
         return {
             "id": order.id,
@@ -237,9 +460,7 @@ def get_unordered(
             "product_name": product.get("name"),
             "product_code": product.get("code"),
             "customer_id": order.customer_id,
-            "customer_name": customer_labels.get(order.customer_id)
-            if order.customer_id is not None
-            else None,
+            "customer_name": customer_label(order.customer_id),
             "order_date": _iso(order.order_date),
             "desired_deadline": _iso(order.desired_deadline),
             "quantity": order.quantity,
@@ -260,9 +481,7 @@ def get_unordered(
             "product_name": product.get("name"),
             "product_code": product.get("code"),
             "customer_id": g.customer_id,
-            "customer_name": customer_labels.get(g.customer_id)
-            if g.customer_id is not None
-            else None,
+            "customer_name": customer_label(g.customer_id),
             "destination": g.destination,
             "row_count": g.row_count,
             "qty": g.qty,
@@ -278,7 +497,7 @@ def get_unordered(
             "open_order_quantity": g.open_order_quantity,
             "last_shipped_on": _iso(g.last_shipped_on),
             "candidate_orders": [
-                candidate(order_id)
+                candidate(order_by_id[order_id])
                 for order_id in g.candidate_order_ids
                 if order_id in order_by_id
             ]
@@ -292,8 +511,218 @@ def get_unordered(
             else [],
         }
 
+    def assignment(row: dict[str, Any], status_: str) -> dict[str, Any]:
+        order = order_by_id.get(int(row["order_id"]))
+        product = (products.get(order.product_id) if order else None) or {}
+        customer_id = row.get("customer_id")
+        processes = cast(list[dict[str, Any]], row.get("processes") or [])
+        return {
+            "id": row["id"],
+            "order_id": int(row["order_id"]),
+            "order": candidate(order) if order else None,
+            "product_id": order.product_id if order else None,
+            "product_name": product.get("name"),
+            "product_code": product.get("code"),
+            "customer_id": customer_id,
+            "customer_name": customer_label(customer_id),
+            "destination": row["destination"],
+            "product_raws": row.get("product_raws") or [],
+            "customer_raws": row.get("customer_raws") or [],
+            "first_work_date": row.get("first_work_date"),
+            "last_work_date": row.get("last_work_date"),
+            "row_count": int(row.get("row_count") or 0),
+            "processes": [
+                {
+                    "process_name": p["process_name"],
+                    "qty": int(p["qty"]),
+                    "previous_qty": int(p.get("previous_qty") or 0),
+                }
+                for p in processes
+            ],
+            "qty": max((int(p["qty"]) for p in processes), default=0),
+            "status": status_,
+            "created_at": row["created_at"],
+            "canceled_at": row.get("canceled_at"),
+            "retarget_orders": [candidate(o) for o in retarget_orders(state, row)]
+            if status_ != "cancel_pending"
+            else [],
+        }
+
     return {
-        "computed_at": fetch_last_computed_at(db, tenant_id),
+        "computed_at": state.computed_at,
         "since": since,
         "items": [item(g) for g in groups],
+        "assignments": [assignment(row, s) for row, s in assignment_rows],
     }
+
+
+class UnorderedAssignmentError(Exception):
+    """③からの引き当てができない。`status_code` は API で返す HTTP ステータス。"""
+
+    def __init__(self, status_code: int, message: str):
+        super().__init__(message)
+        self.status_code = status_code
+        self.message = message
+
+
+# 画面が古い（引き当て済み・行き先が変わった・受注の残りが無くなった）ときの文言
+STALE_MESSAGE = "この実績はもう引き当てられません。画面を更新してください"
+
+
+def _rpc_add(
+    db: Client,
+    tenant_id: str,
+    *,
+    order_id: int,
+    customer_id: int | None,
+    destination: str,
+    quantities: list[tuple[str, int]],
+    product_raws: list[str],
+    customer_raws: list[str],
+    first_work_date: date | str | None,
+    last_work_date: date | str | None,
+    row_count: int,
+    replaces: str | None = None,
+) -> dict[str, Any]:
+    def iso(value: date | str | None) -> str | None:
+        return value.isoformat() if isinstance(value, date) else value
+
+    result = db.rpc(
+        "add_daily_report_unordered_assignment",
+        {
+            "p_tenant_id": tenant_id,
+            "p_order_id": order_id,
+            "p_customer_id": customer_id,
+            "p_destination": destination,
+            "p_processes": [{"process_name": n, "qty": q} for n, q in quantities],
+            "p_product_raws": product_raws,
+            "p_customer_raws": customer_raws,
+            "p_first_work_date": iso(first_work_date),
+            "p_last_work_date": iso(last_work_date),
+            "p_row_count": row_count,
+            "p_replaces": replaces,
+        },
+    ).execute()
+    data = result.data
+    row = data[0] if isinstance(data, list) else data
+    return cast(dict[str, Any], row)
+
+
+def _result(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "order_id": int(row["order_id"]),
+        "processes": [
+            {
+                "process_name": p["process_name"],
+                "qty": int(p["qty"]),
+                "previous_qty": int(p.get("previous_qty") or 0),
+            }
+            for p in cast(list[dict[str, Any]], row.get("processes") or [])
+        ],
+    }
+
+
+def add_assignment(
+    db: Client,
+    tenant_id: str,
+    *,
+    order_id: int,
+    product_id: int,
+    customer_id: int | None,
+    destination: str,
+) -> dict[str, Any]:
+    """③の行（製品, 日報の顧客先, 行き先）の実績を受注に引き当てる。工程ごとの数は min(実績の数, 受注の残り)。"""
+    state = load_state(db, tenant_id)
+    group = next(
+        (
+            g
+            for g in state.groups()
+            if g.product_id == product_id
+            and g.customer_id == customer_id
+            and g.destination == destination
+        ),
+        None,
+    )
+    if group is None or destination not in ALLOCATE_DESTINATIONS:
+        raise UnorderedAssignmentError(409, STALE_MESSAGE)
+    order = state.order_by_id.get(order_id)
+    if order is None or order_id not in group.candidate_order_ids:
+        raise UnorderedAssignmentError(409, STALE_MESSAGE)
+    quantities = assignable_quantities(
+        {p.process_name: p.qty for p in group.processes}, order, state.progress
+    )
+    if not quantities:
+        raise UnorderedAssignmentError(409, STALE_MESSAGE)
+    row = _rpc_add(
+        db,
+        tenant_id,
+        order_id=order_id,
+        customer_id=customer_id,
+        destination=destination,
+        quantities=quantities,
+        product_raws=group.product_raws,
+        customer_raws=group.customer_raws,
+        first_work_date=group.first_work_date,
+        last_work_date=group.last_work_date,
+        row_count=group.row_count,
+    )
+    return _result(row)
+
+
+def _fetch_assignment(db: Client, tenant_id: str, assignment_id: str) -> dict[str, Any]:
+    result = (
+        db.table(SupabaseTableName.DAILY_REPORT_UNORDERED_ASSIGNMENTS.value)
+        .select(_UNORDERED_ASSIGNMENT_COLUMNS)
+        .eq("tenant_id", tenant_id)
+        .eq("id", assignment_id)
+        .limit(1)
+        .execute()
+    )
+    rows = cast(list[dict[str, Any]], result.data or [])
+    if not rows:
+        raise UnorderedAssignmentError(404, "引き当てが見つかりません")
+    return rows[0]
+
+
+def retarget_assignment(
+    db: Client, tenant_id: str, assignment_id: str, order_id: int
+) -> dict[str, Any]:
+    """③からの引き当ての引き当て先を変える（取り消して別の受注に引き当てる）。工程ごとの数は min(引き当てた数, 受注の残り)。"""
+    row = _fetch_assignment(db, tenant_id, assignment_id)
+    if row.get("canceled_at"):
+        raise UnorderedAssignmentError(409, "この引き当ては取り消し済みです")
+    state = load_state(db, tenant_id)
+    order = next((o for o in retarget_orders(state, row) if o.id == order_id), None)
+    if order is None:
+        raise UnorderedAssignmentError(409, "この受注には引き当てられません")
+    quantities = assignable_quantities(_assignment_source(row), order, state.progress)
+    new_row = _rpc_add(
+        db,
+        tenant_id,
+        order_id=order_id,
+        customer_id=row.get("customer_id"),
+        # 日報の顧客先と受注の顧客が違えば別の顧客の受注への引き当て
+        destination="allocate_other"
+        if row.get("customer_id") is not None
+        and order.customer_id != row.get("customer_id")
+        else "allocate_later",
+        quantities=quantities,
+        product_raws=row.get("product_raws") or [],
+        customer_raws=row.get("customer_raws") or [],
+        first_work_date=row.get("first_work_date"),
+        last_work_date=row.get("last_work_date"),
+        row_count=int(row.get("row_count") or 0),
+        replaces=assignment_id,
+    )
+    return _result(new_row)
+
+
+def cancel_assignment(db: Client, tenant_id: str, assignment_id: str) -> dict[str, Any]:
+    """③からの引き当てを取り消す（足した分を減らす。他に変更が無ければ引き当てる前の数に戻る）。"""
+    result = db.rpc(
+        "cancel_daily_report_unordered_assignment",
+        {"p_tenant_id": tenant_id, "p_id": assignment_id},
+    ).execute()
+    data = result.data
+    return _result(cast(dict[str, Any], data[0] if isinstance(data, list) else data))

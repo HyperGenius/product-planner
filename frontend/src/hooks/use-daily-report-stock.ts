@@ -59,7 +59,7 @@ export function useDeleteStockFeedback() {
 
 /**
  * 受注に引き当てた作り置き（Issue #624）。進捗・推定への反映は次の集計の後なので、登録・取り消しの後は
- * この受注の引き当てだけを取り直す。
+ * この受注の引き当てと、反映待ちの引き当てを差し引いて出す③（`["daily-report-coverage"]` 配下、Issue #742）を取り直す。
  */
 function orderStockAssignmentsKey(orderId: number) {
   return [...DAILY_REPORT_STOCK_QUERY_KEY, "order-assignments", orderId]
@@ -83,7 +83,10 @@ export function useSaveStockAssignment(orderId: number) {
         body: JSON.stringify(data),
       }),
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: orderStockAssignmentsKey(orderId) }),
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: orderStockAssignmentsKey(orderId) }),
+        queryClient.invalidateQueries({ queryKey: DAILY_REPORT_COVERAGE_QUERY_KEY }),
+      ]),
   })
 }
 
@@ -96,6 +99,9 @@ export function useDeleteStockAssignment(orderId: number) {
         method: "DELETE",
       }),
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: orderStockAssignmentsKey(orderId) }),
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: orderStockAssignmentsKey(orderId) }),
+        queryClient.invalidateQueries({ queryKey: DAILY_REPORT_COVERAGE_QUERY_KEY }),
+      ]),
   })
 }

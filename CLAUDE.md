@@ -311,6 +311,14 @@ cd backend && ruff check . && mypy .
     行き先を足すときは作業か参考のどちらか1つに入れる。取得は `useDailyReportUnordered()`（キーは `["daily-report-coverage"]` の配下なので照合状況の無効化で一緒に取り直す）。
     予備の範囲の割合は Frontend `UNORDERED_SPARE_PERCENT` と Backend `SPARE_RATIO` を揃える。画面に「充て」を出さない（「引き当てる」。禁止語に入れた）。
     ③を描画するテストは MSW の既定ハンドラ `GET /daily-reports/unordered` に依存する
+  - **③の行から受注に引き当てる（Issue #742）**: 引き当ては受注詳細の作り置きの引き当て（#624）と同じ `daily_report_stock_assignments` に、RPC
+    `add_daily_report_unordered_assignment` で**加算**し、取り消しは `cancel_daily_report_unordered_assignment` で足した分だけ減らす（受注詳細の PUT は上書きのまま）。
+    ③からの1回の引き当ては `daily_report_unordered_assignments` に残し、取り消しても行は消さない。**引き当てる数は画面から受け取らず**サービスが③の行き先を
+    求め直して決める（Backend `assignable_quantities()` と Frontend `planAssignment()` は同じ min(実績, 受注の残り)。片方を変えたら揃える）。
+    `GET /daily-reports/unordered` は行き先を決める前に**反映待ちの引き当て**（`updated_at` > 最終計算、増えた数＝引き当て − 引き当て元の合計）を
+    `apply_pending_assignments()` で未割当の実績から引くので、割り付けの作り置きの引き当ての充当順（加工日・明細の新しい順）を変えたらここも合わせる。
+    受注詳細の引き当ての登録・取り消しも `["daily-report-coverage"]` を無効化する。詳細は
+    [docs/features/daily-report-hub.md](docs/features/daily-report-hub.md#の行から受注に引き当てるissue-742epic-739)
   - 行ごとに発火するクエリ（製品の類似候補）は、ミューテーション後にまとめて無効化するクエリキー（`["daily-report-names"]`）の
     **配下に置かない**。配下に置くと登録1回ごとに行数分の pg_trgm 検索が再実行される（PR #498 Copilotレビュー）
 - **日報の実績の割り付けと進捗（Issue #490）**: 計算は純粋関数 `daily_report_allocator.allocate_actuals()`、DB 入出力は
