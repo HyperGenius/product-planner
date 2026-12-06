@@ -19,12 +19,14 @@ import { productLabel } from "@/lib/daily-report-coverage-utils"
 import {
   candidateOrderLabel,
   countByDestination,
+  newOrderHrefForUnorderedGroup,
   unorderedMeta,
   unorderedSituation,
   workDateRange,
 } from "@/lib/daily-report-unordered-utils"
 import {
   assignmentErrorMessage,
+  findCreatedOrderGroup,
   sourceFromAssignment,
   sourceFromGroup,
 } from "@/lib/unordered-assignment-utils"
@@ -54,9 +56,12 @@ const CANDIDATE_LINK_LIMIT = 5
 
 type DestinationFilter = "all" | UnorderedDestination
 
-/** 開いている引き当てのダイアログ。③の行から引き当てる・引き当てた実績の引き当て先を変える */
+/**
+ * 開いている引き当てのダイアログ。③の行から引き当てる・引き当てた実績の引き当て先を変える。
+ * `orders` は引き当てる受注を絞るとき（③から作った受注だけを確かめる。Issue #743）
+ */
 type AssignDialogState =
-  | { kind: "assign"; group: UnorderedGroup }
+  | { kind: "assign"; group: UnorderedGroup; orders?: UnorderedCandidateOrder[] }
   | { kind: "retarget"; assignment: UnorderedAssignment }
 
 /** 引き当てた実績の欄の見出し。確かめた結果（#745）もここに並べる */
@@ -66,12 +71,18 @@ export const UNORDERED_ASSIGNED_LABEL = "引き当てた・確かめた実績"
  * ③「受注の無い製造を確かめる」の一覧（Issue #741、Epic #739）。
  * 1行は (製品, 日報の顧客先, 行き先) のまとまりで、絞り込みは「やること」（行き先）。絞り込みの件数の合計は「すべて」と一致し、
  * 0件の絞り込みは出さない。確かめなくてよい実績（参考の行き先）は一覧の下に畳んで置き、件数に数えない。
- * 期間を変えたら絞り込み・表示件数を戻したいので、呼び出し側で期間を `key` に入れる
+ * 期間を変えたら絞り込み・表示件数を戻したいので、呼び出し側で期間を `key` に入れる。
+ *
+ * 「受注を起票する」の行から作った受注（`createdOrderId`、Issue #743）は、その受注に引き当てられる行があれば
+ * 「#ID に引き当てますか？」を開く（承認前の受注は引き当てられないので開かない）。呼び出し側は取り直しが終わってから渡し、
+ * 一度見たら `onCreatedOrderSeen` で消す（期間を変えて一覧を作り直したときに開き直さない）
  */
 export function UnorderedGroupList({
   groups,
   references,
   assignments = [],
+  createdOrderId = null,
+  onCreatedOrderSeen,
 }: {
   /** ③の作業（`classifyDailyReportWorklist()` の `unordered`） */
   groups: UnorderedGroup[]
@@ -79,12 +90,26 @@ export function UnorderedGroupList({
   references: UnorderedGroup[]
   /** ③から引き当てた実績（`GET /daily-reports/unordered` の `assignments`、Issue #742） */
   assignments?: UnorderedAssignment[]
+  /** 「受注を起票する」の行から作った受注（Issue #743） */
+  createdOrderId?: number | null
+  onCreatedOrderSeen?: () => void
 }) {
   const [filter, setFilter] = React.useState<DestinationFilter>("all")
   const [visible, setVisible] = React.useState(PAGE_SIZE)
-  const { data: member } = useCurrentMember()
+  const { data: member, isLoading: isMemberLoading } = useCurrentMember()
   const canEdit = member != null && DAILY_REPORT_NAME_EDITOR_ROLES.includes(member.role)
   const [dialog, setDialog] = React.useState<AssignDialogState | null>(null)
+
+  // 作った受注への引き当てを確かめる（ロールを読み終えてから1回だけ）
+  const [seenCreatedOrderId, setSeenCreatedOrderId] = React.useState<number | null>(null)
+  if (createdOrderId !== null && !isMemberLoading && createdOrderId !== seenCreatedOrderId) {
+    setSeenCreatedOrderId(createdOrderId)
+    const target = canEdit ? findCreatedOrderGroup(groups, createdOrderId) : null
+    if (target) setDialog({ kind: "assign", group: target.group, orders: [target.order] })
+  }
+  React.useEffect(() => {
+    if (seenCreatedOrderId !== null) onCreatedOrderSeen?.()
+  }, [seenCreatedOrderId, onCreatedOrderSeen])
   const add = useAddUnorderedAssignment()
   const retarget = useRetargetUnorderedAssignment()
   const cancel = useCancelUnorderedAssignment()
@@ -217,7 +242,7 @@ export function UnorderedGroupList({
             }
             orders={
               dialog.kind === "assign"
-                ? dialog.group.candidate_orders
+                ? (dialog.orders ?? dialog.group.candidate_orders)
                 : dialog.assignment.retarget_orders
             }
             isPending={add.isPending || retarget.isPending}
@@ -251,6 +276,7 @@ export function UnorderedGroupRow({
         <DestinationLinks group={group} />
         <p className="text-xs text-muted-foreground">{unorderedMeta(group)}</p>
         {onAssign && <AssignButton group={group} onClick={onAssign} />}
+        <RegisterActions group={group} />
       </div>
       <RowQuantity group={group} />
     </li>
@@ -298,6 +324,27 @@ function AssignButton({ group, onClick }: { group: UnorderedGroup; onClick: () =
           ? `${candidateOrderLabel(orders[0])} に引き当てる`
           : "引き当てる受注を選ぶ"}
       </Button>
+    </div>
+  )
+}
+
+/**
+ * 起票の行の操作（Issue #743）。製品・日報の顧客先・行の数量を入れて受注の作成を開き、作ったら③へ戻る。
+ * その製品にまだ受注になっていない内示があれば、内示の詳細を開いて内示から受注にできる（日報の顧客先と同じ顧客の内示が先）
+ */
+function RegisterActions({ group }: { group: UnorderedGroup }) {
+  if (group.destination !== "register") return null
+  const forecast = group.forecasts[0]
+  return (
+    <div className="flex flex-wrap gap-2 pt-1">
+      <Button size="sm" variant="outline" asChild>
+        <Link href={newOrderHrefForUnorderedGroup(group)}>受注を起票する</Link>
+      </Button>
+      {forecast && (
+        <Button size="sm" variant="outline" asChild>
+          <Link href={`/orders/forecasts/${forecast.forecast_id}`}>内示を受注にする</Link>
+        </Button>
+      )}
     </div>
   )
 }
@@ -426,7 +473,7 @@ function UnorderedAssignments({
 
 /**
  * 行き先に合ったリンク。引き当ての行は引き当てられる受注の詳細、承認の行は承認・起票の確認、
- * 起票の行はその製品のまだ受注になっていない内示（#732）。引き当ての操作は `AssignButton`（#742）、起票の操作は #743 で足す
+ * 起票の行はその製品のまだ受注になっていない内示（#732）。引き当ての操作は `AssignButton`（#742）、起票の操作は `RegisterActions`（#743）
  */
 function DestinationLinks({ group }: { group: UnorderedGroup }) {
   switch (group.destination) {

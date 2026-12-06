@@ -375,3 +375,63 @@ describe("引き当てた・確かめた実績 (Issue #742)", () => {
     expect(within(assigned).queryByRole("button", { name: "取り消す" })).not.toBeInTheDocument()
   })
 })
+
+describe("③から作った受注への引き当てを確かめる (Issue #743)", () => {
+  const CREATED = unorderedCandidateOrder({
+    id: 99,
+    customer_id: 10,
+    order_date: "2026-12-06",
+    quantity: 4202,
+    processes: [{ process_name: "カシメ加工", good_qty: 0, remaining: 4202 }],
+  })
+  const WITH_CREATED = { ...LATER, candidate_orders: [ORDER_2047, CREATED] }
+
+  function CreatedHarness({
+    createdOrderId,
+    onSeen,
+  }: {
+    createdOrderId: number | null
+    onSeen: () => void
+  }) {
+    const { data } = useDailyReportUnordered(3)
+    if (!data) return null
+    return (
+      <UnorderedGroupList
+        groups={data.items}
+        references={[]}
+        assignments={data.assignments}
+        createdOrderId={createdOrderId}
+        onCreatedOrderSeen={onSeen}
+      />
+    )
+  }
+
+  it("作った受注だけを確かめて引き当てる", async () => {
+    const api = mockApi({ items: [WITH_CREATED] })
+    const onSeen = vi.fn()
+    render(<CreatedHarness createdOrderId={99} onSeen={onSeen} />)
+
+    const dialog = await screen.findByRole("dialog")
+    expect(
+      within(dialog).getByRole("heading", { name: "#99 に引き当てますか？" }),
+    ).toBeInTheDocument()
+    expect(onSeen).toHaveBeenCalled()
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "引き当てる" }))
+    await waitFor(() =>
+      expect(api.posts).toEqual([
+        { order_id: 99, product_id: 1, customer_id: 10, destination: "allocate_later" },
+      ]),
+    )
+  })
+
+  it("引き当てられないロールには確認を出さない", async () => {
+    mockRole("iso_officer")
+    mockApi({ items: [WITH_CREATED] })
+    const onSeen = vi.fn()
+    render(<CreatedHarness createdOrderId={99} onSeen={onSeen} />)
+
+    await waitFor(() => expect(onSeen).toHaveBeenCalled())
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+})

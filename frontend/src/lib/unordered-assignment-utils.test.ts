@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { unorderedCandidateOrder } from "@/test-utils/daily-report"
+import { unorderedCandidateOrder, unorderedGroup } from "@/test-utils/daily-report"
 import {
+  findCreatedOrderGroup,
   isDifferentCustomer,
   orderRemaining,
   planAssignment,
@@ -99,5 +100,45 @@ describe("isDifferentCustomer", () => {
     expect(isDifferentCustomer({ customer_id: 10 }, { customer_id: 20 })).toBe(true)
     expect(isDifferentCustomer({ customer_id: 10 }, { customer_id: 10 })).toBe(false)
     expect(isDifferentCustomer({ customer_id: null }, { customer_id: 20 })).toBe(false)
+  })
+})
+
+describe("findCreatedOrderGroup（Issue #743）", () => {
+  const created = unorderedCandidateOrder({ id: 99, customer_id: 10 })
+  const other = unorderedCandidateOrder({ id: 77, customer_id: 20 })
+
+  it("作った受注に引き当てられる行を返す。後の受注・同じ顧客先の行が先", () => {
+    const groups = [
+      unorderedGroup({
+        product_id: 1,
+        destination: "allocate_other",
+        customer_id: 20,
+        candidate_orders: [created],
+      }),
+      unorderedGroup({
+        product_id: 1,
+        destination: "allocate_later",
+        customer_id: null,
+        candidate_orders: [created],
+      }),
+      unorderedGroup({
+        product_id: 1,
+        destination: "allocate_later",
+        customer_id: 10,
+        candidate_orders: [other, created],
+      }),
+    ]
+    const found = findCreatedOrderGroup(groups, 99)
+    expect(found?.group).toBe(groups[2])
+    expect(found?.order).toBe(created)
+  })
+
+  it("引き当てられる受注に入っていなければ null（承認前の受注・起票の行のまま）", () => {
+    const groups = [
+      unorderedGroup({ destination: "allocate_later", candidate_orders: [other] }),
+      unorderedGroup({ destination: "approve" }),
+      unorderedGroup({ destination: "register" }),
+    ]
+    expect(findCreatedOrderGroup(groups, 99)).toBeNull()
   })
 })

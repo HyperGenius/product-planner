@@ -265,6 +265,32 @@ describe("NewOrderPage クエリの初期値と戻り先", () => {
     await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/orders/forecasts"))
   })
 
+  it("日報の実績の③から開いたときは、作った受注の ID を付けて③へ戻る（Issue #743）", async () => {
+    searchParams = new URLSearchParams({
+      customer_id: "1",
+      product_id: "1",
+      quantity: "610",
+      return_to: "/master/daily-reports/unordered",
+    })
+    const captured = captureDraftPost()
+    const user = userEvent.setup()
+    render(<NewOrderPage />)
+
+    expect(screen.getByLabelText("数量 *")).toHaveValue(610)
+    expect(screen.getByRole("link", { name: "③ 受注の無い製造を確かめる" })).toHaveAttribute(
+      "href",
+      "/master/daily-reports/unordered",
+    )
+    await screen.findByText("P-001 - テスト製品A")
+    await user.click(screen.getByRole("button", { name: /シミュレーション実行/ }))
+    await user.click(await screen.findByRole("button", { name: /下書きで保存する/ }))
+
+    await vi.waitFor(() =>
+      expect(push).toHaveBeenCalledWith("/master/daily-reports/unordered?created_order=99"),
+    )
+    expect(captured.body).toMatchObject({ product_id: 1, customer_id: 1, quantity: 610 })
+  })
+
   it("修理等のフォームには初期値を渡さない", async () => {
     searchParams = new URLSearchParams({ customer_id: "1", quantity: "120" })
     const user = userEvent.setup()

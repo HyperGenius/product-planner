@@ -319,6 +319,11 @@ cd backend && ruff check . && mypy .
     `apply_pending_assignments()` で未割当の実績から引くので、割り付けの作り置きの引き当ての充当順（加工日・明細の新しい順）を変えたらここも合わせる。
     受注詳細の引き当ての登録・取り消しも `["daily-report-coverage"]` を無効化する。詳細は
     [docs/features/daily-report-hub.md](docs/features/daily-report-hub.md#の行から受注に引き当てるissue-742epic-739)
+  - **③の行から受注を起票する（Issue #743）**: `/orders/new` は作った受注を受け取る戻り先（`order-prefill-utils.ts` の `RETURN_PATHS_WITH_CREATED_ORDER`、今は③だけ）へ
+    `newOrderReturnHref()` で `?created_order=<ID>` を付けて戻り、③は `parseCreatedOrderId()` で検証してクエリを `router.replace()` で外す。③は**取り直しが終わるまで（`isFetching`）
+    一覧に渡さない**（古い結果では起票の行のままで見つからない）。**進捗の行（`order_process_progress`）は cron の再計算が作るので、再計算の前に確定した受注は
+    そのままでは引き当ての候補にならない**。`load_state()` の `fill_uncomputed_progress()` が進捗の行が1つも無い確定済み・生産中の受注に日報で追う工程を良品数0で足す
+    （反映待ちの引き当てを引く前に足す）。割り付けが進捗の行を作る工程（日報で追わない工程の扱い・同じ工程名の行）を変えたらここも合わせる
   - 行ごとに発火するクエリ（製品の類似候補）は、ミューテーション後にまとめて無効化するクエリキー（`["daily-report-names"]`）の
     **配下に置かない**。配下に置くと登録1回ごとに行数分の pg_trgm 検索が再実行される（PR #498 Copilotレビュー）
 - **日報の実績の割り付けと進捗（Issue #490）**: 計算は純粋関数 `daily_report_allocator.allocate_actuals()`、DB 入出力は

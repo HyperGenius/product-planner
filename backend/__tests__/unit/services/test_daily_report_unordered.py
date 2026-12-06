@@ -7,10 +7,12 @@ from app.services.daily_report_unordered import (
     OrderInfo,
     OrderProcessProgress,
     PendingAssignment,
+    RoutingProcess,
     UnorderedActual,
     apply_pending_assignments,
     assignable_quantities,
     decide_destinations,
+    fill_uncomputed_progress,
     group_unordered,
 )
 
@@ -462,3 +464,50 @@ class TestAssignableQuantities:
             _progress(1, 0, "仕上げ", sequence_order=2),
         ]
         assert assignable_quantities({"カシメ": 50}, order, progress) == []
+
+
+class TestFillUncomputedProgress:
+    """割り付けの再計算の前に確定した受注を引き当ての候補にする (Issue #743)。"""
+
+    ROUTINGS = [
+        RoutingProcess(product_id=PRODUCT, process_name="カシメ", sequence_order=2),
+        RoutingProcess(product_id=PRODUCT, process_name="プレス", sequence_order=1),
+        # 同じ工程名は sequence_order の最小の行だけ
+        RoutingProcess(product_id=PRODUCT, process_name="プレス", sequence_order=3),
+        RoutingProcess(product_id=PRODUCT, process_name="検査", sequence_order=4),
+        RoutingProcess(product_id=200, process_name="切断", sequence_order=1),
+    ]
+
+    def test_adds_tracked_processes_to_open_orders_without_progress(self):
+        orders = [
+            # 進捗の行が1つも無い確定済みの受注 → 日報で追う工程を良品数0で足す
+            _order(1, quantity=500),
+            # 進捗の行がある受注には足さない（日報で追わない工程が抜けているのは意図どおり）
+            _order(2, status="in_progress"),
+            # 承認前・出荷済みの受注は割り付けの候補でないので足さない
+            _order(3, status="draft"),
+            _order(4, status="shipped"),
+        ]
+        filled = fill_uncomputed_progress(
+            orders,
+            [_progress(2, 30)],
+            self.ROUTINGS,
+            untracked_process_names=frozenset({"検査"}),
+        )
+        assert filled == [
+            _progress(2, 30),
+            _progress(1, 0, "プレス", sequence_order=1),
+            _progress(1, 0, "カシメ", sequence_order=2),
+        ]
+
+    def test_new_order_becomes_allocate_later_candidate(self):
+        """③から今日起票した受注は、それより前の加工の行き先を「後の受注に引き当てる」にする。"""
+        row = _row(1, "no_candidate_order", date(2026, 10, 1), qty=70)
+        orders = [_order(1, order_date=date(2026, 10, 21))]
+        assert _destination(row, orders) == ("register", [])
+
+        progress = fill_uncomputed_progress(orders, [], self.ROUTINGS)
+        assert _destination(row, orders, progress) == ("allocate_later", [1])
+        assert assignable_quantities({"プレス": 70}, orders[0], progress) == [
+            ("プレス", 70)
+        ]

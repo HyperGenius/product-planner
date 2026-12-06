@@ -26,9 +26,11 @@ import DailyReportStockPage from "./stock/page"
 import DailyReportUnorderedPage from "./unordered/page"
 
 const replace = vi.fn()
+// ③へ受注の作成から戻ったときのクエリ（Issue #743）
+let searchParams = new URLSearchParams()
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace, prefetch: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => searchParams,
   usePathname: () => "/master/daily-reports",
 }))
 
@@ -222,6 +224,7 @@ const getPageHeading = () => screen.getByRole("heading", { level: 1 })
 
 beforeEach(() => {
   replace.mockReset()
+  searchParams = new URLSearchParams()
   window.location.hash = ""
   server.use(
     http.get(`${API_BASE}/daily-reports/stock-estimates`, () =>
@@ -601,6 +604,103 @@ describe("日報の実績の各ページ（Issue #707）", () => {
       "/orders/forecasts/42",
     )
     expect(document.body.textContent).not.toMatch(DAILY_REPORT_FORBIDDEN_UI_TEXT)
+  })
+
+  it("③: 受注を起票する行から、製品・顧客・数量を入れて受注の作成を開く。内示があれば内示の詳細を開ける（#743）", async () => {
+    mockSources({
+      unordered: unorderedResponse([
+        unorderedGroup({
+          product_id: 3,
+          customer_id: 10,
+          destination: "register",
+          qty: 610,
+          forecasts: [
+            {
+              forecast_id: 41,
+              customer_id: 10,
+              customer_name: "顧客A社",
+              period_start: "2026-12-01",
+              period_end: "2026-12-01",
+              quantity: 300,
+              ordered_quantity: 0,
+              order_state: "none",
+            },
+          ],
+        }),
+        unorderedGroup({ product_id: 4, customer_id: null, destination: "register", qty: 5 }),
+      ]),
+    })
+    render(<DailyReportUnorderedPage />)
+
+    const [withForecast, withoutCustomer] = await screen.findAllByTestId("unordered-row")
+    const href = within(withForecast)
+      .getByRole("link", { name: "受注を起票する" })
+      .getAttribute("href")
+    const query = new URL(href ?? "", "http://localhost").searchParams
+    expect(Object.fromEntries(query)).toEqual({
+      product_id: "3",
+      customer_id: "10",
+      quantity: "610",
+      return_to: "/master/daily-reports/unordered",
+    })
+    expect(within(withForecast).getByRole("link", { name: "内示を受注にする" })).toHaveAttribute(
+      "href",
+      "/orders/forecasts/41",
+    )
+    // 日報の顧客先が照合できていなければ顧客を入れない。内示が無ければ内示の操作を出さない
+    const plain = within(withoutCustomer).getByRole("link", { name: "受注を起票する" })
+    expect(
+      new URL(plain.getAttribute("href") ?? "", "http://localhost").searchParams.has("customer_id"),
+    ).toBe(false)
+    expect(within(withoutCustomer).queryByRole("link", { name: "内示を受注にする" })).toBeNull()
+  })
+
+  it("③: 作った受注を受け取ると、その受注への引き当ての確認を開き、クエリを外す（#743）", async () => {
+    searchParams = new URLSearchParams({ created_order: "99" })
+    mockSources({
+      unordered: unorderedResponse([
+        unorderedGroup({
+          product_id: 3,
+          customer_id: 10,
+          destination: "allocate_later",
+          qty: 610,
+          candidate_orders: [
+            unorderedCandidateOrder({ id: 50, desired_deadline: "2026-12-01" }),
+            unorderedCandidateOrder({ id: 99, order_date: "2026-12-06" }),
+          ],
+        }),
+      ]),
+    })
+    render(<DailyReportUnorderedPage />)
+
+    const dialog = await screen.findByRole("dialog")
+    // 引き当てられる受注が他にあっても、作った受注だけを確かめる
+    expect(
+      within(dialog).getByRole("heading", { name: "#99 に引き当てますか？" }),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByRole("table", { name: "引き当てる受注" })).toBeNull()
+    expect(replace).toHaveBeenCalledWith("/master/daily-reports/unordered")
+
+    // やめたら開き直さない
+    await userEvent.click(within(dialog).getByRole("button", { name: "やめる" }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
+  it("③: 作った受注が承認前なら引き当ての確認を開かない（#743）", async () => {
+    searchParams = new URLSearchParams({ created_order: "99" })
+    mockSources({
+      unordered: unorderedResponse([
+        unorderedGroup({ product_id: 3, destination: "approve", qty: 610 }),
+      ]),
+    })
+    render(<DailyReportUnorderedPage />)
+
+    expect(await screen.findByTestId("unordered-row")).toHaveTextContent("承認する")
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/master/daily-reports/unordered"))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.queryByRole("dialog")).toBeNull()
   })
 
   it("③: 作業が無ければその旨を出し、確かめなくてよい実績は畳んだまま残す", async () => {
