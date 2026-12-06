@@ -1,5 +1,5 @@
 # routers/daily_reports/progress.py
-"""日報の実績による受注の進捗・未割当の実績・照合状況の参照 (Issue #490 / #542)。
+"""日報の実績による受注の進捗・未割当の実績・照合状況・③の行き先の参照 (Issue #490 / #542 / #740)。
 
 割り付け・進捗の計算は cron（`GET /api/cron/compute-daily-report-progress`）が
 テナント単位で全量を再計算して保存する（`services/daily_report_allocation_service.py`）。
@@ -18,6 +18,7 @@ from app.models.daily_report_progress import (
     UnallocatedActualResponse,
     UnallocatedReason,
 )
+from app.models.daily_report_unordered import DailyReportUnorderedResponse
 from app.services.daily_report_allocation_service import (
     fetch_last_computed_at,
     fetch_order_progress,
@@ -25,6 +26,7 @@ from app.services.daily_report_allocation_service import (
 )
 from app.services.daily_report_coverage import period_start
 from app.services.daily_report_coverage_service import get_coverage
+from app.services.daily_report_unordered_service import get_unordered
 from app.utils.calendar import JST
 from supabase import Client  # type: ignore
 
@@ -95,3 +97,19 @@ def get_daily_report_coverage(
     `months` は直近何か月（今月を含む、JST）の加工日で絞り込むか。省略時はすべての期間。
     """
     return get_coverage(client, tenant_id, months)
+
+
+@daily_report_progress_router.get(
+    "/unordered", response_model=DailyReportUnorderedResponse
+)
+def get_daily_report_unordered(
+    months: int | None = Query(default=None, ge=1, le=_MAX_MONTHS),
+    tenant_id: str = Depends(get_current_tenant_id),
+    client: Client = Depends(get_supabase_client),
+):
+    """③「受注の無い製造を確かめる」の、(製品, 日報の顧客先, 行き先) ごとのまとまり（Issue #740）。
+
+    未割当の実績の行ごとに次にやること（行き先）を決めてまとめる。数量の多い順。
+    `months` は直近何か月（今月を含む、JST）の加工日で絞り込むか。省略時はすべての期間。
+    """
+    return get_unordered(client, tenant_id, months)

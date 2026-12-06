@@ -300,6 +300,12 @@ cd backend && ruff check . && mypy .
     （工程ルートのフックは製品の画面と共有なので②側で呼ぶ）。日報の表記の結び付け先は**この製品の工程ルートの工程だけ**（工程マスタが正。
     `ProcessPicker` の `options` に `routingProcessOptions()` を渡す。#716）。表は Tailwind の `grid-cols-subgrid` で1工程に複数の書き方を列に揃えている。`ProductRoutingsDialog` は `initialProcessName`・`onSaved` を受け取る。比較のページの
     テストは `next/navigation` のモックに `useParams` が要る。詳細は [docs/features/daily-report-hub.md](docs/features/daily-report-hub.md#-製品の工程を日報に合わせるissue-708)
+  - **③の行き先（Issue #740、Epic #739）**: `GET /daily-reports/unordered` は未割当の実績の**行ごとに**行き先（次にやること）を1つ決め、
+    (製品, 日報の顧客先, 行き先) でまとめる（純粋関数 `daily_report_unordered.py`、DB は `daily_report_unordered_service.py`。保存しない・割り付けの規則は変えない）。
+    同じ製品×顧客先でも工程ごとに受注の残りが違えば行き先が分かれる。行の数量は工程の**最大**（合計にしない）。行き先は**すべての期間の実績で決めてから期間で絞る**
+    （予備の範囲の「超えた分」が期間で変わらないように）。「同じ顧客」は割り付けと同じく顧客先が NULL の実績ではどの受注も同じ顧客とみなす。
+    受注の工程の残りは `order_process_progress` の行がある工程だけ（同じ工程名は `sequence_order` の最小の行）。行き先の表は
+    [docs/features/daily-report-hub.md](docs/features/daily-report-hub.md#の行き先issue-740epic-739)
   - 行ごとに発火するクエリ（製品の類似候補）は、ミューテーション後にまとめて無効化するクエリキー（`["daily-report-names"]`）の
     **配下に置かない**。配下に置くと登録1回ごとに行数分の pg_trgm 検索が再実行される（PR #498 Copilotレビュー）
 - **日報の実績の割り付けと進捗（Issue #490）**: 計算は純粋関数 `daily_report_allocator.allocate_actuals()`、DB 入出力は
