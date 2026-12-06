@@ -215,13 +215,18 @@ cd backend && ruff check . && mypy .
     （ページのテストが全一覧の本文に内部語・否定形の説明が無いことを検査している）。2列にするかは画面の幅ではなく本文の幅で決める
     （`@container` ＋ `@[80rem]:`。`lg:` だとサイドバーを開いたタブレットで表が画面の外へはみ出す）
   - **名寄せ・受注作成との行き帰り（Issue #694）**: ハブの前提バナーは `shipmentNamesHref(kind, { fromShipping: true })`（`?from=shipping#customers`）で名寄せを開き、
-    名寄せの画面は `isFromShipping()` のときだけ戻るリンクを出して期間を「直近60日」（ハブと同じ `GET /shipments/unmatched-entries` の `since`）で開く。
+    名寄せの画面は `isFromShipping()` のときだけ期間を「直近60日」（ハブと同じ `GET /shipments/unmatched-entries` の `since`）で開く。
     `/orders/new` は `parseNewOrderPrefill()`（`lib/order-prefill-utils.ts`）で検証したクエリだけを初期値にし（1以上の整数・実在する `YYYY-MM-DD`）、作成後の戻り先は
     `NEW_ORDER_RETURN_PATHS` のキーだけを受け取る（任意の URL へ移らない。戻り先を足すときはここに足す）。③の初期値は `newOrderHrefForUnmatchedGroup()` で1つに決まる値だけ。
     **受注を変えるミューテーションを足すときは `invalidateOrdersAndShipments()`（`hooks/use-orders.ts`）で `["shipments"]` も無効化する**（突合は受注から都度求めるので、
     無効化しないと戻ったハブ・③が staleTime の間古い件数のまま）。ハブの前回からの件数の変化は sessionStorage（`useShippingCountChanges()`）で、前回の値は
     開いたときに1回だけ読む。`/orders/new`・名寄せの画面を描画するテストは `next/navigation` のモックに `useSearchParams` が要る。sessionStorage が使えないときの
     テストは `vi.spyOn(window, "sessionStorage", "get")` で投げさせる（`Storage.prototype` を差し替えると localStorage まで壊れて画面が描画されない）
+  - **弥生の取り込み・名寄せはハブの配下（Issue #737）**: `/orders/shipping/import`・`/orders/shipping/names` に置き、サイドメニューには出さない（「送品の消し込み」1項目。
+    配下のページでも選択中になる）。入口はハブの「弥生のデータ」（`ShippingDataLinks`）で、今までメニューを出していたロール（`SHIPMENT_FILE_UPLOAD_ROLES` /
+    `SHIPMENT_NAME_EDITOR_ROLES`）にだけ出す。両ページはハブへ戻るリンクを常に出し、仕組みの説明は `shipment-data-help.tsx` のヘルプに置く。URL は作業のページ
+    （`shippingPageHref()`）と分けて `SHIPMENT_IMPORT_HREF` / `SHIPMENT_NAMES_HREF`（`lib/shipment-utils.ts`）で持ち、`classifyShippingWorklist()` に入れない。
+    旧 URL は `LegacyShipmentRedirect` がクエリ・ハッシュを保って移す（ハッシュはエフェクトの中で `window.location` から読む）
 - **日報Excelのパースと明細（`daily_report_entries`、Issue #487）**: 同じブックが保存のたびに別ファイルとして届くので、
   明細は**足し込まず (テナント, シート名) 単位で最新版に丸ごと置き換える**（RPC `replace_daily_report_sheet_entries`。
   版の新旧は RPC が `daily_report_files` から引いた `file_modified_at`→`received_at` で判定）。明細を読む後続処理（名寄せ・割り付け）は

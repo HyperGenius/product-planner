@@ -207,7 +207,7 @@ describe("OrdersShippingPage の前提バナー（Issue #692 / #693）", () => {
     // 得意先が残っていれば得意先のタブを開く
     expect(within(banner).getByRole("link", { name: "名寄せする" })).toHaveAttribute(
       "href",
-      "/orders/shipment-names?from=shipping#customers",
+      "/orders/shipping/names?from=shipping#customers",
     )
     // 前提は①②③に数えない
     expect(screen.getByRole("link", { name: "③ 受注を起票する 済み" })).toBeInTheDocument()
@@ -222,7 +222,7 @@ describe("OrdersShippingPage の前提バナー（Issue #692 / #693）", () => {
     expect(banner).toHaveTextContent("弥生の商品1件がアプリに未登録です")
     expect(within(banner).getByRole("link", { name: "名寄せする" })).toHaveAttribute(
       "href",
-      "/orders/shipment-names?from=shipping#products",
+      "/orders/shipping/names?from=shipping#products",
     )
   })
 
@@ -331,5 +331,76 @@ describe("OrdersShippingPage の前回からの件数の変化（Issue #694）",
     } finally {
       storage.mockRestore()
     }
+  })
+})
+
+describe("OrdersShippingPage の弥生のデータ（Issue #737）", () => {
+  beforeEach(() => {
+    window.location.hash = ""
+    window.sessionStorage.clear()
+    mockMasters()
+    mockOrders([])
+    mockProgress([])
+  })
+
+  function getDataSection(): HTMLElement {
+    return screen.getByRole("region", { name: "弥生のデータ" })
+  }
+
+  it("取り込み（最終取り込み日時付き）・名寄せ（全期間で開く）の入口をハブの配下へ出す", async () => {
+    mockRole("order_handler")
+    server.use(
+      http.get(`${API_BASE}/shipment-files`, () =>
+        HttpResponse.json({ last_received_at: "2026-11-09T08:00:00+00:00", files: [] }),
+      ),
+    )
+    render(<OrdersShippingPage />)
+
+    const importLink = await screen.findByRole("link", { name: /^弥生の取り込み 最終 11\/9/ })
+    expect(importLink).toHaveAttribute("href", "/orders/shipping/import")
+    // 名寄せの未照合の件数は前提バナーに出すので、ここには件数を出さない
+    expect(within(getDataSection()).getByRole("link", { name: "弥生の名寄せ" })).toHaveAttribute(
+      "href",
+      "/orders/shipping/names",
+    )
+  })
+
+  it("取り込んだファイルが無ければ未取り込みと出す", async () => {
+    mockRole("president")
+    render(<OrdersShippingPage />)
+
+    expect(
+      await screen.findByRole("link", { name: "弥生の取り込み 未取り込み" }),
+    ).toBeInTheDocument()
+  })
+
+  it("最終取り込み日時を取得できなければその旨を出す", async () => {
+    mockRole("order_handler")
+    server.use(
+      http.get(`${API_BASE}/shipment-files`, () =>
+        HttpResponse.json({ detail: "error" }, { status: 500 }),
+      ),
+    )
+    render(<OrdersShippingPage />)
+
+    expect(
+      await screen.findByRole("link", { name: "弥生の取り込み 取得できませんでした" }),
+    ).toBeInTheDocument()
+  })
+
+  it("取り込み・名寄せのメニューを出していなかったロール（ISO担当）には出さず、取り込みも取得しない", async () => {
+    mockRole("iso_officer")
+    const fetchFiles = vi.fn()
+    server.use(
+      http.get(`${API_BASE}/shipment-files`, () => {
+        fetchFiles()
+        return HttpResponse.json({ last_received_at: null, files: [] })
+      }),
+    )
+    render(<OrdersShippingPage />)
+
+    await screen.findByRole("link", { name: "① 送品済みにする 済み" })
+    expect(screen.queryByRole("region", { name: "弥生のデータ" })).toBeNull()
+    expect(fetchFiles).not.toHaveBeenCalled()
   })
 })

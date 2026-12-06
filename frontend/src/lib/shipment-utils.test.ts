@@ -9,9 +9,9 @@ import {
 describe("送品の消し込み ⇄ 弥生の名寄せ（Issue #694）", () => {
   it("送品の消し込みから開く URL には from=shipping を付ける", () => {
     expect(shipmentNamesHref("customers", { fromShipping: true })).toBe(
-      "/orders/shipment-names?from=shipping#customers",
+      "/orders/shipping/names?from=shipping#customers",
     )
-    expect(shipmentNamesHref("products")).toBe("/orders/shipment-names#products")
+    expect(shipmentNamesHref("products")).toBe("/orders/shipping/names#products")
   })
 
   it("from は既知の値とだけ比べる", () => {

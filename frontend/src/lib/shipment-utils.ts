@@ -89,7 +89,13 @@ export const NAME_STATE_LABELS: Record<ShipmentNameState, string> = {
 // 送品の消し込み ⇄ 弥生の名寄せ（Issue #694）
 // ---------------------------------------------------------------------------
 
-export const SHIPMENT_NAMES_HREF = "/orders/shipment-names"
+/**
+ * 弥生の取り込み・名寄せは送品の消し込みのハブの配下に置く（Issue #737）。作業キューの件数の対象ではないので、
+ * 作業のページ（`shippingPageHref()`）とは分ける。旧 URL（`/orders/shipment-import`・`/orders/shipment-names`）は
+ * `LegacyShipmentRedirect` がここへ移す
+ */
+export const SHIPMENT_IMPORT_HREF = "/orders/shipping/import"
+export const SHIPMENT_NAMES_HREF = "/orders/shipping/names"
 
 /** 名寄せの種別のタブ（URL のハッシュ `#customers` / `#products`） */
 export type ShipmentNameKind = "customers" | "products"

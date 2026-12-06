@@ -10,10 +10,14 @@ import type { ShipmentFileList, ShipmentFileUploadResult } from "@/types/shipmen
  */
 export const SHIPMENT_FILES_QUERY_KEY = ["shipment-files"]
 
-/** 最終取り込み日時と直近のファイル */
-export function useShipmentFiles() {
+/**
+ * 最終取り込み日時と直近のファイル。送品の消し込みのハブも最終取り込み日時を出すのに使う（Issue #737）。
+ * `enabled` が false なら取得しない（取り込みの入口を出さないロール）
+ */
+export function useShipmentFiles(options?: { enabled?: boolean }) {
   return useQuery<ShipmentFileList>({
     queryKey: SHIPMENT_FILES_QUERY_KEY,
+    enabled: options?.enabled ?? true,
     queryFn: () => apiClient<ShipmentFileList>("/shipment-files"),
     staleTime: 60 * 1000,
     refetchOnWindowFocus: false,

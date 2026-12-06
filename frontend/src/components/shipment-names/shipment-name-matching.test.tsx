@@ -15,7 +15,7 @@ let searchParams = new URLSearchParams()
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
   useSearchParams: () => searchParams,
-  usePathname: () => "/orders/shipment-names",
+  usePathname: () => "/orders/shipping/names",
 }))
 
 function customerItem(overrides: Partial<ShipmentCustomerItem>): ShipmentCustomerItem {
@@ -243,7 +243,7 @@ describe("ShipmentNameMatching 送品の消し込みからの行き帰り", () =
     const user = userEvent.setup()
     render(<ShipmentNameMatching />)
 
-    expect(screen.getByRole("link", { name: "送品の消し込みに戻る" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "送品の消し込み" })).toHaveAttribute(
       "href",
       "/orders/shipping",
     )
@@ -257,7 +257,7 @@ describe("ShipmentNameMatching 送品の消し込みからの行き帰り", () =
     expect(screen.getByRole("tab", { name: "得意先（未照合 2）" })).toBeInTheDocument()
   })
 
-  it("サイドバーなど他から開くと戻るリンクを出さず、全期間を出す", async () => {
+  it("ハブの「弥生のデータ」など他から開くと全期間を出す。ハブへ戻るリンクは出す（Issue #737）", async () => {
     searchParams = new URLSearchParams({ from: "https://example.com" })
     mockRole("order_handler")
     mockRecentAndOld()
@@ -265,7 +265,10 @@ describe("ShipmentNameMatching 送品の消し込みからの行き帰り", () =
 
     expect(await screen.findByText("古い工業")).toBeInTheDocument()
     expect(screen.getByText("直近商事")).toBeInTheDocument()
-    expect(screen.queryByRole("link", { name: "送品の消し込みに戻る" })).toBeNull()
+    expect(screen.getByRole("link", { name: "送品の消し込み" })).toHaveAttribute(
+      "href",
+      "/orders/shipping",
+    )
     expect(screen.getByRole("tab", { name: "全期間" })).toHaveAttribute("aria-selected", "true")
   })
 })

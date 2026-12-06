@@ -2,6 +2,7 @@ import { test, expect, type Page, type Route } from "@playwright/test"
 
 /**
  * 送品の消し込みと弥生の名寄せ・受注作成の行き帰り（Issue #694）の見た目を撮る。
+ * 弥生の取り込み・名寄せをハブの配下へ移したこと（Issue #737）も確かめる。
  *
  * 前提:
  * - Supabase (supabase start) と frontend (npm run dev) がローカルで起動していること
@@ -283,8 +284,8 @@ test.describe("送品の消し込みと名寄せ・受注作成の行き帰り�
     await expect(countChanges(page)).toHaveCount(0)
 
     await banner.getByRole("link", { name: "名寄せする" }).click()
-    await expect(page).toHaveURL(/\/orders\/shipment-names\?from=shipping#customers$/)
-    await expect(page.getByRole("link", { name: "送品の消し込みに戻る" })).toBeVisible()
+    await expect(page).toHaveURL(/\/orders\/shipping\/names\?from=shipping#customers$/)
+    await expect(page.getByRole("main").getByRole("link", { name: "送品の消し込み", exact: true })).toBeVisible()
     // 直近60日で開き、ハブと同じ1件だけが出る（全期間の古い得意先は出さない）
     await expect(page.getByRole("tab", { name: "直近60日" })).toHaveAttribute("aria-selected", "true")
     await expect(page.getByRole("tab", { name: "得意先（未照合 1）" })).toBeVisible({ timeout: 30000 })
@@ -302,7 +303,7 @@ test.describe("送品の消し込みと名寄せ・受注作成の行き帰り�
     await page.getByRole("button", { name: /商流の推定・3行/ }).click()
     await expect(page.getByRole("tab", { name: "得意先（未照合 0）" })).toBeVisible()
 
-    await page.getByRole("link", { name: "送品の消し込みに戻る" }).click()
+    await page.getByRole("main").getByRole("link", { name: "送品の消し込み", exact: true }).click()
     await expect(page).toHaveURL(/\/orders\/shipping$/)
     await expect(countChanges(page)).toContainText("未登録の得意先 1得意先 → 0得意先", { timeout: 30000 })
     await expect(page.getByRole("region", { name: "先に片付けること" })).toHaveCount(0)
@@ -348,8 +349,40 @@ test.describe("送品の消し込みと名寄せ・受注作成の行き帰り�
 
   test("弥生の名寄せをタブレット横向き（1180×820）で", async ({ page }) => {
     await page.setViewportSize({ width: 1180, height: 820 })
-    await open(page, "/orders/shipment-names?from=shipping#customers")
+    await open(page, "/orders/shipping/names?from=shipping#customers")
     await expect(page.getByRole("tab", { name: "得意先（未照合 1）" })).toBeVisible({ timeout: 30000 })
     await screenshot(page, "names-from-shipping-tablet")
+  })
+
+  test("ハブの「弥生のデータ」→ 取り込み・名寄せ → ハブ。サイドメニューは「送品の消し込み」1つ（Issue #737）", async ({ page }) => {
+    await open(page, "/orders/shipping")
+    const sidebar = page.locator("[data-sidebar='sidebar']")
+    await expect(sidebar.getByRole("link", { name: /送品の消し込み/ })).toBeVisible({ timeout: 30000 })
+    await expect(sidebar.getByRole("link", { name: "弥生の取り込み" })).toHaveCount(0)
+    await expect(sidebar.getByRole("link", { name: "弥生の名寄せ" })).toHaveCount(0)
+
+    const data = page.getByRole("region", { name: "弥生のデータ" })
+    await expect(data.getByRole("link", { name: /^弥生の取り込み 最終 11\/22/ })).toBeVisible({ timeout: 30000 })
+    await screenshot(page, "hub-data-links-1920")
+
+    await data.getByRole("link", { name: /^弥生の取り込み/ }).click()
+    await expect(page).toHaveURL(/\/orders\/shipping\/import$/)
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("弥生の取り込み")
+    // 配下のページでもサイドメニューの「送品の消し込み」を選択中にする
+    await expect(sidebar.getByRole("link", { name: /送品の消し込み/ })).toHaveAttribute("data-active", "true")
+    await screenshot(page, "import-under-hub-1920")
+
+    await page.getByRole("main").getByRole("link", { name: "送品の消し込み", exact: true }).click()
+    await expect(page).toHaveURL(/\/orders\/shipping$/)
+    await page.getByRole("region", { name: "弥生のデータ" }).getByRole("link", { name: "弥生の名寄せ" }).click()
+    await expect(page).toHaveURL(/\/orders\/shipping\/names$/)
+    // ハブの「弥生のデータ」からは全期間で開く
+    await expect(page.getByRole("tab", { name: "全期間" })).toHaveAttribute("aria-selected", "true", { timeout: 30000 })
+  })
+
+  test("旧 URL の名寄せはクエリ・ハッシュを保って新しい URL へ移る（Issue #737）", async ({ page }) => {
+    await open(page, "/orders/shipment-names?from=shipping#products")
+    await expect(page).toHaveURL(/\/orders\/shipping\/names\?from=shipping#products$/, { timeout: 30000 })
+    await expect(page.getByRole("tab", { name: /^商品/ })).toHaveAttribute("aria-selected", "true")
   })
 })
