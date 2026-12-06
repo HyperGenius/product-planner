@@ -25,10 +25,14 @@ DB から切り離した純粋なロジック。DB の入出力は `daily_report
 
 7 の「超えた分」は、1〜6 のどれにも当てはまらなかった `exceeds_order_qty` の実績の (製品, 顧客先, 工程) ごとの合計。
 期間の絞り込みにかかわらずすべての実績で判定してから期間で絞る（期間を変えて行き先が変わらないようにする）。
+
+反映待ちの引き当て（Issue #742）: 受注への引き当て（#624 `daily_report_stock_assignments`）は次の割り付けの再計算まで
+未割当に残る。行き先を決める前に `apply_pending_assignments()` で、反映待ちの分を割り付けと同じ順（加工日の新しい実績から）で
+未割当の実績から引き、受注の良品数に足す。同じ実績を二重に引き当てさせないため。
 """
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Literal
 
@@ -86,6 +90,8 @@ class UnorderedActual:
     reason: UnallocatedReason
     product_raw: str | None = None
     customer_raw: str | None = None
+    # 元の明細。反映待ちの引き当てを引く順（割り付けと同じ加工日・明細の新しい順）に使う
+    entry_id: int = 0
 
 
 @dataclass(frozen=True)
@@ -113,6 +119,17 @@ class OrderProcessProgress:
     process_name: str
     sequence_order: int
     good_qty: int
+
+
+@dataclass(frozen=True)
+class PendingAssignment:
+    """反映待ちの引き当て（受注, 工程）の、前回の割り付けの後に増えた数。"""
+
+    order_id: int
+    process_name: str
+    qty: int
+    # 引き当てた日。この日以前の加工日の実績だけを充てる（割り付けと同じ）
+    assigned_on: date
 
 
 @dataclass(frozen=True)
@@ -401,3 +418,90 @@ def group_unordered(
             g.destination,
         ),
     )
+
+
+def apply_pending_assignments(
+    rows: Iterable[UnorderedActual],
+    orders: Iterable[OrderInfo],
+    progress: Iterable[OrderProcessProgress],
+    pending: Iterable[PendingAssignment],
+) -> tuple[list[UnorderedActual], list[OrderProcessProgress]]:
+    """反映待ちの引き当てを、未割当の実績から引いて受注の良品数に足す (Issue #742)。
+
+    割り付けの作り置きの引き当て（`daily_report_allocator._apply_stock_assignments()`）と同じく、確定済み・生産中の受注の
+    進捗の行がある工程だけに、受注数を超えない分を、同じ製品・同じ工程の実績から加工日・明細の新しい順に充てる
+    （日報の顧客先は問わない）。0 になった実績は返さない。
+    """
+    order_by_id = {o.id: o for o in orders if o.status in OPEN_ORDER_STATUSES}
+    rows = list(rows)
+    remaining_qty = [r.qty for r in rows]
+    progress_rows = sorted(progress, key=lambda p: (p.order_id, p.sequence_order))
+    # (受注, 工程名) → 進捗の行の位置（同じ工程名は sequence_order の最小の行）
+    index: dict[tuple[int, str], int] = {}
+    for i, p in enumerate(progress_rows):
+        index.setdefault((p.order_id, _strip(p.process_name)), i)
+    good = [p.good_qty for p in progress_rows]
+
+    for assignment in sorted(
+        pending, key=lambda a: (a.assigned_on, a.order_id, a.process_name)
+    ):
+        order = order_by_id.get(assignment.order_id)
+        name = _strip(assignment.process_name)
+        position = index.get((assignment.order_id, name))
+        if order is None or position is None:
+            continue
+        remaining = min(assignment.qty, order.quantity - good[position])
+        sources = sorted(
+            (
+                i
+                for i, r in enumerate(rows)
+                if r.product_id == order.product_id
+                and _strip(r.process_name) == name
+                and r.work_date is not None
+                and r.work_date <= assignment.assigned_on
+            ),
+            key=lambda i: (rows[i].work_date, rows[i].entry_id, rows[i].id),
+            reverse=True,
+        )
+        for i in sources:
+            if remaining <= 0:
+                break
+            take = min(remaining_qty[i], remaining)
+            if take <= 0:
+                continue
+            remaining_qty[i] -= take
+            good[position] += take
+            remaining -= take
+
+    adjusted_rows = [
+        replace(r, qty=qty)
+        for r, qty in zip(rows, remaining_qty, strict=True)
+        if qty > 0
+    ]
+    adjusted_progress = [
+        replace(p, good_qty=qty) for p, qty in zip(progress_rows, good, strict=True)
+    ]
+    return adjusted_rows, adjusted_progress
+
+
+def assignable_quantities(
+    source: dict[str, int],
+    order: OrderInfo,
+    progress: Iterable[OrderProcessProgress],
+) -> list[tuple[str, int]]:
+    """③の行（工程名 → 数量）から受注に引き当てる工程と数 (Issue #742)。
+
+    工程ごとに min(実績の数, 受注のその工程の残り)。受注の進捗の行がある工程（日報で追う工程）だけを、工程ルートの順に返し、
+    0 の工程は含めない。画面の前後の数（`lib/unordered-assignment-utils.ts`）と同じ求め方。
+    """
+    rows: dict[str, OrderProcessProgress] = {}
+    for p in sorted(progress, key=lambda p: p.sequence_order):
+        if p.order_id == order.id:
+            rows.setdefault(_strip(p.process_name), p)
+    available = {_strip(name): qty for name, qty in source.items()}
+    result: list[tuple[str, int]] = []
+    for name, p in rows.items():
+        qty = min(available.get(name, 0), max(order.quantity - p.good_qty, 0))
+        if qty > 0:
+            result.append((name, qty))
+    return result

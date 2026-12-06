@@ -92,10 +92,79 @@ class UnorderedGroupResponse(BaseModel):
     forecasts: list[ProductForecastMark]
 
 
+# ③から引き当てた行き先（引き当ての行き先だけ）
+UnorderedAssignmentDestination = Literal["allocate_later", "allocate_other"]
+
+# ③からの引き当ての状態（Issue #742）
+#   pending: 引き当てた後、まだ割り付けに反映されていない / applied: 反映済み
+#   cancel_pending: 反映済みの引き当てを取り消し、まだ割り付けに反映されていない
+UnorderedAssignmentStatus = Literal["pending", "applied", "cancel_pending"]
+
+
+class UnorderedAssignmentProcess(BaseModel):
+    process_name: str
+    # 足した数
+    qty: int
+    # 足す前の (受注, 工程) の引き当ての数
+    previous_qty: int
+
+
+class UnorderedAssignmentResponse(BaseModel):
+    """③から受注に引き当てた実績（「引き当てた・確かめた実績」の1行。Issue #742）。"""
+
+    id: str
+    order_id: int
+    # 引き当て先の受注（確定済み・生産中・承認前・出荷済み・完了でなくなったら None）
+    order: UnorderedCandidateOrder | None
+    product_id: int | None
+    product_name: str | None
+    product_code: str | None
+    # 引き当てた③の行の日報の顧客先（照合できた顧客）
+    customer_id: int | None
+    customer_name: str | None
+    destination: UnorderedAssignmentDestination
+    # 引き当てたときの③の行の日報の表記・加工日の範囲・行数
+    product_raws: list[str]
+    customer_raws: list[str]
+    first_work_date: date | None
+    last_work_date: date | None
+    row_count: int
+    # 工程ごとに足した数（工程ルートの順）
+    processes: list[UnorderedAssignmentProcess]
+    # 工程のうち一番多い数
+    qty: int
+    status: UnorderedAssignmentStatus
+    created_at: datetime
+    canceled_at: datetime | None
+    # 引き当て先を変えられる受注（希望納期の早い順。取り消したものは空）
+    retarget_orders: list[UnorderedCandidateOrder]
+
+
 class DailyReportUnorderedResponse(BaseModel):
     # 割り付けの最終計算日時。一度も計算していなければ None
     computed_at: datetime | None
     # 加工日の絞り込みの開始日（直近 N か月の初日）。すべての期間なら None
     since: date | None
-    # (製品, 日報の顧客先, 行き先) ごとのまとまり（数量の多い順）
+    # (製品, 日報の顧客先, 行き先) ごとのまとまり（数量の多い順）。反映待ちの引き当ての分は差し引く
     items: list[UnorderedGroupResponse]
+    # ③からの引き当て（反映待ち・直近7日。引き当てた日時の新しい順）
+    assignments: list[UnorderedAssignmentResponse] = []
+
+
+class UnorderedAssignmentCreate(BaseModel):
+    """③の行（製品, 日報の顧客先, 行き先）から受注に引き当てる。引き当てる数はサーバーが求める。"""
+
+    order_id: int
+    product_id: int
+    customer_id: int | None = None
+    destination: UnorderedAssignmentDestination
+
+
+class UnorderedAssignmentRetarget(BaseModel):
+    order_id: int
+
+
+class UnorderedAssignmentResult(BaseModel):
+    id: str
+    order_id: int
+    processes: list[UnorderedAssignmentProcess]

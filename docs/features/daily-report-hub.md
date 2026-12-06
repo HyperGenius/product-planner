@@ -352,10 +352,75 @@ UI文言ガイドライン（[docs/ui-writing-guidelines.md](../ui-writing-guide
 | 日報を直してもらう | 日報の加工日が空欄です | － |
 
 - 一覧の下に「確かめなくてよい実績 n製品」を畳んで置き、開くと「出荷した受注の分」「作り置き（作り置きのページへのリンク）」「予備の範囲」に分けて並べる
-- 引き当て・起票・予備として残すの操作は #742 / #743 / #745 で行に足す。旧一覧の「行を開いて元の日報の行を見る」は、行き先のまとまりが理由・工程をまたぐので外した
+- 引き当ての操作は #742（下記）、起票・予備として残すの操作は #743 / #745 で行に足す。旧一覧の「行を開いて元の日報の行を見る」は、行き先のまとまりが理由・工程をまたぐので外した
   （`GET /daily-reports/unallocated-actuals` は画面から使わなくなった）
 - 文言: 「充てる」は使わず「引き当てる」（`DAILY_REPORT_FORBIDDEN_UI_TEXT` に「充て」を足した）。行き先の決め方・予備の範囲（受注数の5%、
   Frontend `UNORDERED_SPARE_PERCENT` と Backend `SPARE_RATIO` を揃える）・反映のタイミングはヘルプ（`DailyReportHelp`）に置き、行に書かない
+
+## ③の行から受注に引き当てる（Issue #742、Epic #739）
+
+「後の受注に引き当てる」「別の顧客の受注に引き当てる」の行から、日報の実績を受注に引き当てる。引き当ては受注詳細の作り置きの引き当て
+（#624 `daily_report_stock_assignments`。(受注, 工程) ごとの数）と**同じ記録**で、次の割り付けの再計算で未割当の実績から充当される
+（割り付けの規則は変えない）。
+
+### 記録と RPC
+
+- 受注詳細の登録（`PUT /daily-reports/orders/{id}/stock-assignments`）は (受注, 工程) の数を**上書き**するが、③からは**加算**し、取り消しは
+  足した分だけ**減らす**（他に変更が無ければ足す前の数に戻る）。RPC `add_daily_report_unordered_assignment`（`INSERT ... ON CONFLICT DO UPDATE` の行ロックで
+  直列化し、足す前の数 `previous_qty` を返す）・`cancel_daily_report_unordered_assignment`（0 以下になった工程は行を消す）。どちらも `SECURITY INVOKER`
+- ③からの1回の引き当て（1受注・複数工程）は `daily_report_unordered_assignments` に残す（`processes` に工程ごとの足した数と足す前の数、
+  引き当てたときの③の行の日報の表記・加工日の範囲・行数の控え）。取り消しても行は消さず `canceled_at` を残す。引き当て先の変更は
+  `p_replaces` で取り消しと引き当てを1回の RPC で行い、元の行に `replaced_by` を残す
+- 受注は ON DELETE CASCADE、日報の顧客先（`customer_id`）は ON DELETE SET NULL（控えの表記は残る）。顧客・製品の統合 RPC の付け替え対象には入れていない
+
+### API
+
+| メソッド・パス | 内容 |
+|---|---|
+| `POST /daily-reports/unordered/assignments` | ③の行（`product_id`・`customer_id`・`destination`）から `order_id` に引き当てる。201 |
+| `POST /daily-reports/unordered/assignments/{id}/retarget` | 引き当て先を `order_id` に変える |
+| `DELETE /daily-reports/unordered/assignments/{id}` | 取り消す（元に戻す）。取り消し済みは 409、無ければ 404 |
+| `GET /daily-reports/unordered` | `assignments` に③からの引き当て（反映待ち・直近7日）を足した |
+
+- **引き当てる数は画面から受け取らない**。サービス（`daily_report_unordered_service.add_assignment()`）が③の行き先を求め直し、行が無い・受注が
+  その行の候補に無い・引き当てる数が0なら 409（画面が古い）。工程ごとの数は `assignable_quantities()`＝min(③の行のその工程の数, 受注のその工程の残り)
+  で、画面の前後の数（`lib/unordered-assignment-utils.ts` の `planAssignment()`）と同じ求め方。片方を変えたらもう片方も合わせる
+- 付け替えの候補（`retarget_orders`）は同じ製品の確定済み・生産中の、今の受注でない受注のうち、引き当てた工程に残りがあるもの。日報の顧客先と
+  受注の顧客が違えば `allocate_other`、同じなら `allocate_later` で記録し直す
+- 登録できるロールは作り置きの引き当てと同じ `_ALIAS_EDITOR_ROLES`（Frontend `DAILY_REPORT_NAME_EDITOR_ROLES`）
+
+### 反映待ちの引き当て
+
+割り付けの再計算（10〜15分ごと）までは、引き当てた実績が未割当に残る。`GET /daily-reports/unordered` は行き先を決める前に
+`apply_pending_assignments()`（純粋関数）で反映待ちの分を未割当の実績から引き、受注の良品数に足す。同じ実績を二重に引き当てさせないため。
+
+- 反映待ち ＝ 引き当ての `updated_at` が割り付けの最終計算日時より後（`isAssignmentPending()` と同じ）。受注詳細・③のどちらから登録したものも含む
+- 増えた数 ＝ 引き当ての数 − 前回の割り付けで充当した数（`daily_report_stock_assignment_sources` の合計）。減らした（取り消した）分は次の集計まで③に戻らない
+- 引く順は割り付けの作り置きの引き当て（`_apply_stock_assignments()`）と同じ: 確定済み・生産中の受注の、進捗の行がある工程だけに、受注数を超えない分を、
+  同じ製品・同じ工程の実績から**加工日・明細の新しい順**（日報の顧客先は問わない）。割り付けの引き当ての順を変えたらここも合わせる
+- 0 になった実績は返さないので、すべて引き当てた行は③から消える
+
+### 「引き当てた・確かめた実績」の状態（`assignment_status()`）
+
+| 状態 | 条件 | 操作 |
+|---|---|---|
+| 反映待ち（`pending`） | 取り消していない・引き当てた日時が最終計算より後 | 取り消す・引き当て先を変える |
+| 反映済み（`applied`） | 取り消していない・最終計算より前（直近7日） | 同上 |
+| 取り消し・反映待ち（`cancel_pending`） | 反映済みのものを、最終計算の後に取り消した（実績は次の集計で③に戻る） | なし |
+
+反映前に取り消した（元に戻した）もの・付け替えた元のもの・受注詳細で (受注, 工程) ごと取り消したもの（引き当ての行がどの工程にも無い）は並べない。
+
+### 画面
+
+- 行の操作（`AssignButton`）: 受注が1件なら「#ID に引き当てる」（注文番号があれば注文番号）、複数なら「引き当てる受注を選ぶ」。引き当てられるロールにだけ出す
+- ダイアログ（`components/daily-report-unordered/unordered-assign-dialog.tsx`）は1件・複数・付け替えで共通。引き当て元（日報の表記）と引き当て先（受注）を
+  製品・顧客・日付・番号の行にそろえ（本文の幅が `@lg` 未満なら行の中で上下に）、別の顧客なら顧客の行を色とアイコンで目立たせる（文で注意しない）。
+  工程ごとの前 → 後の表と受注の選択肢は固定高（#633）。足りない工程の警告は本文のスクロールの外・ボタンの上で、受注を選び直しても動かないよう
+  受注のうち一番多い行数分の高さを空けておく。足りないときは確定ボタンを「足りないまま引き当てる」にし、既定のフォーカスを［やめる］にする（`onOpenAutoFocus`）
+- ダイアログと結果の知らせは一覧（`UnorderedGroupList`）が持つ（引き当てた行は unmount する）。確定は `mutateAsync()` の完了を待って閉じ、
+  失敗したら開いたままトーストを出す。成功のトーストの［元に戻す］は取り消しの API
+- ミューテーションは `hooks/use-unordered-assignments.ts`。`["daily-report-coverage"]`（③）と `["daily-report-stock"]`（受注詳細の引き当て）を無効化する。
+  受注詳細の引き当ての登録・取り消しも③の反映待ちに効くので `["daily-report-coverage"]` を無効化する
 
 ## テスト
 
@@ -382,4 +447,9 @@ UI文言ガイドライン（[docs/ui-writing-guidelines.md](../ui-writing-guide
   integration `test_daily_report_allocation.py` の `TestUnorderedApi`（受注日・希望納期・進捗・出荷日の列と JST の暦日）
 - ③の画面（#741）: `lib/daily-report-unordered-utils.test.ts`（行の1文）・`pages.test.tsx`（絞り込みの件数・工程を1行に・参考を畳む・リンク・禁止語）。
   MSW の既定ハンドラに `GET /daily-reports/unordered`（空）がある
+- ③の行から引き当てる（#742）: Backend `__tests__/unit/services/test_daily_report_unordered.py`（`apply_pending_assignments()` / `assignable_quantities()`）・
+  `test_daily_report_unordered_service.py`（反映待ちの差し引き・状態・引き当てる数の求め直し・付け替え）・
+  `__tests__/api/routers/daily_reports/test_daily_report_unordered_assignment_router.py`、integration `test_daily_report_unordered_assignments.py`
+  （ユーザー JWT での加算・取り消し・付け替えと③の参照のクエリ）。Frontend `lib/unordered-assignment-utils.test.ts`・
+  `components/daily-report-unordered/unordered-group-list.test.tsx`（確認・選択・警告・元に戻す・取り消す・付け替え・ロール）
 - 見た目: `e2e/daily-report-hub.spec.ts`（API は `page.route()` の固定応答。スクリーンショットは `frontend/test-results/daily-report-hub/`）
