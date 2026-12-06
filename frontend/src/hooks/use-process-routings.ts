@@ -104,7 +104,7 @@ export function useDeleteProcessRouting() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: ({ id, productId }: { id: number; productId: number }) =>
+    mutationFn: ({ id }: { id: number; productId: number }) =>
       apiClient(`/process-routings/${id}`, {
         method: "DELETE",
       }),
