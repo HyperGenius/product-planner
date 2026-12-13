@@ -228,11 +228,19 @@ export function formatDateTimeShort(datetimeIso: string | null | undefined): str
  * 「起票の確認」画面での下書きの区分。データの状態ではなく「誰の番で、次に何をするか」で分ける（Issue #654）。
  * 並び順（`INTAKE_CATEGORIES`）はカードの並びで、受注担当の作業 → 他の人の作業待ちの順
  */
-export type IntakeCategory = "rejected" | "needs_input" | "ready_to_request" | "waiting_routing"
+export type IntakeCategory =
+  | "rejected"
+  | "needs_product"
+  | "needs_customer"
+  | "needs_deadline"
+  | "ready_to_request"
+  | "waiting_routing"
 
 export const INTAKE_CATEGORIES: readonly IntakeCategory[] = [
   "rejected",
-  "needs_input",
+  "needs_product",
+  "needs_customer",
+  "needs_deadline",
   "ready_to_request",
   "waiting_routing",
 ]
@@ -258,11 +266,23 @@ export const INTAKE_CATEGORY_META: Record<IntakeCategory, IntakeCategoryMeta> = 
     hint: "理由に対応して依頼し直す",
     waiting: false,
   },
-  needs_input: {
-    label: "入力を直す",
+  needs_product: {
+    label: "製品を選ぶ",
     description:
-      "製品・数量・顧客・希望納期のどれかが決まっていません。編集で入力してください。製品マスタに無い製品は、製品マスタに登録してから選んでください。",
-    hint: "編集で入力する",
+      "製品・数量が決まっていません。編集で入力してください。製品マスタに無い製品は、製品マスタに登録してから選んでください。",
+    hint: "製品マスタから選ぶ",
+    waiting: false,
+  },
+  needs_customer: {
+    label: "顧客を選ぶ",
+    description: "顧客が決まっていません。編集で顧客マスタから選んでください。",
+    hint: "顧客マスタから選ぶ",
+    waiting: false,
+  },
+  needs_deadline: {
+    label: "納期を入力する",
+    description: "希望納期が決まっていません。編集で入力してください。",
+    hint: "希望納期を入力する",
     waiting: false,
   },
   ready_to_request: {
@@ -281,52 +301,32 @@ export const INTAKE_CATEGORY_META: Record<IntakeCategory, IntakeCategoryMeta> = 
   },
 }
 
-/** 「入力を直す」で足りない項目 */
-export type IntakeMissingField = "product" | "quantity" | "customer" | "desired_deadline"
-
-export const INTAKE_MISSING_FIELD_LABELS: Record<IntakeMissingField, string> = {
-  product: "製品",
-  quantity: "数量",
-  customer: "顧客",
-  desired_deadline: "希望納期",
-}
-
 /**
- * 下書きを承認依頼まで進めるのに足りない入力項目。修理等は製品・数量を持たないので数えない（Issue #494）。
- * 数量が無いとシミュレーションできない（`auto_simulate_intake_order()` も飛ばす）ので含める
- */
-export function getIntakeMissingFields(order: Order): IntakeMissingField[] {
-  const fields: IntakeMissingField[] = []
-  if (!isRepairOrder(order)) {
-    if (order.product_id == null) fields.push("product")
-    if (order.quantity == null) fields.push("quantity")
-  }
-  if (!order.customer_id) fields.push("customer")
-  if (!order.desired_deadline) fields.push("desired_deadline")
-  return fields
-}
-
-/**
- * 下書きの区分（Issue #654）。下書き以外は null。判定の優先順は
- * 差し戻し → 入力を直す → 工程の登録待ち → 承認依頼を送る（受注担当が自分で進められるものを先に出す）。
+ * 下書きの区分（Issue #654 / #756）。下書き以外は null。判定の優先順は
+ * 差し戻し → 製品を選ぶ → 工程の登録待ち → 顧客を選ぶ → 納期を入力する → 承認依頼を送る。
+ * 1件の下書きは最初に当たった区分にだけ入れ、複数の区分に重複して出さない
  * - 差し戻しは他の問題があっても差し戻しに入れる（足りない項目・工程未入力は行の表示で分かる）。
  *   差し戻し理由は承認依頼の送信でクリアされるので、依頼し直していない下書きだけが入る
- * - `has_no_routings` は `product_id` が NULL のときも true なので、入力を直す（製品）を先に判定する
+ * - 製品を選ぶは製品と数量（数量が無いとシミュレーションできない。`auto_simulate_intake_order()` も飛ばす）。
+ *   `has_no_routings` は `product_id` が NULL のときも true なので、製品の判定を工程の判定より先に置く
+ * - 工程の登録待ちは顧客・納期の判定より先。工程が無い下書きは顧客・納期が欠けていても工程の登録待ちにだけ出す
  * - 工程の登録待ちは `isNoRoutingOrder()` ではなく `has_no_routings` を直接見る（シミュ済も含める）
- * - 修理等は工程を持たないので工程の登録待ちに入れない。修理の `is_scheduled` は実施開始日と
- *   完了予定日がそろっているかで立つので、承認依頼を送るの中で日付の入力を案内する
+ * - 修理等は製品・数量・工程を持たないので、製品を選ぶ・工程の登録待ちに入れない。修理の `is_scheduled` は
+ *   実施開始日と完了予定日がそろっているかで立つので、承認依頼を送るの中で日付の入力を案内する
  */
 export function getIntakeCategory(order: Order): IntakeCategory | null {
   if (order.status !== "draft") return null
   if (order.rejection_reason?.trim()) return "rejected"
-  if (getIntakeMissingFields(order).length > 0) return "needs_input"
-  if (!isRepairOrder(order) && order.has_no_routings === true) return "waiting_routing"
+  const isRepair = isRepairOrder(order)
+  if (!isRepair && (order.product_id == null || order.quantity == null)) return "needs_product"
+  if (!isRepair && order.has_no_routings === true) return "waiting_routing"
+  if (!order.customer_id) return "needs_customer"
+  if (!order.desired_deadline) return "needs_deadline"
   return "ready_to_request"
 }
 
 /**
  * 区分のカードに出す件数の内訳（Issue #654）。内訳が無いときは null（カードには `hint` を出す）
- * - 入力を直す: 足りない項目ごとの件数（1件の注文が複数の項目に数えられる）
  * - 承認依頼を送る: 完成見込みが希望納期に間に合わない件数・完成見込みが無い件数
  * - 工程の登録待ち: 製品の数（工程の登録は製品ごとの作業なので）
  */
@@ -336,18 +336,6 @@ export function summarizeIntakeCategory(
 ): { text: string; isAlert: boolean } | null {
   if (orders.length === 0) return null
   switch (category) {
-    case "needs_input": {
-      const counts = new Map<IntakeMissingField, number>()
-      for (const order of orders) {
-        for (const field of getIntakeMissingFields(order)) {
-          counts.set(field, (counts.get(field) ?? 0) + 1)
-        }
-      }
-      const parts = (Object.keys(INTAKE_MISSING_FIELD_LABELS) as IntakeMissingField[])
-        .filter((field) => counts.has(field))
-        .map((field) => `${INTAKE_MISSING_FIELD_LABELS[field]} ${counts.get(field)}件`)
-      return parts.length > 0 ? { text: parts.join("・"), isAlert: false } : null
-    }
     case "ready_to_request": {
       const late = orders.filter((o) => isDeadlineOverdue(o, o.simulated_deadline)).length
       const noForecast = orders.filter((o) => !o.is_scheduled).length
@@ -360,6 +348,9 @@ export function summarizeIntakeCategory(
     case "waiting_routing":
       return { text: `${groupOrdersByProduct(orders).length}製品`, isAlert: false }
     case "rejected":
+    case "needs_product":
+    case "needs_customer":
+    case "needs_deadline":
       return null
   }
 }
@@ -392,7 +383,7 @@ export function toValidIntakeCategory(
   const value = hash.replace(/^#/, "")
   const selected = INTAKE_CATEGORIES.find((category) => category === value)
   if (selected && (selected !== "rejected" || counts.rejected > 0)) return selected
-  return INTAKE_CATEGORIES.find((category) => counts[category] > 0) ?? "needs_input"
+  return INTAKE_CATEGORIES.find((category) => counts[category] > 0) ?? "needs_product"
 }
 
 /** 「起票の確認」画面で数える起票失敗メールの期間（日数、Issue #555） */
