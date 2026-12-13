@@ -1,6 +1,7 @@
 # infra/terraform
 
 GCP (Cloud Run 用 API 有効化・Secret Manager) と Supabase Edge Function のデプロイを Terraform で管理する。
+計算サービス（backend-go。Epic #762）の GCP 基盤も `calc_service.tf` にある（手順は [docs/infra/go-compute-service-gcp.md](../../docs/infra/go-compute-service-gcp.md)）。
 
 ## 構成
 
@@ -10,6 +11,8 @@ infra/terraform/
   apis.tf                        # google_project_service (有効化する GCP API)
   secrets.tf                     # Secret Manager のシークレット定義
   supabase.tf                    # supabase_edge_function (parse-order-pdfs-trigger)
+  calc_service.tf                # 計算サービス（backend-go）の GCP 基盤: Artifact Registry・SA・WIF・Secret Manager・Cloud Run の枠・予算アラート
+  outputs.tf                     # 計算サービスの URL・WIF プロバイダ・デプロイ用 SA など（Phase 4 に渡す値）
   variables.tf
   environments/prod/
     backend.tfvars               # GCS backend 設定

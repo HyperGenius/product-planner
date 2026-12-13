@@ -35,3 +35,21 @@ secrets = {
 # Supabase ダッシュボード → Project Settings → General の Project ID (Reference used in APIs and URLs)
 # 認証は SUPABASE_ACCESS_TOKEN 環境変数（tfvars には書かない）
 supabase_project_ref = "your-supabase-project-ref"
+
+# 計算サービス（backend-go を Cloud Run に載せる。Epic #762 / Issue #771。手順: docs/infra/go-compute-service-gcp.md）
+# region は Cloud Run と Artifact Registry の両方に使う。Go が DB を読む段階で asia-northeast1（Tokyo）に移すときは、
+# この値だけを変える（作り直しになり、URL が変わる）。他の項目は省略すると既定値になる。
+calc_service = {
+  github_repository = "owner/repo" # GitHub Actions からのデプロイを許可するリポジトリ
+  # github_repository_id = "123456789"  # 任意。リポジトリの数値 ID（名前が取られた場合も弾ける）
+  # github_branch        = "main"
+  # region               = "asia-southeast1"
+  # max_instances        = 3
+  # memory               = "256Mi"
+  # mount_next_secret    = false  # シークレットのローテーション中だけ true
+  # manage_public_invoker = false # 組織のポリシーで allUsers が拒否される環境では false のまま、手作業で付ける
+}
+
+# 予算アラート（任意）。課金アカウント ID（XXXXXX-XXXXXX-XXXXXX）を入れると作る。通貨は課金アカウントに合わせる
+# billing_account_id = "XXXXXX-XXXXXX-XXXXXX"
+# budget = { amount = 1000, currency_code = "JPY" }
