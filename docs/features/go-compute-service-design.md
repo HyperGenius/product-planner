@@ -165,6 +165,23 @@ Go は DB に触れず、渡された入力を計算するだけで、機密デ�
 * 将来の c（注文単位）では、リクエストに工程の配列を持たせ、`process_start` を先頭の工程だけにして、後ろの工程は Go が前の完了時刻から求める。b のフィールドはそのまま使える（足すだけ）
 * `existing` の絞り込みを Go に移すかは、Go が DB を読む段階で決める
 
+## 実装済みの範囲（Phase 1・Issue #767）
+
+`backend-go/cmd/server/` と `backend-go/internal/server/`。上の決定のとおり、標準ライブラリだけで実装した。
+
+| 項目 | 内容 |
+| --- | --- |
+| エンドポイント | `GET /healthz`（シークレット不要・`{"status":"ok"}`）、`POST /v1/scheduler/place-process` |
+| 認証 | `X-Internal-Secret`。**ボディを読む前**に、ハッシュしてから定数時間で比べる。`CALC_SERVICE_SECRET`（必須・32 文字以上）と `CALC_SERVICE_SECRET_NEXT`（任意）のどちらでも通す。未設定・短いと起動に失敗する |
+| 入力 | `Content-Type: application/json` のみ。未知のフィールド・オフセットなしの日時・後ろの余計なデータは 400 |
+| 上限・タイムアウト | ボディ 1 MiB（`Content-Length` 省略でも超えたら 413）。`ReadHeaderTimeout` 5 秒・`ReadTimeout` 10 秒・`WriteTimeout` 15 秒・`IdleTimeout` 60 秒 |
+| 終了 | SIGTERM / SIGINT で `Shutdown`（処理中のリクエストを 10 秒まで待つ） |
+| ログ | `log/slog` の JSON（`severity` / `message`）。route・status・処理時間・`request_id`・候補数・`placement`・`machine_id`・`error_code` だけ |
+| 環境変数 | `CALC_SERVICE_SECRET`・`CALC_SERVICE_SECRET_NEXT`・`PORT`（既定 8080） |
+
+* 422 `calculation_failed` と 500 は、メッセージに入力の値を入れない（固定の文）。詳細はログにも出さず、型名とスタックだけ
+* Phase 3 の Cloud Run では、`CALC_SERVICE_SECRET` / `CALC_SERVICE_SECRET_NEXT` を Secret Manager の参照で渡す。Render（呼び出し元）の設定は Phase 5
+
 ## 呼び出し箇所と切り替え
 
 * `schedule_order` を呼ぶ `routers/transaction/orders/simulation.py`・`approval_workflow.py`・`services/order_simulation_service.py` のうち、**まずシミュレーション（dry_run）だけ**をシャドー比較の対象にする。本番保存（`dry_run=False`）は、前の工程の保存結果が次の工程に見えるため、c（注文単位）の段階で扱う

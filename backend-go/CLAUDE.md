@@ -48,6 +48,19 @@ Cloud Run の計算サービスとして段階的に使う計画（Epic #762）�
 - **曜日**: Python の `weekday() >= 5` は土日。Go の `time.Weekday` は日曜が 0 なので `Saturday` / `Sunday` を明示して比べる
 - **休日の優先順位**: 稼働日の上書き → 休日 → 土日。日付は JST の暦日 `"2006-01-02"` をキーにする
 
+## HTTP サーバー（`cmd/server/`・`internal/server/`。Issue #767）
+
+- 依存は標準ライブラリだけ。`go.mod` に外部の依存を足さない
+- **認証はボディを読む前**に行う（`X-Internal-Secret`。現在・次の 2 値。ハッシュしてから定数時間で比べ、長さの違いを時間に出さない）。
+  シークレットが無い・短い（32 文字未満）と**起動に失敗させる**（認証なしで公開されないように）。シークレットの値はエラーにもログにも入れない
+- **ログ・エラーの `message` に入力の値を出さない**（実データ・顧客情報をログに出さない方針）。ログに出してよいのは route・status・処理時間・
+  `request_id`・候補数・`placement`・`machine_id`・`error_code` だけで、`TestLogsContainNoInputValues` が許可リストで検査する。
+  キーを足すときは、入力の値でないことを確かめてテストの許可リストに足す。デコードの失敗は、値を含む標準のメッセージを返さず、固定の文に直す
+- カレンダー計算の失敗（422）はメッセージを返さず・ログにも出さない（開始日時・所要時間が入る）。panic は recover して 500 にし、panic の値は出さない
+- タイムアウトは `server.go` の定数（`ReadHeaderTimeout` 5 秒など）。ボディの上限は 1 MiB（`MaxBodyBytes`）。変えるときは設計メモの根拠も更新する
+- 入力のスキーマを変えたら、`docs/features/go-compute-service/` のスキーマ・例と `PlaceRequest` の JSON タグ、`Validate` を揃える
+  （`DisallowUnknownFields` なので、足したフィールドを Go の型に足さないと 400 になる）
+
 ## 開発ツール
 
 Python の ruff（lint・format）と mypy に当たるものを、手元（pre-commit）と CI の両方で動かす（Issue #760）。

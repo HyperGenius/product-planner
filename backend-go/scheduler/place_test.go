@@ -182,6 +182,7 @@ func TestValidate(t *testing.T) {
 		{"guard 負", func(r *scheduler.PlaceRequest) {
 			r.Candidates[0].Params = &scheduler.Params{GuardTimeMinutes: -1, MaxFragments: 10}
 		}, "candidates[0].params"},
+		{"request_id が長すぎる", func(r *scheduler.PlaceRequest) { r.RequestID = strings.Repeat("あ", scheduler.MaxRequestIDLength+1) }, "request_id"},
 		{"日付の形式", func(r *scheduler.PlaceRequest) {
 			r.Calendar = &scheduler.CalendarJSON{Holidays: []string{"2026-13-40"}}
 		}, "calendar.holidays[0]"},
