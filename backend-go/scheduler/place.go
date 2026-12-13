@@ -6,6 +6,7 @@ import (
 	"math"
 	"regexp"
 	"time"
+	"unicode/utf8"
 
 	"github.com/HyperGenius/product-planner/backend-go/calendar"
 )
@@ -28,6 +29,8 @@ const (
 const (
 	MaxCandidates = 100
 	MaxExisting   = 10000
+	// MaxRequestIDLength は request_id の長さ（文字数）の上限。
+	MaxRequestIDLength = 64
 )
 
 // CalendarJSON は稼働カレンダーの上書き。日付は JST の暦日（YYYY-MM-DD）。
@@ -117,6 +120,9 @@ func Validate(req PlaceRequest) error {
 	}
 	if req.ProcessStart.IsZero() {
 		return invalid("process_start", "必須です")
+	}
+	if n := utf8.RuneCountInString(req.RequestID); n > MaxRequestIDLength {
+		return invalid("request_id", "%d 文字までです: %d", MaxRequestIDLength, n)
 	}
 	if len(req.Candidates) > MaxCandidates {
 		return invalid("candidates", "候補は %d 件までです: %d", MaxCandidates, len(req.Candidates))
