@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { http, HttpResponse } from "msw"
+import { toast } from "sonner"
 import { render, screen, userEvent, waitFor, within } from "@/test-utils/render"
 import { server } from "@/test-utils/msw/server"
 import { API_BASE } from "@/test-utils/msw/handlers"
 import type { MemberRole } from "@/types/member"
 import type { EmailIntakeResult, Order } from "@/types/order"
 import OrdersIntakePage from "./page"
+
+vi.mock("sonner", () => ({ toast: { info: vi.fn(), success: vi.fn(), error: vi.fn() } }))
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
@@ -87,7 +90,15 @@ async function openCategory(
 const ordersOfAllCategories: Order[] = [
   makeOrder({ id: 1, order_no: "NO-PRODUCT", product_id: null, has_no_routings: true }),
   makeOrder({ id: 2, order_no: "NO-ROUTING", has_no_routings: true }),
-  makeOrder({ id: 3, order_no: "INCOMPLETE", customer_id: undefined }),
+  makeOrder({ id: 3, order_no: "NO-CUSTOMER", customer_id: undefined }),
+  makeOrder({ id: 10, order_no: "NO-DEADLINE", desired_deadline: undefined }),
+  // 工程が無ければ、顧客が欠けていても工程の登録待ちにだけ入れる
+  makeOrder({
+    id: 11,
+    order_no: "ROUTING-NO-CUSTOMER",
+    customer_id: undefined,
+    has_no_routings: true,
+  }),
   makeOrder({ id: 4, order_no: "UNSIMULATED" }),
   makeOrder({ id: 5, order_no: "SIMULATED", is_scheduled: true, simulated_deadline: "2099-09-20" }),
   makeOrder({
@@ -108,20 +119,28 @@ const ordersOfAllCategories: Order[] = [
   }),
 ]
 
-describe("OrdersIntakePage（Issue #555 / #654）", () => {
+describe("OrdersIntakePage（Issue #555 / #654 / #756）", () => {
   beforeEach(() => {
     window.location.hash = ""
     mockRole("order_handler")
     mockEmailResults([])
+    vi.mocked(toast.info).mockClear()
   })
 
-  it("下書きを4区分のいずれか1つにだけ入れ、選んだ区分の一覧だけを出す", async () => {
+  it("下書きを6区分のいずれか1つにだけ入れ、選んだ区分の一覧だけを出す", async () => {
     mockOrders(ordersOfAllCategories)
     const user = userEvent.setup()
     render(<OrdersIntakePage />)
 
     // 件数カード
-    for (const name of ["差し戻し 1件", "入力を直す 2件", "承認依頼を送る 3件", "工程の登録待ち 1件"]) {
+    for (const name of [
+      "差し戻し 1件",
+      "製品を選ぶ 1件",
+      "顧客を選ぶ 1件",
+      "納期を入力する 1件",
+      "承認依頼を送る 3件",
+      "工程の登録待ち 2件",
+    ]) {
       expect(await screen.findByRole("button", { name })).toBeInTheDocument()
     }
 
@@ -132,11 +151,13 @@ describe("OrdersIntakePage（Issue #555 / #654）", () => {
     const expected: Record<string, { orderNos: string[]; extraRows: number }> = {
       // 差し戻しは工程が無くても差し戻しに入れる
       差し戻し: { orderNos: ["REJECTED"], extraRows: 0 },
-      入力を直す: { orderNos: ["NO-PRODUCT", "INCOMPLETE"], extraRows: 0 },
-      // 修理等は製品・工程を持たないので入力を直す（製品）・工程の登録待ちに入れない
+      製品を選ぶ: { orderNos: ["NO-PRODUCT"], extraRows: 0 },
+      顧客を選ぶ: { orderNos: ["NO-CUSTOMER"], extraRows: 0 },
+      納期を入力する: { orderNos: ["NO-DEADLINE"], extraRows: 0 },
+      // 修理等は製品・工程を持たないので製品を選ぶ・工程の登録待ちに入れない
       承認依頼を送る: { orderNos: ["UNSIMULATED", "SIMULATED", "REPAIR"], extraRows: 0 },
       // 製品の見出し行が1行入る
-      工程の登録待ち: { orderNos: ["NO-ROUTING"], extraRows: 1 },
+      工程の登録待ち: { orderNos: ["NO-ROUTING", "ROUTING-NO-CUSTOMER"], extraRows: 1 },
     }
     for (const [name, { orderNos, extraRows }] of Object.entries(expected)) {
       const section = await openCategory(user, name)
@@ -163,7 +184,7 @@ describe("OrdersIntakePage（Issue #555 / #654）", () => {
 
     render(<OrdersIntakePage />)
     expect(await screen.findByRole("region", { name: /^工程の登録待ち/ })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "工程の登録待ち 1件" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "工程の登録待ち 2件" })).toHaveAttribute(
       "aria-pressed",
       "true",
     )
@@ -174,7 +195,7 @@ describe("OrdersIntakePage（Issue #555 / #654）", () => {
     mockOrders(ordersOfAllCategories.filter((o) => o.order_no !== "REJECTED"))
     render(<OrdersIntakePage />)
 
-    expect(await screen.findByRole("region", { name: /^入力を直す/ })).toBeInTheDocument()
+    expect(await screen.findByRole("region", { name: /^製品を選ぶ/ })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /^差し戻し/ })).toBeNull()
   })
 
@@ -188,19 +209,27 @@ describe("OrdersIntakePage（Issue #555 / #654）", () => {
     expect(within(rejected).getByText("納期を確認してください")).toBeInTheDocument()
     expect(within(rejected).queryByRole("checkbox")).toBeNull()
 
-    const needsInput = await openCategory(user, "入力を直す")
-    const noProductRow = within(needsInput).getByText("NO-PRODUCT").closest("tr")!
+    const needsProduct = await openCategory(user, "製品を選ぶ")
+    const noProductRow = within(needsProduct).getByText("NO-PRODUCT").closest("tr")!
     expect(within(noProductRow).getByRole("button", { name: "製品を選ぶ" })).toBeInTheDocument()
     expect(within(noProductRow).getByRole("link", { name: "製品マスタに登録" })).toHaveAttribute(
       "href",
       "/master/products",
     )
     // 製品が無いのでシミュは出さない
-    expect(within(needsInput).queryByRole("button", { name: "シミュレーション実行" })).toBeNull()
-    const incompleteRow = within(needsInput).getByText("INCOMPLETE").closest("tr")!
-    expect(within(incompleteRow).getByRole("button", { name: "編集" })).toBeInTheDocument()
+    expect(within(needsProduct).queryByRole("button", { name: "シミュレーション実行" })).toBeNull()
     // 一括操作の対象にしない区分には選択欄を出さない
-    expect(within(needsInput).queryByRole("checkbox")).toBeNull()
+    expect(within(needsProduct).queryByRole("checkbox")).toBeNull()
+
+    for (const [label, orderNo] of [
+      ["顧客を選ぶ", "NO-CUSTOMER"],
+      ["納期を入力する", "NO-DEADLINE"],
+    ]) {
+      const section = await openCategory(user, label)
+      const row = within(section).getByText(orderNo).closest("tr")!
+      expect(within(row).getByRole("button", { name: "編集" })).toBeInTheDocument()
+      expect(within(section).queryByRole("checkbox")).toBeNull()
+    }
 
     const ready = await openCategory(user, "承認依頼を送る")
     // 修理等はシミュレーションせず、詳細ページで日付を入力する（Issue #494）
@@ -262,6 +291,30 @@ describe("OrdersIntakePage（Issue #555 / #654）", () => {
     expect(within(rejected).getByText("納期を確認してください")).toBeInTheDocument()
     // 完成見込みがあるので依頼し直せる
     expect(within(rejected).getByRole("button", { name: "承認依頼を送信" })).toBeInTheDocument()
+  })
+
+  it("操作で区分が変わった下書きは、移った先の区分をトーストで知らせる", async () => {
+    mockOrders([
+      makeOrder({ id: 1, order_no: "A", customer_id: undefined, desired_deadline: undefined }),
+      makeOrder({ id: 2, order_no: "B", product_id: null }),
+      makeOrder({ id: 3, order_no: "C", is_scheduled: true }),
+    ])
+    const { queryClient } = render(<OrdersIntakePage />)
+    await screen.findByRole("button", { name: "顧客を選ぶ 1件" })
+    // 初回の読み込みでは知らせない
+    expect(toast.info).not.toHaveBeenCalled()
+
+    // A は顧客を入力して納期へ、B は製品を選んで顧客へ、C は承認依頼で下書きでなくなる
+    mockOrders([
+      makeOrder({ id: 1, order_no: "A", desired_deadline: undefined }),
+      makeOrder({ id: 2, order_no: "B", customer_id: undefined }),
+      makeOrder({ id: 3, order_no: "C", status: "pending_approval", is_scheduled: true }),
+    ])
+    await queryClient.invalidateQueries({ queryKey: ["orders"] })
+
+    await waitFor(() => expect(toast.info).toHaveBeenCalledTimes(2))
+    expect(toast.info).toHaveBeenCalledWith("納期を入力する に移りました")
+    expect(toast.info).toHaveBeenCalledWith("顧客を選ぶ に移りました")
   })
 
   it("承認依頼を出した注文は画面から外れる", async () => {

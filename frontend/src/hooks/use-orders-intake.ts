@@ -1,6 +1,7 @@
 "use client"
 
-import { useMemo } from "react"
+import { useEffect, useMemo, useRef } from "react"
+import { toast } from "sonner"
 import { useLocationHash } from "@/hooks/use-location-hash"
 import { useOrders } from "@/hooks/use-orders"
 import { useCurrentMember } from "@/hooks/use-tenant-members"
@@ -9,6 +10,7 @@ import { useCustomers } from "@/hooks/use-customers"
 import {
   compareOrders,
   getIntakeCategory,
+  INTAKE_CATEGORY_META,
   DEFAULT_SORT,
   INTAKE_CATEGORIES,
   toValidIntakeCategory,
@@ -52,6 +54,27 @@ export function useOrdersIntake() {
     [ordersByCategory]
   )
   const draftCount = INTAKE_CATEGORIES.reduce((sum, category) => sum + counts[category], 0)
+
+  // 操作で区分が変わった下書きを、移った先の区分ごとにトーストで知らせる（Issue #756）。
+  // 初回の読み込み・新しく現れた下書き・下書きでなくなった注文（承認依頼など）は対象にしない
+  const previousCategories = useRef<Map<number, IntakeCategory> | null>(null)
+  useEffect(() => {
+    if (!orders) return
+    const current = new Map<number, IntakeCategory>()
+    const movedTo = new Map<IntakeCategory, number>()
+    for (const order of orders) {
+      const category = getIntakeCategory(order)
+      if (!category) continue
+      current.set(order.id, category)
+      const before = previousCategories.current?.get(order.id)
+      if (before && before !== category) movedTo.set(category, (movedTo.get(category) ?? 0) + 1)
+    }
+    previousCategories.current = current
+    for (const [category, count] of movedTo) {
+      const label = INTAKE_CATEGORY_META[category].label
+      toast.info(count === 1 ? `${label} に移りました` : `${count}件が ${label} に移りました`)
+    }
+  }, [orders])
 
   const [hash, setHash] = useLocationHash()
   const selectedCategory = toValidIntakeCategory(hash, counts)

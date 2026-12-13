@@ -61,10 +61,10 @@ const INTAKE_CATEGORY_CONFIG: Record<IntakeCategory, IntakeCategoryConfig> = {
     selectable: false,
     leadingActions: editButton,
   },
-  needs_input: {
+  needs_product: {
     visibleActions: ["convert_to_repair", "ship_without_routing", "delete"],
     selectable: false,
-    // 製品マスタに無い製品の登録も受注担当の作業
+    // 製品マスタに無い製品の登録も受注担当の作業。製品が決まっていて数量だけ無いときは編集
     leadingActions: (order, actions) =>
       !isRepairOrder(order) && order.product_id == null ? (
         <>
@@ -78,6 +78,16 @@ const INTAKE_CATEGORY_CONFIG: Record<IntakeCategory, IntakeCategoryConfig> = {
       ) : (
         editButton(order, actions)
       ),
+  },
+  needs_customer: {
+    visibleActions: ["convert_to_repair", "ship_without_routing", "delete"],
+    selectable: false,
+    leadingActions: editButton,
+  },
+  needs_deadline: {
+    visibleActions: ["convert_to_repair", "ship_without_routing", "delete"],
+    selectable: false,
+    leadingActions: editButton,
   },
   ready_to_request: {
     visibleActions: ["request_approval", "simulate", "edit", "convert_to_repair", "delete"],

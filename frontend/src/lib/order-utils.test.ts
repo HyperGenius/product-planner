@@ -12,7 +12,6 @@ import {
   getDeadlineColumnLabel,
   getDeadlineForTab,
   getIntakeCategory,
-  getIntakeMissingFields,
   getOrderProductDisplayParts,
   getOrderProductName,
   getOrderUrgency,
@@ -249,17 +248,37 @@ describe("getIntakeCategory（Issue #654）", () => {
     expect(getIntakeCategory(makeOrder({ rejection_reason: null }))).toBe("ready_to_request")
   })
 
-  it("製品・数量・顧客・希望納期のどれかが無ければ入力を直す（工程の登録待ちより先）", () => {
+  it("製品または数量が無ければ製品を選ぶ（工程の登録待ちより先）", () => {
     expect(getIntakeCategory(makeOrder({ product_id: null, has_no_routings: true }))).toBe(
-      "needs_input",
+      "needs_product",
     )
-    expect(getIntakeCategory(makeOrder({ quantity: null }))).toBe("needs_input")
-    expect(getIntakeCategory(makeOrder({ has_no_routings: true, customer_id: undefined }))).toBe(
-      "needs_input",
-    )
+    expect(getIntakeCategory(makeOrder({ quantity: null }))).toBe("needs_product")
+  })
+
+  it("工程が無ければ、顧客・納期が欠けていても工程の登録待ちにだけ入れる", () => {
+    expect(
+      getIntakeCategory(
+        makeOrder({ has_no_routings: true, customer_id: undefined, desired_deadline: undefined }),
+      ),
+    ).toBe("waiting_routing")
+  })
+
+  it("顧客が無ければ顧客を選ぶ、希望納期が無ければ納期を入力する", () => {
+    expect(getIntakeCategory(makeOrder({ customer_id: undefined }))).toBe("needs_customer")
     expect(getIntakeCategory(makeOrder({ desired_deadline: undefined, is_scheduled: true }))).toBe(
-      "needs_input",
+      "needs_deadline",
     )
+  })
+
+  it("複数の項目が欠けていれば、判定の優先順で最初の区分にだけ入る", () => {
+    expect(
+      getIntakeCategory(
+        makeOrder({ product_id: null, customer_id: undefined, desired_deadline: undefined }),
+      ),
+    ).toBe("needs_product")
+    expect(
+      getIntakeCategory(makeOrder({ customer_id: undefined, desired_deadline: undefined })),
+    ).toBe("needs_customer")
   })
 
   it("入力がそろっていて工程が無ければ工程の登録待ち（シミュ済でも）", () => {
@@ -284,23 +303,12 @@ describe("getIntakeCategory（Issue #654）", () => {
       has_no_routings: true,
     })
     expect(getIntakeCategory(repair)).toBe("ready_to_request")
-    expect(getIntakeCategory({ ...repair, customer_id: undefined })).toBe("needs_input")
-    expect(getIntakeMissingFields({ ...repair, customer_id: undefined })).toEqual(["customer"])
+    expect(getIntakeCategory({ ...repair, customer_id: undefined })).toBe("needs_customer")
+    expect(getIntakeCategory({ ...repair, desired_deadline: undefined })).toBe("needs_deadline")
   })
 })
 
 describe("summarizeIntakeCategory（Issue #654）", () => {
-  it("入力を直すは足りない項目ごとの件数（1件が複数の項目に数えられる）", () => {
-    const orders = [
-      makeOrder({ product_id: null, customer_id: undefined }),
-      makeOrder({ customer_id: undefined }),
-    ]
-    expect(summarizeIntakeCategory("needs_input", orders)).toEqual({
-      text: "製品 1件・顧客 2件",
-      isAlert: false,
-    })
-  })
-
   it("承認依頼を送るは希望納期に間に合わない件数・完成見込みが無い件数。間に合わない注文があれば強調する", () => {
     const orders = [
       makeOrder({ is_scheduled: true, simulated_deadline: "2026-10-05" }),
@@ -327,8 +335,9 @@ describe("summarizeIntakeCategory（Issue #654）", () => {
   })
 
   it("0件・差し戻しは内訳を持たない", () => {
-    expect(summarizeIntakeCategory("needs_input", [])).toBeNull()
+    expect(summarizeIntakeCategory("needs_product", [])).toBeNull()
     expect(summarizeIntakeCategory("rejected", [makeOrder({ rejection_reason: "x" })])).toBeNull()
+    expect(summarizeIntakeCategory("needs_customer", [makeOrder({})])).toBeNull()
   })
 })
 
@@ -347,11 +356,18 @@ describe("groupOrdersByProduct（Issue #654）", () => {
 })
 
 describe("toValidIntakeCategory（Issue #654）", () => {
-  const counts = { rejected: 0, needs_input: 0, ready_to_request: 3, waiting_routing: 1 }
+  const counts = {
+    rejected: 0,
+    needs_product: 0,
+    needs_customer: 0,
+    needs_deadline: 0,
+    ready_to_request: 3,
+    waiting_routing: 1,
+  }
 
   it("既知の区分のハッシュはそのまま使う（0件でも）", () => {
     expect(toValidIntakeCategory("#waiting_routing", counts)).toBe("waiting_routing")
-    expect(toValidIntakeCategory("#needs_input", counts)).toBe("needs_input")
+    expect(toValidIntakeCategory("#needs_deadline", counts)).toBe("needs_deadline")
   })
 
   it("未指定・不正な値なら件数のある最初の区分にする", () => {
@@ -365,15 +381,24 @@ describe("toValidIntakeCategory（Issue #654）", () => {
     expect(toValidIntakeCategory("#rejected", { ...counts, rejected: 2 })).toBe("rejected")
   })
 
-  it("どの区分も0件なら入力を直す", () => {
+  it("旧ハッシュ #needs_input は件数のある最初の区分に寄せる", () => {
+    expect(toValidIntakeCategory("#needs_input", counts)).toBe("ready_to_request")
+    expect(toValidIntakeCategory("#needs_input", { ...counts, needs_customer: 2 })).toBe(
+      "needs_customer",
+    )
+  })
+
+  it("どの区分も0件なら製品を選ぶ", () => {
     expect(
       toValidIntakeCategory("", {
         rejected: 0,
-        needs_input: 0,
+        needs_product: 0,
+        needs_customer: 0,
+        needs_deadline: 0,
         ready_to_request: 0,
         waiting_routing: 0,
       }),
-    ).toBe("needs_input")
+    ).toBe("needs_product")
   })
 })
 
