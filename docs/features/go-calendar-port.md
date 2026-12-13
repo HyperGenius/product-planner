@@ -11,9 +11,10 @@
 | Go | 移植元 |
 | --- | --- |
 | `backend-go/calendar/` | `utils/calendar.py`（稼働日判定・次の稼働開始・日またぎ分割・窓内詰め込み・稼働分数・稼働日加算） |
-| `backend-go/scheduler/` | `scheduler_logic.py` の `_build_gaps` / `_greedy_fill_gaps` |
+| `backend-go/scheduler/` | `scheduler_logic.py` の `_build_gaps` / `_greedy_fill_gaps`、および `_resolve_placement` / `_select_best_machine` / `_try_gap_fill` のうち repo に触れない判断（`PlaceProcess`。Issue #765） |
 
-`schedule_order` / `_select_best_machine` / `_resolve_params` は設備ごとにリポジトリを呼ぶ I/O が混ざるため対象外。
+`schedule_order` の工程ループ・設備 ID の解決（`_get_equipment_ids_by_group`）・パラメータ解決（`_resolve_params`）・保存は I/O が混ざるため Python に残る。
+`_select_best_machine` は、既存スケジュール・パラメータ・最後の終了時刻を呼び出し側が事実として渡す形（`PlaceProcess`）にして移した。
 
 ## Python との突き合わせ
 

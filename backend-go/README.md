@@ -5,7 +5,7 @@ Python バックエンドの計算部分を Go で再実装する学習用の場
 | パッケージ | 移植元 |
 | --- | --- |
 | `calendar/` | `backend/app/utils/calendar.py`（稼働カレンダー・稼働時間の分割） |
-| `scheduler/` | `backend/app/scheduler_logic.py` の `_build_gaps` / `_greedy_fill_gaps` |
+| `scheduler/` | `backend/app/scheduler_logic.py` の `_build_gaps` / `_greedy_fill_gaps` と、`_select_best_machine` のうち repo に触れない判断（`PlaceProcess`。入出力は `docs/features/go-compute-service/` のスキーマ） |
 
 ## テスト
 
