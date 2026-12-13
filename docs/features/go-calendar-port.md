@@ -40,6 +40,24 @@ Python 側の計算を変えたら再生成して Go が通ることを確かめ
 `calculate_remaining_work_minutes` は、開始が休憩中（12:00〜13:00）だと休憩 60 分を引かず、残りが 60 分多く出る。
 通常は `get_next_available_start_time` が先に 13:00 へ寄せるため表に出にくい。Go でもそのまま再現している。
 
+## Lint / Format（Issue #760）
+
+`backend-go/` に、Python の ruff・mypy に当たるものを手元（pre-commit）と CI の両方で動かす。
+
+| Python | Go |
+| --- | --- |
+| `ruff format` | `golangci-lint fmt`（gofmt + goimports） |
+| `ruff check` | `golangci-lint run`（standard: errcheck / govet / ineffassign / staticcheck / unused） |
+| `mypy` | Go のコンパイラと `go vet` |
+
+- 設定: `backend-go/.golangci.yml`（`testdata/` は対象外）
+- 版: `backend-go/.golangci-lint-version` の 1 か所だけ。pre-commit のラッパー `scripts/run-backend-go-tool.sh` と CI が読み、
+  手元の版が違うとラッパーは失敗する（Issue #606 と同じ方針）
+- pre-commit: `go-fmt`（自動整形）と `golangci-lint`（`backend-go/` 全体）
+- CI: `.github/workflows/ci-backend-go.yml`。`backend-go/**` の PR と `main` への push で `gofmt -l`・`go vet`・`golangci-lint` を実行。
+  Go の版は `go.mod` から取る
+- CI で `go test ./...` は動かさない。`golden.json` の生成に Python 環境が要るため、別 Issue で検討する
+
 ## 今後
 
 計算専用の HTTP サービス（Python が DB を読み、Go が区間を返す）に仕立てる案は、必要になった時点で別 Issue にする。

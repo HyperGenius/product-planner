@@ -1,0 +1,56 @@
+name: CI Backend Go
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'backend-go/**'
+      - '.github/workflows/ci-backend-go.yml'
+  # PR の run で保存したキャッシュはその PR からしか復元できないので、main でも走らせて
+  # 全 PR が初回から使えるキャッシュを作る
+  push:
+    branches:
+      - main
+    paths:
+      - 'backend-go/**'
+      - '.github/workflows/ci-backend-go.yml'
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend-go
+    steps:
+      - uses: actions/checkout@v4
+
+      # Go の版は go.mod から取る
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend-go/go.mod
+          cache-dependency-path: backend-go/go.mod
+
+      # pre-commit の go-fmt を通さずに（--no-verify 等で）入った未整形のコードを検出する
+      - name: Format check (gofmt)
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "gofmt の差分があります:" >&2
+            echo "$unformatted" >&2
+            exit 1
+          fi
+
+      - name: Vet (go vet)
+        run: go vet ./...
+
+      # 版は pre-commit と同じく backend-go/.golangci-lint-version だけで持つ
+      - name: Read golangci-lint version
+        id: golangci
+        run: echo "version=v$(tr -d '[:space:]' < .golangci-lint-version)" >> "$GITHUB_OUTPUT"
+
+      # lint と、goimports を含む書式（.golangci.yml の formatters）を検査する
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: ${{ steps.golangci.outputs.version }}
+          working-directory: backend-go

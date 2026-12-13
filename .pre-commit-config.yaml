@@ -3,6 +3,9 @@
 # ruff / mypy は backend の venv に入っているもの（版は backend/requirements-dev.txt で固定）を呼ぶ。
 # フックごとに rev を持つと CI と版がずれ、mypy は独立した環境でアプリの依存の型を見ずに通ってしまうため（Issue #606）。
 # venv の版が requirements-dev.txt と違うときは scripts/run-backend-dev-tool.sh が失敗させる。
+#
+# backend-go（Go）は golangci-lint を PATH から呼ぶ。版は backend-go/.golangci-lint-version だけで持ち、
+# 違う版のときは scripts/run-backend-go-tool.sh が失敗させる（Issue #760）。CI も同じファイルから版を読む。
 minimum_pre_commit_version: "4.7.0"
 
 repos:
@@ -43,3 +46,19 @@ repos:
       entry: scripts/check-supabase-config.sh
       pass_filenames: false
       files: ^supabase/config\.toml$
+    # Go の書式（gofmt + goimports）。変更したファイルを自動整形する
+    - id: go-fmt
+      name: go-fmt
+      language: unsupported_script
+      entry: scripts/run-backend-go-tool.sh golangci-lint fmt
+      types: [go]
+      files: ^backend-go/
+    # Go の lint（standard: errcheck / govet / ineffassign / staticcheck / unused）。
+    # 渡したファイルだけだと他のファイルへの影響を見落とすので、CI と同じく backend-go/ 全体で実行する
+    - id: golangci-lint
+      name: golangci-lint
+      language: unsupported_script
+      entry: scripts/run-backend-go-tool.sh golangci-lint run
+      pass_filenames: false
+      require_serial: true
+      files: ^backend-go/(.*\.go|go\.mod|go\.sum|\.golangci\.yml|\.golangci-lint-version)$

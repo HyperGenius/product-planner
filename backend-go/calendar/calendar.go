@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"time"
+
 	// コンテナ（distroless / scratch）には tzdata が無いため、実行ファイルに埋め込む。
 	_ "time/tzdata"
 )
