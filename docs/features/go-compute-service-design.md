@@ -182,6 +182,35 @@ Go は DB に触れず、渡された入力を計算するだけで、機密デ�
 * 422 `calculation_failed` と 500 は、メッセージに入力の値を入れない（固定の文）。詳細はログにも出さず、型名とスタックだけ
 * Phase 3 の Cloud Run では、`CALC_SERVICE_SECRET` / `CALC_SERVICE_SECRET_NEXT` を Secret Manager の参照で渡す。Render（呼び出し元）の設定は Phase 5
 
+## コンテナイメージ（Phase 2・Issue #769）
+
+`backend-go/Dockerfile`・`backend-go/.dockerignore`。ビルドの文脈は `backend-go/`。
+
+| 項目 | 内容 |
+| --- | --- |
+| 構成 | multi-stage。ビルド `golang:1.27.5-trixie`（`CGO_ENABLED=0`・`-trimpath`・`-ldflags="-s -w"`）→ 実行 `gcr.io/distroless/static-debian13:nonroot` |
+| 中身 | 静的な実行ファイル 1 つ（`/server`）。シェルなし。`USER nonroot:nonroot`（uid 65532）。`ENTRYPOINT` は exec 形式 |
+| ビルドの文脈 | 許可リスト方式の `.dockerignore`。`testdata/golden.json`（約 7.5 MB）・テスト・ドキュメントは入らない（転送は約 0.5 KB） |
+| 版の検査 | `scripts/check-backend-go-dockerfile.sh`（pre-commit と CI）。`go.mod` と `golang` のタグの食い違い・タグなし・`latest` を検出する |
+| シークレット | イメージに入れない。`CALC_SERVICE_SECRET` は起動時に渡す（Phase 3 で Secret Manager の参照） |
+
+### ローカルでの検証と計測（2026-12-13・Docker Desktop・linux/arm64）
+
+| 項目 | 結果 |
+| --- | --- |
+| イメージの大きさ | **9.3 MB**（目安 20 MB 未満） |
+| 例のリクエスト（4 本） | すべて `*.response.json` と一致 |
+| tzdata | 実行ファイルに埋め込み済み。`FROM scratch`（tzdata・証明書・OS のファイルなし）に実行ファイルだけ載せても、JST の判定が一致した |
+| 起動の失敗 | シークレット未設定・32 文字未満で、exit 1（ログにシークレットの値は出ない） |
+| 非 root | `Config.User=nonroot:nonroot`、プロセスの uid 65532 |
+| `PORT` | `-e PORT=9000` で待ち受けるポートが変わる |
+| `docker stop` | 約 0.2 秒・終了コード 0（`-t 15` でも 0）。OOM なし |
+| メモリ | `-m 128m` で動作。200 リクエスト処理後 約 **10.5 MiB**（Cloud Run の最小 256 MiB に十分収まる） |
+| 起動時間 | コンテナの開始から「起動しました」のログまで 約 150 ms（ランタイムの起動を含む）。`docker run -d` から `/healthz` が 200 を返すまで 約 750 ms（`docker` の起動と `curl` のポーリングを含む上限） |
+
+* これは arm64 の Docker Desktop での値。Cloud Run（amd64）での冷間起動・往復時間は Phase 4 のデプロイ後に測る
+* 実行用イメージの digest での固定は、Phase 3 の Artifact Registry の運用と合わせて決める（今はタグ固定）
+
 ## 呼び出し箇所と切り替え
 
 * `schedule_order` を呼ぶ `routers/transaction/orders/simulation.py`・`approval_workflow.py`・`services/order_simulation_service.py` のうち、**まずシミュレーション（dry_run）だけ**をシャドー比較の対象にする。本番保存（`dry_run=False`）は、前の工程の保存結果が次の工程に見えるため、c（注文単位）の段階で扱う

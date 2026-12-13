@@ -61,6 +61,19 @@ Cloud Run の計算サービスとして段階的に使う計画（Epic #762）�
 - 入力のスキーマを変えたら、`docs/features/go-compute-service/` のスキーマ・例と `PlaceRequest` の JSON タグ、`Validate` を揃える
   （`DisallowUnknownFields` なので、足したフィールドを Go の型に足さないと 400 になる）
 
+## コンテナ（`Dockerfile`・`.dockerignore`。Issue #769）
+
+- **Go の版は `go.mod` を正にする**。`Dockerfile` の `FROM golang:<版>-<OS のコード名>` を合わせ、タグはコード名まで固定する
+  （`latest`・タグなしは不可。実行用イメージも同じ）。食い違いは `scripts/check-backend-go-dockerfile.sh` が pre-commit（`backend-go-dockerfile`）と
+  CI で検出する。Go の版を上げるときは `go.mod` と `Dockerfile` を一緒に変える
+- `.dockerignore` は許可リスト方式（`backend/.dockerignore` と同じ）。ビルドに要るのは `go.mod`・`go.sum`・`cmd/`・`internal/`・`calendar/`・`scheduler/` だけで、
+  `testdata/`（`golden.json` は約 7 MB）・`*_test.go`・ドキュメントは持ち込まない。**パッケージのディレクトリを足したら、`.dockerignore` と
+  `Dockerfile` の `COPY` の両方に足す**（足さないと、ローカルの `go build` は通るのにイメージのビルドだけが落ちる）
+- `ENTRYPOINT` は **exec 形式**（シェルを挟むと SIGTERM が届かず graceful shutdown が効かない）。`USER nonroot`。`HEALTHCHECK` は付けない
+  （Cloud Run は使わず、distroless にはシェルも `curl` も無い）。シークレットは `ENV` / `ARG` / `LABEL` に入れず、起動時の環境変数で渡す
+- `time/tzdata` は `calendar` が埋め込んでいるので、実行用イメージに tzdata は要らない（`FROM scratch` でも JST の判定が合うことを確かめた）。外さない
+- イメージを変えたら、`docker build` して例のリクエストが通ること・`docker stop` が終了コード 0（137 でない）で終わることを確かめる
+
 ## 開発ツール
 
 Python の ruff（lint・format）と mypy に当たるものを、手元（pre-commit）と CI の両方で動かす（Issue #760）。

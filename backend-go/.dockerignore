@@ -1,0 +1,12 @@
+# イメージのビルドに入れるものだけを許可する（testdata の golden.json・テスト・ドキュメント等を持ち込まないため）。
+# build の対象外のファイルを実行時に読むようにしたら、ここに追加すること（backend/.dockerignore と同じ注意）
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!calendar/
+!scheduler/
+
+# 許可したディレクトリの中でも、テストは持ち込まない
+**/*_test.go
