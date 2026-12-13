@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "place-process.request.schema.json",
+  "title": "PlaceProcess request (POST /v1/scheduler/place-process)",
+  "description": "1工程を、候補設備の既存スケジュールを見て、どの設備のどの区間に置くか決める。Python の _select_best_machine（repo 呼び出しを除く）に当たる。日時は RFC3339（オフセット付き）。Go は DB に触れず、入力の事実だけで計算する。",
+  "type": "object",
+  "required": ["process_start", "duration_minutes", "candidates"],
+  "additionalProperties": false,
+  "properties": {
+    "request_id": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "呼び出し側が付ける相関 ID（ログ用）。顧客名・製品名・注文の中身を入れない。"
+    },
+    "process_start": {
+      "$ref": "#/$defs/datetime",
+      "description": "工程の開始基準時刻（Python の current_process_start）。前の工程の終了時刻、または注文の開始基準時刻。"
+    },
+    "duration_minutes": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "工程の合計所要時間（分）。Python が (準備時間 + 単位時間 × 数量) / 60 で求めた値をそのまま渡す（Go で割り直さない）。0 のマイルストーン工程は Python 側で処理し、ここには来ない。"
+    },
+    "standalone": {
+      "type": "boolean",
+      "default": false,
+      "description": "true のとき、候補の existing / last_end / params を無視し、process_start からそのまま計算する（Python の standalone）。"
+    },
+    "calendar": {
+      "$ref": "#/$defs/calendar",
+      "description": "稼働カレンダーの上書き。省略または null で、土日休みの既定。"
+    },
+    "candidates": {
+      "type": "array",
+      "maxItems": 100,
+      "description": "候補設備。**並び順に意味がある**（完了時刻が同じなら先に書いた設備を選ぶ。Python の min() と同じ）。空配列は設備なしの工程（設備グループ未指定、またはメンバー未登録）。",
+      "items": { "$ref": "#/$defs/candidate" }
+    }
+  },
+  "$defs": {
+    "datetime": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "(Z|[+-][0-9]{2}:[0-9]{2})$",
+      "description": "RFC3339。タイムゾーンのオフセット必須（naive な日時は受け付けない）。"
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "description": "JST の暦日（YYYY-MM-DD）。"
+    },
+    "calendar": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "holidays": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/date" },
+          "description": "休日（is_holiday = true の日）。"
+        },
+        "workdays": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/date" },
+          "description": "稼働日の上書き（土日を稼働日にする日など）。優先順位は 稼働日の上書き → 休日 → 土日。"
+        }
+      }
+    },
+    "params": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "優先度解決後のスケジューリングパラメータ（Python の SchedulingParams）。解決は Python 側で行う。",
+      "properties": {
+        "guard_time_minutes": { "type": "integer", "minimum": 0, "default": 0 },
+        "min_slot_minutes": { "type": "integer", "minimum": 0, "default": 0 },
+        "max_fragments": { "type": "integer", "minimum": 1, "default": 10 }
+      }
+    },
+    "interval": {
+      "type": "object",
+      "required": ["start", "end"],
+      "additionalProperties": false,
+      "properties": {
+        "start": { "$ref": "#/$defs/datetime" },
+        "end": { "$ref": "#/$defs/datetime" }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "required": ["machine_id"],
+      "additionalProperties": false,
+      "properties": {
+        "machine_id": { "type": "integer", "description": "設備 ID。候補の中で重複させない。" },
+        "params": { "$ref": "#/$defs/params" },
+        "existing": {
+          "type": "array",
+          "maxItems": 10000,
+          "description": "この設備の既存スケジュール。**start の昇順**、各要素は start < end。Python が [process_start, process_start + 90日) と重なる分に絞って渡す（Go は絞り直さない）。空のときはギャップを作らず、last_end の後ろへ置く。",
+          "items": { "$ref": "#/$defs/interval" }
+        },
+        "last_end": {
+          "oneOf": [{ "$ref": "#/$defs/datetime" }, { "type": "null" }],
+          "description": "この設備の全スケジュールのうち最後の終了時刻（期間で絞らない。Python の get_last_end_time）。無ければ null。"
+        }
+      }
+    }
+  }
+}

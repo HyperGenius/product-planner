@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "place-process.response.schema.json",
+  "title": "PlaceProcess response (200)",
+  "description": "選ばれた設備と区間。Python が保存・次の工程の開始基準（completion）に使う。区間は常に Go が確定して返す（Python の segments が None のときの split_work_across_days も Go 側で行う）。",
+  "type": "object",
+  "required": ["machine_id", "placement", "start", "completion", "segments", "candidates"],
+  "additionalProperties": false,
+  "properties": {
+    "machine_id": {
+      "type": ["integer", "null"],
+      "description": "選ばれた設備。candidates が空のとき null。"
+    },
+    "placement": {
+      "enum": ["gap_fill", "append", "no_equipment"],
+      "description": "gap_fill: 既存スケジュールのギャップに詰めた／append: 末尾（last_end または process_start の後ろ）に置いた／no_equipment: 設備なし。シャドー比較の診断用。"
+    },
+    "start": { "$ref": "place-process.request.schema.json#/$defs/datetime", "description": "segments[0].start" },
+    "completion": { "$ref": "place-process.request.schema.json#/$defs/datetime", "description": "segments の最後の end。次の工程の process_start になる。" },
+    "segments": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "place-process.request.schema.json#/$defs/interval" },
+      "description": "区間（開始の昇順）。日またぎ・ギャップ詰めで複数になる。"
+    },
+    "candidates": {
+      "type": "array",
+      "description": "候補ごとの結果（リクエストと同じ順）。シャドー比較で、どの設備の判断が食い違ったかを見るための診断。",
+      "items": {
+        "type": "object",
+        "required": ["machine_id", "placement", "start", "completion"],
+        "additionalProperties": false,
+        "properties": {
+          "machine_id": { "type": "integer" },
+          "placement": { "enum": ["gap_fill", "append"] },
+          "start": { "$ref": "place-process.request.schema.json#/$defs/datetime" },
+          "completion": { "$ref": "place-process.request.schema.json#/$defs/datetime" }
+        }
+      }
+    }
+  }
+}

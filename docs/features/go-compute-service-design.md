@@ -1,0 +1,185 @@
+# Go 計算サービス（Cloud Run）の設計メモ
+
+Epic #762 / Issue #763（Phase 0）。`backend-go/` の計算を Cloud Run 上の内部サービスとして動かし、Render の本体から段階的に呼ぶための設計を決める。
+**本番のバックエンドは Python（Render）のまま**で、このメモは決定の記録であり、コードはまだ変えない。
+
+## 決定
+
+| 項目 | 決定 | 備考 |
+| --- | --- | --- |
+| API の粒度 | **b 工程単位**（`PlaceProcess`） | 入出力は DB 非依存の「事実」。将来 `ScheduleOrder`（注文単位）へ上げる |
+| 認証 | **公開 + 共有シークレット**（案2） | Cloud Run は `allUsers` に `run.invoker`。下記の対策を入れる |
+| Render のリージョン | Singapore (Southeast Asia) | Supabase は Tokyo（`aws-1-ap-northeast-1`） |
+| Cloud Run のリージョン | **`asia-southeast1`（Singapore）で始める**。Go が DB を読む段階で Tokyo（`asia-northeast1`）に移す | Render に近づけて Phase 5 の往復を短くする。移すときは Cloud Run を作り直す（URL が変わる） |
+| `min_instances` | **0**（冷間起動を許容） | シャドー比較は応答の経路の外なので、初回が遅くても本体に影響しない。常時の費用も出ない |
+
+## 粒度 b の境界
+
+Go に移す: `_select_best_machine` から repo 呼び出しを抜いた判断（`_try_gap_fill`・末尾追加へのフォールバック・設備間の `min(completion)`）。
+Python に残す: `schedule_order` の工程ループ、ルーティング・設備 ID・パラメータの取得、既存スケジュールの取得、保存。
+
+| | 内容 |
+| --- | --- |
+| 入力 | 工程の開始基準時刻、所要分、稼働カレンダー、`standalone`。候補設備ごとに、パラメータ、期間内の既存スケジュール（区間の配列）、`last_end` |
+| 出力 | 選ばれた設備、区間のリスト、完了時刻 |
+
+設計方針: 契約は DB 非依存の事実にする／純粋関数 `PlaceProcess` と HTTP ハンドラを分ける／`/v1/` で版を持ち足すだけにする／Python 側の呼び出しは1関数の裏に隠す。
+
+## 測定: 1回の `schedule_order`（dry_run）で何が起きるか
+
+合成データ・偽リポジトリで測った（DB・本番には触れていない）。工程数 3〜10、設備グループの設備数 1〜6、設備あたりの既存スケジュール 0〜300 件。
+
+| 条件 | `_try_gap_fill` の回数 | DB 読み込み（概算） | Python の計算時間 |
+| --- | --- | --- | --- |
+| 3 工程 × 3 設備 × 既存 50 件 | 9 | 約 18 回 | 約 1.6 ms |
+| 6 工程 × 3 設備 × 既存 300 件 | 18 | 約 27 回 | 約 15 ms |
+| 10 工程 × 6 設備 × 既存 300 件 | 60 | 約 76 回 | 約 49 ms |
+
+* `_try_gap_fill` の回数 ＝ 工程数 × 設備数。1工程あたり、設備ごとに `get_schedules_by_equipment`、空きが無いと `get_last_end_time`、さらに設備グループのメンバー取得が1回
+* 設定リポジトリを使う本番では、設備ごとのパラメータ解決（`get_effective_params`）の読み込みが**さらに**入る（上の表には含めていない）
+* **計算そのものは最大でも約 50 ms**。1回のシミュレーションの時間は、計算ではなく DB の往復（読み込み数十回）が占める
+* b の往復は工程数（3〜10 回）。a（関数単位）は 3〜60 回で、`_try_gap_fill` が DB 読み込みと一体なので Go に切っても Python が毎回読む → 採らない
+* 1工程の既存スケジュールの量は、合成データの 6 設備 × 300 件で約 180 KB（JSON）。本番の実測は最大でも 1 設備 72 行で、はるかに小さい（下記）
+
+## この測定から分かったこと
+
+1. **Python が DB を読み、Go が計算するだけの段階では、速くならない**。Go の計算が Python の約 50 ms 分ゼロになっても、工程ごとの HTTP の往復が足される。**速度の改善は、Go が DB の読み込みまで持つ段階（`ScheduleStore`）で初めて出る**。それまでの段階は、結果の一致を確かめ、運用に慣れるためのもの
+2. したがって Phase 5 の判断基準を次のように分ける
+   * シャドー比較の段階: **結果の差が 0 件**であること。速度は基準にしない
+   * 本体への影響を避けるため、**シャドー比較は応答の後（リクエストの経路の外）で呼ぶ**。Go が遅い・落ちていても、本体の応答時間は変わらない
+   * 速度の判断は、Go が DB を読む段階の設計時に、別 Issue で行う
+3. Render（Singapore）と Supabase（Tokyo）はすでに離れている。DB の読み込みの往復が 1 回ごとにその距離を払うので、読み込みの数十回がシミュレーションの時間を支配している可能性が高い（**未測定。推測**）。Go が DB を読む段階で Cloud Run を Supabase の近く（Tokyo）に置けば、この往復も減らせる
+
+## 本番データの実測（2026-12-13、読み取りのみ・集計値だけ）
+
+本番の DB に、件数と分布を数える SELECT と、`EXPLAIN ANALYZE`（SELECT のみ）だけを流した。製品名・顧客名・注文の中身は取っていない。
+
+| 項目 | 実測 |
+| --- | --- |
+| テナント / 設備 / 設備グループ / 製品 | 2 / 34 / 45 / 567 |
+| 生産スケジュール（全期間） | 5,191 行 |
+| 今後 90 日と重なる行 | 設備ありの行 339（7 設備。1 設備あたり 最小 4・中央値 64・p90 約 70・**最大 72**）、設備なしの行 924 |
+| 設備グループのメンバー数 | 中央値 1・**最大 4**（メンバーのあるグループ 42） |
+| 製品あたりの工程数（ルーティング） | 中央値 8・p90 11・最大 20（ルーティングのある製品 112） |
+| 設備グループが無い工程 | 922 工程中 363（約 39%） |
+| `get_schedules_by_equipment` の DB 内の実行時間 | 約 0.2 ms（`idx_schedules_equip_start` を使用。最も重い設備で 72 行） |
+| `get_last_end_time` の DB 内の実行時間 | 約 0.2 ms（`idx_schedules_tenant_equip_end`） |
+| `equipment_group_members` の取得 | 約 1 ms |
+
+### 読み取れること
+
+1. **データ量は小さい**。`existing` は 1 設備あたり最大 72 行（約 7 KB）で、合成データの 300 行の想定より 1 桁小さい。リクエストの大きさは問題にならない（上限は余裕を持って 1 MiB 程度でよい）
+2. **設備の候補はほとんど 1 つ**（中央値 1・最大 4）。`min(completion)` の比較より、ギャップ詰めと末尾追加の判断が主になる
+3. **工程の約 4 割は設備が無い**。この工程は `existing` を読まず、カレンダー計算だけで済む（Go に載せやすい。`no_equipment` の経路）
+4. **DB 内の実行時間は 0.2 ms と小さい**。1 回の DB 読み込みの時間は、ほぼ**ネットワークの往復**（Render の Singapore ↔ Supabase の Tokyo）で決まる
+5. 1 回のシミュレーションの DB 読み込みの見積もり（**推定。往復時間は未測定**）
+   * 中央値の製品: 工程 8 のうち設備ありは約 5。1 工程あたり、メンバー取得 1 ＋ 候補 1 × （パラメータ解決 最大 3 ＋ 既存 1 ＋ 最後の終了 最大 1）≒ 6 回。合計 約 30 回
+   * 最大の製品: 工程 20 のうち設備ありは約 12、候補が 4 のとき、1 工程あたり約 21 回。合計 約 250 回
+   * 往復を 70 ms と仮定すると、約 2 秒（中央値）〜約 17 秒（最大）。**計算の約 1〜10 ms を大きく超える**
+
+### 示唆
+
+* 速度の問題は、計算でなく **DB の往復の数**にある。Go に計算を移しても、Python が読む限り減らない（前の測定の結論と同じ）
+* DB の往復を減らすだけなら、Go を待たずに **Python 側で読み込みをまとめる**（設備グループのメンバー・パラメータ・既存スケジュールを、1 回のシミュレーションの最初に一括取得する）ことで、工程 × 候補の読み込みを数回に減らせる可能性がある。Go の移行（Epic #762）とは別の、独立した改善として検討に値する（別 Issue 候補。本 Epic の範囲外）
+* Go が DB を読む段階で Cloud Run を Tokyo に置く方針は、この往復を短くする意味でも妥当
+
+## Cloud Run のリージョン（決定: Singapore で始め、Go が DB を読む段階で Tokyo）
+
+| 案 | 長所 | 短所 |
+| --- | --- | --- |
+| `asia-southeast1`（Singapore） | Render と同じ地域。Phase 5 の往復が短い | Go が DB を読む段階では Supabase（Tokyo）と離れる |
+| `asia-northeast1`（Tokyo） | Supabase に近い。既存の GCP 基盤（tfstate）と同じ | Render との往復が長い（Singapore ↔ Tokyo） |
+
+リージョンは Cloud Run サービスの作り直しで変えられる（URL は変わる）。**Phase 5 は Render との往復が主なので `asia-southeast1` で始め、Go が DB を読む段階で Tokyo に移す**（決定）。Terraform は、リージョンを変数にして、移すときに値だけ変えられるようにする。Singapore ↔ Tokyo と同一地域の往復時間の実測は Phase 4（デプロイ後）に行う。
+
+`min_instances=0`（決定）。冷間起動で初回の呼び出しが遅くなるが、シャドー比較は応答の後に呼ぶので本体の応答時間には影響しない。冷間起動の時間は Phase 4 のデプロイ後に測り、タイムアウトを決める材料にする。Go が本体の応答の経路に入る段階（速度が基準になる段階）では `min_instances` を見直す。
+
+## 認証: 公開 + 共有シークレット
+
+Go は DB に触れず、渡された入力を計算するだけで、機密データを持たない。このため案2を採る。
+
+* リクエストヘッダー（例: `X-Internal-Secret`）のシークレットを、**定数時間比較**（`crypto/subtle`）で検証する。不一致は、ボディを読む前に 401 で返す
+* シークレットは GCP の Secret Manager が正本。Cloud Run には Secret 参照の環境変数で渡し、Render には同じ値を環境変数で置く（`CRON_SECRET` と同じ運用。Git に入れない）
+* **ローテーション**: 現在の値と次の値の2つを受け付けられるようにし、Render を切り替えてから古い値を消す（無停止）
+* 公開 URL でも費用が暴走しないよう、`max_instances` を小さく、リクエストのボディの上限を設け、予算アラートを置く
+* ログにシークレットと入力の中身を出さない（実データ・顧客情報をログや Issue に出さない方針）
+* `/healthz` はシークレット無しで 200 を返してよい（中身を返さない）
+
+## 入出力の JSON スキーマ案（`POST /v1/scheduler/place-process`）
+
+`docs/features/go-compute-service/` に置く。
+
+| ファイル | 内容 |
+| --- | --- |
+| `place-process.request.schema.json` | リクエスト（JSON Schema 2020-12） |
+| `place-process.response.schema.json` | 200 のレスポンス |
+| `error.schema.json` | 4xx / 5xx のエラー |
+| `examples/{gap-fill,append,no-equipment,standalone}.{request,response}.json` | 例。**期待値は Python 実装（`_select_best_machine`）を実行して作った**（休日をまたぐ日またぎ・ギャップ詰め・設備なし・standalone） |
+
+スキーマと例は、スキーマの検証（メタスキーマ、例がスキーマに合うこと、オフセットなしの日時と所要 0 を弾くこと）を通してある。
+
+### 設計の要点
+
+* **日時は RFC3339（オフセット必須）**。naive な日時は受け付けない。出力は JST（+09:00）で返し、比べるときは同一時刻かで比べる（既存の突き合わせの方針）
+* **`duration_minutes` は Python が求めた値をそのまま渡す**（`(準備 + 単位 × 数量) / 60`）。Go で割り直すと浮動小数点の演算順がずれるため
+* **`candidates` の並び順に意味がある**。完了時刻が同じなら先の設備を選ぶ（Python の `min()` と同じ）。空配列は「設備なし」（設備グループ未指定とメンバー未登録を、Go は区別しない）
+* **`existing` が空のときはギャップを作らず、`last_end` の後ろに置く**（Python の `_try_gap_fill` が空なら `None` を返すのと同じ）。最後の既存の後ろは「ギャップ」ではなく末尾追加で扱う
+* **`existing` の絞り込み（`process_start` から 90 日）は Python が行う**。Go は絞り直さない。`last_end` は期間で絞らない全体の最後の終了時刻
+* **区間は常に Go が確定して返す**。Python の `segments` が `None` のときの `split_work_across_days` も Go 側。Python は返った区間をそのまま保存する
+* `standalone` は、`existing` / `last_end` / `params` を無視する（`existing` を空・`last_end` を null にしたときと同じ結果になるはずなので、Phase 0.5 のテストで確かめる）
+* `placement`（`gap_fill` / `append` / `no_equipment`）と `candidates[]` は、**シャドー比較でどの判断が食い違ったかを見る診断**。保存には使わない
+
+### スキーマでは表せない検証（Go のハンドラで行い、`400 invalid_request`）
+
+* `existing` が start の昇順で、各要素が `start < end`
+* `candidates[].machine_id` の重複なし
+* `duration_minutes` が有限（NaN・無限大を弾く）
+* リクエストの大きさの上限（`413 payload_too_large`。上限値は Phase 1 で決める。本番の実測では 1 設備 72 行・約 7 KB。1 MiB 程度で十分）
+
+### エラー
+
+| status | code | 場合 |
+| --- | --- | --- |
+| 401 | `unauthorized` | シークレット不一致（ボディを読む前） |
+| 413 | `payload_too_large` | 上限超え |
+| 400 | `invalid_request` | スキーマ違反・上の検証 |
+| 422 | `calculation_failed` | カレンダー計算が失敗（Python の `ValueError` に当たる）。比べるときはメッセージでなく有無で比べる |
+| 500 | `internal` | 想定外 |
+
+### Python 側の対応（Phase 5 の呼び出しクライアント）
+
+`_select_best_machine` の repo 呼び出しを、リクエストを作る側に出す。
+
+| Python の呼び出し | リクエストのフィールド |
+| --- | --- |
+| `_get_equipment_ids_by_group` | `candidates[].machine_id`（空なら設備なし） |
+| `_resolve_params` | `candidates[].params` |
+| `schedule_repo.get_schedules_by_equipment(machine, start, start+90日)` | `candidates[].existing` |
+| `schedule_repo.get_last_end_time(machine)` | `candidates[].last_end` |
+| `calendar_config` | `calendar` |
+| `_resolve_placement` の `equipment_group_id is None` | `candidates: []` |
+
+### 残る論点
+
+* `last_end` と `existing` は設備ごとに2回の DB 読み込みで、今の Python と同じ数。b ではこの読み込みは減らない（Go が DB を読む段階で減る）
+* 将来の c（注文単位）では、リクエストに工程の配列を持たせ、`process_start` を先頭の工程だけにして、後ろの工程は Go が前の完了時刻から求める。b のフィールドはそのまま使える（足すだけ）
+* `existing` の絞り込みを Go に移すかは、Go が DB を読む段階で決める
+
+## 呼び出し箇所と切り替え
+
+* `schedule_order` を呼ぶ `routers/transaction/orders/simulation.py`・`approval_workflow.py`・`services/order_simulation_service.py` のうち、**まずシミュレーション（dry_run）だけ**をシャドー比較の対象にする。本番保存（`dry_run=False`）は、前の工程の保存結果が次の工程に見えるため、c（注文単位）の段階で扱う
+* 切り替えの単位: 環境変数（全体）→ テナント単位。リクエスト単位は不要
+* シャドー比較の結果は、差分があったときだけ構造化ログに残す（工程数・設備数・差の種類。顧客名・製品名・注文の中身は書かない）
+
+## 未決・次の作業
+
+* [x] Cloud Run のリージョン: Singapore で始め、Go が DB を読む段階で Tokyo
+* [x] `min_instances=0`
+* [ ] 往復のタイムアウト（冷間起動の時間を Phase 4 で測ってから決める。仮置きは、シャドー比較が応答の後なので長めでよい）
+* [x] 本番データの実測（上記。往復時間そのものは Render から測っていないので、Phase 4 のデプロイ後に実測する）
+* [x] 入出力の JSON スキーマ案（上記。レビューして確定する）
+* [ ] `standalone` が「`existing` を空・`last_end` を null にした場合」と同じ結果になるかを、Phase 0.5 のゴールデンテストで確かめる
+
+## 測定の方法
+
+`schedule_order(dry_run=True)` を、偽の `ProductRepository` / `ScheduleRepository`（メモリ上のリスト）で動かし、`_try_gap_fill`・`_greedy_fill_gaps`・各リポジトリのメソッドの呼び出し回数と、1回あたりの経過時間を数えた（20 回の平均）。既存スケジュールは固定シードの乱数で作った。設定リポジトリは `None`（既定パラメータ）なので、パラメータ解決の読み込みは数えていない。

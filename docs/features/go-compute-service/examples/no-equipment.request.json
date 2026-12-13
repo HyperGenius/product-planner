@@ -1,0 +1,7 @@
+{
+  "request_id": "example",
+  "process_start": "2026-12-14T09:00:00+09:00",
+  "duration_minutes": 200.0,
+  "standalone": false,
+  "candidates": []
+}
