@@ -8,8 +8,12 @@ Cloud Run の計算サービスとして段階的に使う計画（Epic #762）�
 
 - **Python 実装を正とする**。Go 側で「直す」のでなく、まず同じ結果にする。Python の挙動が仕様か不具合か分からないときも
   そのまま再現し、差を直すかどうかは別 Issue で決める（例: 開始が休憩中のときの `calculate_remaining_work_minutes`）
-- 移すのは **DB に触れない計算**だけ。リポジトリ（`schedule_repo` / `product_repo` 等）を呼ぶ関数は対象外
-- Python 側の計算を変えたら、Go にも同じ変更を入れ、`golden.json` を作り直して通ることを確かめる（二重実装なので片方だけ変えない）
+- 移すのは **DB に触れない計算**だけ。リポジトリ（`schedule_repo` / `product_repo` 等）を呼ぶ関数は対象外。
+  ただし repo 呼び出しを外に出せる判断は移す: `_select_best_machine` は、既存スケジュール・パラメータ・最後の終了時刻を
+  **呼び出し側が事実として渡す**形の `scheduler.PlaceProcess` にした（入出力は [docs/features/go-compute-service/](../docs/features/go-compute-service/) の JSON スキーマ。Issue #765）。
+  `existing` の期間（90 日）での絞り込みは呼び出し側が行い、Go は絞り直さない
+- Python 側の計算を変えたら、Go にも同じ変更を入れ、`golden.json` を作り直して通ることを確かめる（二重実装なので片方だけ変えない）。
+  `_select_best_machine` / `_try_gap_fill` / `_resolve_placement` を変えたときは `PlaceProcess` と `gen_golden.py` の `build_place_cases()` も同じように変える
 
 ## 突き合わせテスト
 
@@ -21,6 +25,9 @@ Cloud Run の計算サービスとして段階的に使う計画（Epic #762）�
   `golden.json` が無いと突き合わせのテストは skip されるので、**通ったと言う前に生成してあるか確かめる**
 - 移植したロジックを足したら `gen_golden.py` にもケースを足す。**足したケースがテストの検出力を持つか**は、Go のコードをわざと
   壊して落ちるかで確かめる（許容誤差 0.01→0.02 は最初のケースでは検出できず、境界の値を足して検出できた）
+- `scheduler/place_test.go` は `docs/features/go-compute-service/examples/`（期待値は Python が作ってリポジトリに入れてある）を読むので、
+  `golden.json` が無くても動く。`standalone` が「`existing` を空・`last_end` を null にした場合」と同じ結果になること、完了時刻が同じ候補は
+  リクエストの並びで先を選ぶこと（Python の `min()`）もここで確かめる
 - 比べ方: 時刻は同一時刻か（`Equal`）で比べ、`isoformat` と RFC3339 の表記差は問わない。例外はメッセージでなく有無で比べる
   （メッセージは言語で違う）。浮動小数点は `1e-9` 以内で比べる
 - `gen_golden.py` の入力は固定の組み合わせと固定シードの乱数だけにし、再生成しても同じ出力にする

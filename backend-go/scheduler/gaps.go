@@ -2,6 +2,7 @@
 package scheduler
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/HyperGenius/product-planner/backend-go/calendar"
@@ -9,16 +10,33 @@ import (
 
 // Params は SchedulingParams のうちギャップ詰め込みで使うもの。
 type Params struct {
-	GuardTimeMinutes int
-	MinSlotMinutes   int
-	MaxFragments     int
+	GuardTimeMinutes int `json:"guard_time_minutes"`
+	MinSlotMinutes   int `json:"min_slot_minutes"`
+	MaxFragments     int `json:"max_fragments"`
+}
+
+// DefaultParams は Python の SchedulingParams の既定値（ガードタイム 0・最低スロット 0・最大断片数 10）。
+func DefaultParams() Params { return Params{MaxFragments: 10} }
+
+// UnmarshalJSON は省略されたフィールドに既定値を入れる（スキーマの default と同じ）。
+func (p *Params) UnmarshalJSON(b []byte) error {
+	type plain Params
+	v := plain(DefaultParams())
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*p = Params(v)
+	return nil
+}
+
+// Interval は (開始, 終了) の時刻の組。既存スケジュールと、返す区間に使う。
+type Interval struct {
+	Start time.Time `json:"start"`
+	End   time.Time `json:"end"`
 }
 
 // Existing は設備に既に入っているスケジュール（開始時刻の昇順で渡す）。
-type Existing struct {
-	Start time.Time
-	End   time.Time
-}
+type Existing = Interval
 
 // BuildGaps は既存スケジュールとガードタイムから使用可能なギャップを作る。
 // existing が空のときは nil を返す（Python 版は呼び出し側で空を弾いているため到達しない）。

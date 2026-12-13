@@ -59,9 +59,18 @@ type gapCase struct {
 	ExpectFill []segJSON `json:"expect_fill"`
 }
 
+type placeCase struct {
+	Request scheduler.PlaceRequest `json:"request"`
+	Expect  struct {
+		Error bool                     `json:"error"`
+		Value *scheduler.PlaceResponse `json:"value"`
+	} `json:"expect"`
+}
+
 type golden struct {
-	Calendar []calCase `json:"calendar"`
-	Gaps     []gapCase `json:"gaps"`
+	Calendar []calCase   `json:"calendar"`
+	Gaps     []gapCase   `json:"gaps"`
+	Place    []placeCase `json:"place"`
 }
 
 func load(t *testing.T) golden {
@@ -230,4 +239,65 @@ func TestGapsMatchPython(t *testing.T) {
 		}
 	}
 	t.Logf("%d gap cases", len(g.Gaps))
+}
+
+// PlaceProcess（_select_best_machine）を Python と比べる（Issue #765）。
+func TestPlaceProcessMatchesPython(t *testing.T) {
+	g := load(t)
+	if len(g.Place) == 0 {
+		t.Fatal("golden.json に place が無い。gen_golden.py で作り直す")
+	}
+	failed := 0
+	for i, c := range g.Place {
+		got, err := scheduler.PlaceProcess(c.Request)
+		if c.Expect.Error != (err != nil) {
+			failed++
+			t.Errorf("place case %d: error ok=%v, want %v (%v)", i, err != nil, c.Expect.Error, err)
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		if msg := diffPlace(t, *c.Expect.Value, got); msg != "" {
+			failed++
+			if failed <= 20 {
+				t.Errorf("place case %d: %s", i, msg)
+			}
+		}
+	}
+	t.Logf("%d place cases, %d mismatches", len(g.Place), failed)
+	if failed > 0 {
+		t.Fatalf("%d place cases differ from the Python implementation", failed)
+	}
+}
+
+func diffPlace(t *testing.T, want, got scheduler.PlaceResponse) string {
+	t.Helper()
+	if (want.MachineID == nil) != (got.MachineID == nil) || (want.MachineID != nil && *want.MachineID != *got.MachineID) {
+		return "machine_id differs"
+	}
+	if want.Placement != got.Placement {
+		return "placement differs: want " + want.Placement + ", got " + got.Placement
+	}
+	if !want.Start.Equal(got.Start) || !want.Completion.Equal(got.Completion) {
+		return "start/completion differ"
+	}
+	if len(want.Segments) != len(got.Segments) {
+		return "segment count differs"
+	}
+	for i := range want.Segments {
+		if !want.Segments[i].Start.Equal(got.Segments[i].Start) || !want.Segments[i].End.Equal(got.Segments[i].End) {
+			return "segments differ"
+		}
+	}
+	if len(want.Candidates) != len(got.Candidates) {
+		return "candidate count differs"
+	}
+	for i := range want.Candidates {
+		w, g := want.Candidates[i], got.Candidates[i]
+		if w.MachineID != g.MachineID || w.Placement != g.Placement || !w.Start.Equal(g.Start) || !w.Completion.Equal(g.Completion) {
+			return "candidates differ"
+		}
+	}
+	return ""
 }
