@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - 'backend-go/**'
+      - 'scripts/check-backend-go-dockerfile.sh'
       - '.github/workflows/ci-backend-go.yml'
   # PR の run で保存したキャッシュはその PR からしか復元できないので、main でも走らせて
   # 全 PR が初回から使えるキャッシュを作る
@@ -14,6 +15,7 @@ on:
       - main
     paths:
       - 'backend-go/**'
+      - 'scripts/check-backend-go-dockerfile.sh'
       - '.github/workflows/ci-backend-go.yml'
 
 jobs:
@@ -30,6 +32,10 @@ jobs:
         with:
           go-version-file: backend-go/go.mod
           cache-dependency-path: backend-go/go.mod
+
+      # Dockerfile の Go の版が go.mod と合っているか（pre-commit と同じスクリプト。Issue #769）
+      - name: Check Dockerfile Go version
+        run: ../scripts/check-backend-go-dockerfile.sh
 
       # pre-commit の go-fmt を通さずに（--no-verify 等で）入った未整形のコードを検出する
       - name: Format check (gofmt)

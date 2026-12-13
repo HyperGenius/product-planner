@@ -62,3 +62,10 @@ repos:
       pass_filenames: false
       require_serial: true
       files: ^backend-go/(.*\.go|go\.mod|go\.sum|\.golangci\.yml|\.golangci-lint-version)$
+    # backend-go/Dockerfile の Go の版が go.mod と合っているか（Issue #769）。Docker は要らない（文字列を比べるだけ）
+    - id: backend-go-dockerfile
+      name: backend-go-dockerfile
+      language: unsupported_script
+      entry: scripts/check-backend-go-dockerfile.sh
+      pass_filenames: false
+      files: ^backend-go/(Dockerfile|go\.mod)$
