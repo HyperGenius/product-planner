@@ -25,7 +25,7 @@ Python バックエンドの計算部分を Go で再実装する場所（Issue 
 - `gen_golden.py` の入力は固定の組み合わせと固定シードの乱数だけにし、再生成しても同じ出力にする
 - `gen_golden.py` は `backend/pyproject.toml` の ruff 設定に従う。変えたらリポジトリルートから
   `backend/.venv/bin/ruff check --config=backend/pyproject.toml backend-go/testdata/gen_golden.py` と `ruff format` を通す
-  （pre-commit は `backend-go/` を対象にしない）
+  （pre-commit の Go のフックは `.py` を見ない）
 
 ## Python と合わせるときの落とし穴
 
@@ -42,5 +42,21 @@ Python バックエンドの計算部分を Go で再実装する場所（Issue 
 
 ## 開発ツール
 
-- Go のバージョンは `go.mod` に従う。`gofmt -l .`（出力が空）と `go vet ./...` を通してからコミットする
-- `go test ./...` はリポジトリではなく `backend-go/` で実行する。CI の Go ジョブはまだ無いので、手元で通す
+Python の ruff（lint・format）と mypy に当たるものを、手元（pre-commit）と CI の両方で動かす（Issue #760）。
+
+| Python | Go | 設定 |
+| --- | --- | --- |
+| `ruff format` | `golangci-lint fmt`（gofmt + goimports） | `.golangci.yml` の `formatters` |
+| `ruff check` | `golangci-lint run`（standard: errcheck / govet / ineffassign / staticcheck / unused） | `.golangci.yml` の `linters` |
+| `mypy` | Go のコンパイラと `go vet` | — |
+
+- Go のバージョンは `go.mod` に従う（CI は `actions/setup-go` の `go-version-file`）
+- **`golangci-lint` の版は `.golangci-lint-version` だけで持つ**。pre-commit のラッパー（`scripts/run-backend-go-tool.sh`）と
+  CI（`.github/workflows/ci-backend-go.yml`）が同じファイルを読む。PATH 上の版が違うと、ラッパーは黙って通さず失敗させる。
+  版を上げるときはこのファイルを変え、`brew upgrade golangci-lint`（または `go install ...@v<版>`）で手元も揃える
+- pre-commit は `backend-go/` の変更で `go-fmt`（自動整形。直したら `git add` して再コミット）と `golangci-lint` を動かす。
+  `golangci-lint` は渡したファイルでなく `backend-go/` 全体を見る（他のファイルへの影響を見落とさないため）
+- 手で動かすとき: `cd backend-go && golangci-lint run && gofmt -l . && go vet ./...`（出力が空・0 issues）。
+  goimports は gofmt が通す import の空行（`_` の import の前など）も指摘するので、gofmt だけで済ませない
+- `testdata/` は生成物・スクリプトを含むので lint・format の対象外
+- `go test ./...` は CI で動かしていない（`golden.json` の生成に Python 環境が要るため）。手元で `backend-go/` から実行する

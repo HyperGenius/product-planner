@@ -1,0 +1,18 @@
+# golangci-lint の設定（Issue #760）。版は .golangci-lint-version だけで持つ。
+# 既定（standard: errcheck / govet / ineffassign / staticcheck / unused）から始め、既存コードが通る状態で足す。
+version: "2"
+
+linters:
+  default: standard
+  exclusions:
+    paths:
+      # 生成物・スクリプトを含む（go ツールチェーンも testdata は対象にしない）
+      - testdata
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  exclusions:
+    paths:
+      - testdata
