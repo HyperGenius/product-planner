@@ -1,0 +1,26 @@
+{
+  "machine_id": 1,
+  "placement": "gap_fill",
+  "start": "2026-12-14T10:10:00+09:00",
+  "completion": "2026-12-14T14:30:00+09:00",
+  "segments": [
+    {
+      "start": "2026-12-14T10:10:00+09:00",
+      "end": "2026-12-14T14:30:00+09:00"
+    }
+  ],
+  "candidates": [
+    {
+      "machine_id": 1,
+      "placement": "gap_fill",
+      "start": "2026-12-14T10:10:00+09:00",
+      "completion": "2026-12-14T14:30:00+09:00"
+    },
+    {
+      "machine_id": 2,
+      "placement": "append",
+      "start": "2026-12-15T13:00:00+09:00",
+      "completion": "2026-12-15T16:20:00+09:00"
+    }
+  ]
+}

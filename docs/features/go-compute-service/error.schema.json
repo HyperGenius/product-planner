@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "error.schema.json",
+  "title": "Error response (4xx / 5xx)",
+  "type": "object",
+  "required": ["error"],
+  "additionalProperties": false,
+  "properties": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": ["unauthorized", "payload_too_large", "invalid_request", "calculation_failed", "internal"],
+          "description": "401 unauthorized（シークレット不一致。ボディを読む前）／413 payload_too_large／400 invalid_request（スキーマ違反・昇順でない・start >= end・machine_id の重複・オフセットなし）／422 calculation_failed（カレンダー計算が失敗。Python の ValueError に当たる）／500 internal"
+        },
+        "message": { "type": "string", "description": "原因の説明。入力の中身（日時以外の値）は入れない。シャドー比較では、メッセージでなく有無で比べる（言語で違うため）。" },
+        "field": { "type": "string", "description": "invalid_request のとき、問題のフィールド（例: candidates[1].existing[3].start）。" }
+      }
+    }
+  }
+}

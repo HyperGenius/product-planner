@@ -2,6 +2,7 @@
 
 Python バックエンドの計算部分を Go で再実装する場所（Issue #758）。**本番のバックエンドは Python のまま**で、ここはまだ本番から呼ばれない。
 経緯と範囲は [docs/features/go-calendar-port.md](../docs/features/go-calendar-port.md)。
+Cloud Run の計算サービスとして段階的に使う計画（Epic #762）の設計は [docs/features/go-compute-service-design.md](../docs/features/go-compute-service-design.md)。
 
 ## 移植の基本方針
 

@@ -4,6 +4,8 @@
 `scheduler_logic.py` の DB に触れない計算部分を Go（`backend-go/`）で再実装した。
 **本番のバックエンドは Python のまま**で、この変更は本番の挙動に影響しない。
 
+この移植を Cloud Run の計算サービスとして段階的に使う計画（Epic #762）は [go-compute-service-design.md](go-compute-service-design.md)。
+
 ## 範囲
 
 | Go | 移植元 |

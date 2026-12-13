@@ -1,0 +1,23 @@
+{
+  "request_id": "example",
+  "process_start": "2026-12-14T09:00:00+09:00",
+  "duration_minutes": 200.0,
+  "standalone": true,
+  "candidates": [
+    {
+      "machine_id": 1,
+      "params": {
+        "guard_time_minutes": 0,
+        "min_slot_minutes": 0,
+        "max_fragments": 10
+      },
+      "existing": [
+        {
+          "start": "2026-12-14T09:00:00+09:00",
+          "end": "2026-12-14T17:00:00+09:00"
+        }
+      ],
+      "last_end": "2026-12-14T17:00:00+09:00"
+    }
+  ]
+}
