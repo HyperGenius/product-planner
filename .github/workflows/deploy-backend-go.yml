@@ -105,14 +105,14 @@ jobs:
           # 冷間起動の最初の 1 回が遅いことがあるので、リトライする（最大 約 2 分）
           ok=false
           for i in $(seq 1 12); do
-            body="$(curl -s -m 20 -w '\n%{http_code}' "${tag_url}/healthz" || true)"
+            body="$(curl -s -m 20 -w '\n%{http_code}' "${tag_url}/health" || true)"
             code="${body##*$'\n'}"
             # プレースホルダのイメージも 200 を返すので、計算サービスの応答（{"status":"ok"}）かまで見る
             if [ "$code" = "200" ] && [[ "$body" == *'"status":"ok"'* ]]; then ok=true; break; fi
-            echo "healthz がまだ通りません（${i}/12、HTTP ${code}）"
+            echo "health がまだ通りません（${i}/12、HTTP ${code}）"
             sleep 10
           done
-          $ok || { echo "healthz が通らないので、トラフィックを切り替えません" >&2; exit 1; }
+          $ok || { echo "health が通らないので、トラフィックを切り替えません" >&2; exit 1; }
 
           # シークレット無しの place-process が 401（認証が有効で、CALC_SERVICE_SECRET を読めて起動できている）
           code="$(curl -s -m 20 -o /dev/null -w '%{http_code}' -X POST \

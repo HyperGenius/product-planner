@@ -149,7 +149,8 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}()
 
 	switch r.URL.Path {
-	case "/healthz":
+	// /healthz は使わない: Cloud Run の手前（Google Front End）が奪い、コンテナに届かず 404 になる（Issue #773）
+	case "/health":
 		info.route = routeHealth
 		if r.Method != http.MethodGet {
 			s.methodNotAllowed(w, info, http.MethodGet)
@@ -170,7 +171,7 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 }
 
 const (
-	routeHealth = "healthz"
+	routeHealth = "health"
 	routePlace  = "place-process"
 )
 

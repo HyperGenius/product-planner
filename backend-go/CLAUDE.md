@@ -99,4 +99,5 @@ Python の ruff（lint・format）と mypy に当たるものを、手元（pre-
   **`gen_golden.py` が新しい Python のモジュールを読むようになったら、ここにも足す**（足さないと、そのファイルだけを変えた PR で突き合わせが走らない）
 - `main` への push（`backend-go/**`）で `deploy-backend-go.yml` が、同じテスト → build → push → `--no-traffic` のデプロイ → スモークテスト → トラフィックの切り替えを行う。
   **イメージ以外の設定（環境変数・シークレット・リソース）は Terraform が持つ**ので、`gcloud run deploy` には渡さない。手順・ロールバックは `docs/infra/go-compute-service-gcp.md`
+- **ヘルスチェックのパスに `/healthz` を使わない**（`/health`）。Cloud Run の手前（Google Front End）が `/healthz` を奪い、コンテナに届かず HTML の 404 になる（Issue #773 の初回デプロイで、スモークテストが 404 で落ちて分かった）。同じ理由で、`/healthz` を外から叩く設計は避ける
 - 手元の確認は `backend-go/` から `go test ./...`（`golden.json` を先に作る）

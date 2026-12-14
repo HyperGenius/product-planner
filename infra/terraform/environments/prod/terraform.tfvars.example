@@ -47,7 +47,7 @@ calc_service = {
   # max_instances        = 3
   # memory               = "256Mi"
   # mount_next_secret    = false  # シークレットのローテーション中だけ true
-  # startup_probe        = false  # 初回デプロイで計算サービスのイメージが載った後に true（/healthz の起動プローブ）
+  # startup_probe        = false  # 初回デプロイで計算サービスのイメージが載った後に true（/health の起動プローブ）
   # manage_public_invoker = false # 組織のポリシーで allUsers が拒否される環境では false のまま、手作業で付ける
 }
 
