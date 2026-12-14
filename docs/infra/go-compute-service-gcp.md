@@ -74,16 +74,24 @@ terraform apply -var-file=environments/prod/terraform.tfvars
 
 #763 の決定は「公開 + 共有シークレット」。組織のポリシーが `allUsers` を拒否する場合は、最初に一度だけ手で付ける。
 
-1. 組織のポリシー管理者が、このプロジェクトだけ `iam.allowedPolicyMemberDomains`（ドメイン制限共有）を一時的に緩める（コンソール: IAM と管理 → 組織のポリシー → 親のポリシーをオーバーライド）
+1. 組織のポリシー管理者（`roles/orgpolicy.policyAdmin`）が、このプロジェクトだけ `iam.allowedPolicyMemberDomains`（ドメイン制限共有）を一時的に緩める（コンソール: IAM と管理 → 組織のポリシー → 親のポリシーをオーバーライド。CLI なら下記）
+   ```bash
+   # この制約はリスト型なので disable-enforce は使えない（CONSTRAINT_TYPE_MISMATCH）。set-policy で緩める
+   printf 'constraint: constraints/iam.allowedPolicyMemberDomains\nlistPolicy:\n  allValues: ALLOW\n' > allow-all.yaml
+   gcloud resource-manager org-policies set-policy allow-all.yaml --project=<project-id>
+   ```
+   **反映に数分かかる**。直後のバインディングが同じエラー（`do not belong to a permitted customer`）で失敗したら、数分待って再実行する
 2. バインディングを付ける
    ```bash
    gcloud run services add-iam-policy-binding calc-service \
      --region=<calc_service.region> --member=allUsers --role=roles/run.invoker --project=<project-id>
    ```
-3. ポリシーを元に戻す。**付けた後に戻しても、既存のバインディングが残ることを `get-iam-policy` で確かめる**（ポリシーは付けるときに評価される想定。残らない環境なら、この方式は使えない）
+3. ポリシーを元に戻す（CLI: `gcloud resource-manager org-policies delete iam.allowedPolicyMemberDomains --project=<project-id>`。`allow-all.yaml` も消す）。**付けた後に戻しても、既存のバインディングが残ることを `get-iam-policy` で確かめる**（ポリシーは付けるときに評価される想定。残らない環境なら、この方式は使えない）
 4. `manage_public_invoker` は `false` のままにする（Terraform の管理外）。`true` にすると、同じバインディングを Terraform が付ける（ポリシーを緩めた状態で `apply` する）
 
 ポリシーを緩められない場合は、公開をやめて「認証必須 + ID トークン」（#763 の案 1）に戻す必要がある。Epic #762 で決定を見直す。
+
+Cloud Run のサービスを作り直すと（リージョン移動・`service_name` の変更・`destroy` からの再作成）、このバインディングは消えるので、同じ手作業が要る。
 
 ## シークレットのローテーション
 
