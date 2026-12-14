@@ -216,6 +216,7 @@ gcloud run services update-traffic calc-service --region=$R --project=$P --to-re
 ## 注意
 
 * Workload Identity のプール・プロバイダは、削除しても 30 日は同じ ID を再利用できない。`destroy` して作り直すときは、ID を変える
+* **CI のデプロイの後の `terraform plan` には、`template.revision`（リビジョン名）が `"calc-service-0000N-xxx" -> null` になる差分が 1 つ出る**（`gcloud run deploy` が毎回名前を付けるため）。これは想定どおりで、`apply` しても同じイメージ・設定の新しいリビジョンができるだけ。`revision` を `ignore_changes` に入れると、設定を変える更新が「同じ名前で中身が違う」と 409 になるので入れない
 * `ignore_changes` で CI が付けるラベル・注釈・イメージを無視している。Terraform でコンテナの設定（環境変数・リソース）を変えると新しいリビジョンになるが、イメージは今動いているものが維持される
 * Cloud Run の `startup_probe`（`/health`）は、初回デプロイで計算サービスのイメージが載った**後**に `calc_service.startup_probe = true` にする（プレースホルダは `/health` を持たず、先に付けると起動に失敗する）
 * Terraform の state・tfvars は Git に入れない（`.gitignore` 済み）。このドキュメントには実際のプロジェクト ID・番号・メールアドレスを書かない
