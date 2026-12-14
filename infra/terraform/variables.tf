@@ -54,6 +54,10 @@ variable "calc_service" {
     concurrency     = optional(number, 80)
     timeout_seconds = optional(number, 30)
 
+    # true にすると、起動プローブ（GET /healthz）を付ける。**初回デプロイで計算サービスのイメージが載った後**に true にする
+    # （最初のプレースホルダのイメージは /healthz を持たないので、先に付けると起動に失敗する）。Issue #773
+    startup_probe = optional(bool, false)
+
     # ローテーション中だけ true にして、次のシークレットをマウントする（version が無いと、デプロイが失敗する）。
     mount_next_secret = optional(bool, false)
     # true にすると allUsers に run.invoker を付ける。組織のポリシー（ドメイン制限共有）で拒否される環境では

@@ -1,0 +1,130 @@
+name: Deploy Backend Go (Cloud Run)
+
+# 計算サービス（backend-go）を Cloud Run にデプロイする（Epic #762 / Issue #773）。
+# 手順・ロールバック・初回の順序は docs/infra/go-compute-service-gcp.md。
+#
+# WIF の条件は「このリポジトリの refs/heads/main」。main 以外（PR・別ブランチ）からは認証が通らない。
+# workflow_dispatch も main から実行すること。
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'backend-go/**'
+      - '.github/workflows/deploy-backend-go.yml'
+  workflow_dispatch:
+    inputs:
+      image_sha:
+        description: '再デプロイするイメージのタグ（git SHA）。空なら、今の main を build して載せる'
+        required: false
+        default: ''
+
+# デプロイを重ねて走らせない。実行中のデプロイは中断しない（途中で止めると、リビジョンだけ増えて切り替わらない）
+concurrency:
+  group: deploy-backend-go
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci-backend-go.yml
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # WIF（OIDC）
+    env:
+      # terraform output の値（秘密ではないので Variables。docs/infra/go-compute-service-gcp.md）
+      REGION: ${{ vars.CALC_SERVICE_REGION }}
+      SERVICE: ${{ vars.CALC_SERVICE_NAME }}
+      IMAGE_REPO: ${{ vars.CALC_SERVICE_IMAGE_REPOSITORY }}
+      TAG: candidate
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.CALC_SERVICE_WIF_PROVIDER }}
+          service_account: ${{ vars.CALC_SERVICE_DEPLOYER_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      # プロジェクトはイメージのパス（<region>-docker.pkg.dev/<project>/<repo>）から取る（Variables を増やさない）
+      - name: Set project
+        run: |
+          project="$(cut -d/ -f2 <<< "${IMAGE_REPO}")"
+          [ -n "$project" ] || { echo "CALC_SERVICE_IMAGE_REPOSITORY の形式が不正です" >&2; exit 1; }
+          echo "CLOUDSDK_CORE_PROJECT=${project}" >> "$GITHUB_ENV"
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+
+      # タグは git SHA（latest は使わない）。入力があれば、その SHA のイメージを再利用する（ロールバックの別の経路）
+      - name: Decide image
+        id: image
+        run: |
+          sha="${INPUT_SHA:-$GITHUB_SHA}"
+          if [[ ! "$sha" =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "image_sha が不正です" >&2
+            exit 1
+          fi
+          echo "image=${IMAGE_REPO}/server:${sha}" >> "$GITHUB_OUTPUT"
+          echo "build=$([ -z "$INPUT_SHA" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+        env:
+          INPUT_SHA: ${{ inputs.image_sha }}
+
+      - name: Build and push
+        if: steps.image.outputs.build == 'true'
+        run: |
+          docker build -t "${IMAGE}" backend-go
+          docker push "${IMAGE}"
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+
+      # トラフィックを流さずに新しいリビジョンを作る。環境変数・シークレット・リソースの設定は渡さない（Terraform が持つ）
+      - name: Deploy (no traffic)
+        run: |
+          gcloud run deploy "${SERVICE}" \
+            --region="${REGION}" \
+            --image="${IMAGE}" \
+            --no-traffic \
+            --tag="${TAG}" \
+            --quiet
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+
+      # 新しいリビジョンのタグ付き URL に対して確かめる（公開なので認証なしで届く。シークレットの値は CI に渡さない）
+      - name: Smoke test
+        run: |
+          url="$(gcloud run services describe "${SERVICE}" --region="${REGION}" --format='value(status.url)')"
+          tag_url="https://${TAG}---${url#https://}"
+
+          # 冷間起動の最初の 1 回が遅いことがあるので、リトライする（最大 約 2 分）
+          ok=false
+          for i in $(seq 1 12); do
+            body="$(curl -s -m 20 -w '\n%{http_code}' "${tag_url}/healthz" || true)"
+            code="${body##*$'\n'}"
+            # プレースホルダのイメージも 200 を返すので、計算サービスの応答（{"status":"ok"}）かまで見る
+            if [ "$code" = "200" ] && [[ "$body" == *'"status":"ok"'* ]]; then ok=true; break; fi
+            echo "healthz がまだ通りません（${i}/12、HTTP ${code}）"
+            sleep 10
+          done
+          $ok || { echo "healthz が通らないので、トラフィックを切り替えません" >&2; exit 1; }
+
+          # シークレット無しの place-process が 401（認証が有効で、CALC_SERVICE_SECRET を読めて起動できている）
+          code="$(curl -s -m 20 -o /dev/null -w '%{http_code}' -X POST \
+            -H 'Content-Type: application/json' -d '{}' \
+            "${tag_url}/v1/scheduler/place-process")"
+          [ "$code" = "401" ] || { echo "place-process が 401 でなく ${code} です。切り替えません" >&2; exit 1; }
+          echo "smoke test OK"
+
+      # スモークテストが通ったときだけ、トラフィックを新しいリビジョンに切り替え、確認用のタグを外す
+      - name: Shift traffic
+        run: |
+          gcloud run services update-traffic "${SERVICE}" \
+            --region="${REGION}" \
+            --to-latest \
+            --remove-tags="${TAG}"

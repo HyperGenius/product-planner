@@ -229,6 +229,21 @@ resource "google_cloud_run_v2_service" "calc_service" {
         cpu_idle = true
       }
 
+      # 起動プローブ。計算サービスのイメージが載った後に startup_probe = true にする（プレースホルダは /healthz を持たない）。
+      # ignore_changes はイメージ以外のコンテナの設定には効かないので、プローブは Terraform が持つ
+      dynamic "startup_probe" {
+        for_each = local.cs.startup_probe ? [1] : []
+        content {
+          http_get {
+            path = "/healthz"
+            port = 8080
+          }
+          period_seconds    = 2
+          timeout_seconds   = 1
+          failure_threshold = 15
+        }
+      }
+
       # PORT は Cloud Run が渡す（container_port）ので設定しない
       env {
         name = "CALC_SERVICE_SECRET"
@@ -267,6 +282,8 @@ resource "google_cloud_run_v2_service" "calc_service" {
       annotations,
       client,
       client_version,
+      # デプロイ（--no-traffic → update-traffic）がトラフィックの配分とタグを書き換える
+      traffic,
     ]
   }
 
