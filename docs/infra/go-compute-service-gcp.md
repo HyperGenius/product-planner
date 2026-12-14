@@ -192,6 +192,20 @@ gcloud run services update-traffic calc-service --region=$R --project=$P --to-re
 * 別の経路: Actions の `workflow_dispatch` で `image_sha` に、以前のイメージの git SHA を指定する（Artifact Registry に残っている最新 10 個まで。ビルドはせず、そのイメージをスモークテストを通して載せ直す）
 * 戻した後に `terraform plan` で `traffic` の差分が出ないこと（`ignore_changes` 済み）
 
+### デプロイが失敗したあと
+
+壊れたイメージは 2 段階で止まり、本番のトラフィックは旧リビジョンのまま変わらない（Issue #773 で、わざと壊したイメージで確認した）。
+
+1. 起動プローブ（`/health`）に失敗するイメージ → `gcloud run deploy` が失敗する（スモークテストには進まない）
+2. 起動はするが `/health` の本文が違う・認証が効かないイメージ → スモークテストが失敗し、トラフィックを切り替えない
+
+**失敗した後は、サービスの「最新のテンプレート」が失敗したイメージを指したままになる**（トラフィックは旧リビジョンに固定されたまま）。この状態で `terraform apply` すると、Terraform は state にある（失敗した）イメージで新しいリビジョンを作って失敗する。次のどちらかで戻してから、Terraform を使う。
+
+* 直す変更を `main` にマージして、自動デプロイを通す
+* 直前に動いていたイメージの SHA で、Actions の `workflow_dispatch`（`image_sha`）を実行する（スモークテストを通して載せ直し、トラフィックを `--to-latest` に戻す）
+
+失敗したリビジョンとタグ `candidate` は、次のデプロイが付け替える。気になるなら `gcloud run revisions delete`（トラフィックを受けていないものだけ）で消す。
+
 ### 実測の手順（Issue #773）
 
 結果は**集計値だけ**（最小・中央値・最大）を `docs/features/go-compute-service-design.md` に書く。実在の URL・ID・シークレットは書かない。
