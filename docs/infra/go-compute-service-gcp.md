@@ -201,6 +201,73 @@ gcloud run services update-traffic calc-service --region=$R --project=$P --to-re
 * **Render ↔ Supabase**: Render のシェルから `SELECT 1` を 50 回（本番のデータは読まない）。接続文字列は履歴に残さない
 * 結果から、`calc_service.timeout_seconds`（今は仮の 30）と、Phase 5 のクライアントのタイムアウトの目安を決める
 
+## シャドー比較の有効化（Phase 5・Issue #779）
+
+Python の本体（Render）が、`dry_run=True` のスケジュール計算の工程ごとに、計算サービスへ同じ入力を送って結果を突き合わせる。**応答は Python の結果のまま**で、比較は別スレッドで行い、食い違いはログに残すだけ。環境変数が無効・未設定なら、何も呼ばない（コードを入れただけでは挙動は変わらない）。
+
+### Render の環境変数
+
+Render のダッシュボード → サービス → Environment に設定する（コード・Git には書かない）。
+
+| 変数 | 値 |
+| --- | --- |
+| `CALC_SERVICE_URL` | 計算サービスの URL（`terraform output calc_service_url`）。秘密ではないが、ログ・Issue・docs には書かない |
+| `CALC_SERVICE_SECRET` | 共有シークレット。Secret Manager の `calc-service-secret` の最新の値と同じにする |
+| `CALC_SHADOW_ENABLED` | `true` で有効。未設定・それ以外は無効 |
+| `CALC_SHADOW_SAMPLE_RATE` | 比べるシミュレーションの割合（0〜1。未設定は 1） |
+
+**シークレットは画面・シェルの履歴に出さずに貼る**（手元の Mac。クリップボードに入れて、Render の欄に貼り付ける）:
+
+```bash
+gcloud secrets versions access latest --secret=calc-service-secret --project=<project-id> | pbcopy
+# 貼り付けたらクリップボードを空にする
+printf '' | pbcopy
+```
+
+環境変数を変えると Render は再デプロイ（再起動）する。**止めるときも同じ**（下のキルスイッチ）。
+
+### 段階
+
+1. **無効のままデプロイ**（`CALC_SHADOW_ENABLED` を設定しない）。挙動が変わらないことを確かめる
+2. **低いサンプル率で有効化**: `CALC_SERVICE_URL`・`CALC_SERVICE_SECRET`・`CALC_SHADOW_ENABLED=true`・`CALC_SHADOW_SAMPLE_RATE=0.1`。シミュレーションを数回行い、ログの `calc_shadow summary` が出ること・`go_failures=0`・`diff=0` を確かめる
+3. **サンプル率を 1 に上げる**（`CALC_SHADOW_SAMPLE_RATE` を消すか `1`）。基準を満たすまで続ける
+
+### 止め方（キルスイッチ）
+
+`CALC_SHADOW_ENABLED` を `false`（または削除）にする。再起動後、何も呼ばなくなる。**連続して 5 回呼び出しが失敗すると、60 秒は自動で送らない**（Cloud Run が止まっていても、本体に影響しない）。
+
+### ログの見方
+
+Render のログ（Logs）で `calc_shadow` を検索する。
+
+| 行 | 内容 |
+| --- | --- |
+| `calc_shadow summary sim=… processes=… match=… diff=… go_failures=… gap_fill=… append=… no_equipment=… standalone=…` | シミュレーション 1 回につき 1 行。一致だけのときも出る（分母になる）。入力の値は無い |
+| `calc_shadow diff sim=… process=… kind=…` | 食い違った工程。`kind` は `machine_mismatch` / `start_mismatch` / `segment_mismatch` / `segment_count_mismatch` / `placement_mismatch` / `go_calculation_failed` / `bad_response`。再現用に、リクエストのボディ（設備の ID・日時・所要時間・パラメータだけ。名前は含まない）が `request=` に付く。32 KB を超えると `request_sha256=` と大きさだけ |
+| `calc_shadow dropped reason=…` | 捨てた（`queue_full`・`breaker_open`）。1 分に 1 回まで |
+
+呼び出しの失敗は食い違いに数えない（`go_failures`。`timeout` / `connection` / `unauthorized` / `server_error` 等）。Python が例外で終わった工程は送らず、`python_error` に数える。
+
+### 集計
+
+Render のログを書き出して、集計スクリプトに通す（標準ライブラリだけ。入力の値は読まない）。
+
+```bash
+python3 -I backend/scripts/calc_shadow_report.py render-logs.txt
+```
+
+比べた工程数・一致・食い違い・失敗率・配置の種類・食い違いの種類を出し、**一致の基準**（`docs/features/go-compute-service-design.md`）を満たすかを終了コードで返す（達成 0・未達 1）。
+
+### 食い違いが出たとき
+
+1. `calc_shadow diff` の行の `request=` を取り出し、手元の計算サービス（`cd backend-go && go run ./cmd/server`）に送って再現する
+2. 原因が Python か Go か入力かを調べて直す（Python を正とし、Go を直すのが基本。Python の挙動が不具合に見えるときは別 Issue）
+3. **直したら期間をやり直す**（基準を動かさない）
+
+### シークレットのローテーション
+
+「シークレットのローテーション」の手順 3（呼び出し側の切り替え）は、Render の `CALC_SERVICE_SECRET` を次の値に変えることを指す。切り替えている間は計算サービスが両方の値を受け付けるので、呼び出しは途切れない。
+
 ## Phase 4 に渡す値
 
 `terraform output` の値を、GitHub の Variables（秘密ではない値）に設定する。**シークレットの値は GitHub に置かない**（Cloud Run が Secret Manager から読む）。

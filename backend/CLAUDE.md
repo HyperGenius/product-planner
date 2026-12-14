@@ -89,6 +89,14 @@ FastAPI + supabase-py のバックエンド全体に効く規約。業務領域�
 
 ## 実装の注意
 
+- **計算サービス（backend-go）とのシャドー比較（Issue #779）**: `schedule_order(dry_run=True)` は、環境変数（`CALC_SHADOW_ENABLED` 等）が
+  有効なときだけ、工程ごとの事実と結果を記録して、別スレッドで計算サービスに送って比べる。**応答は常に Python の結果**で、
+  比較の失敗・遅れを本体に出さない（`calc_shadow_service` / `calc_service_client` から例外を出さない・応答の経路で待たない）。
+  守ること: ① `_select_best_machine` / `_try_gap_fill` を変えたら、**記録している事実（`fact` / `cand`）と Go の `PlaceProcess` も同じ変更を入れ**、
+  `CALC_E2E_GO=1 pytest __tests__/unit/services/test_calc_shadow_e2e.py` で 4 種類の配置が一致することを確かめる（CI は `ci-backend-go.yml`）
+  ② 記録のために repo を**追加で呼ばない**（Python が読んだ値を記録するだけ。DB の呼び出し回数が変わらないことはテストで見ている）
+  ③ 計算サービスに送る値に、顧客名・製品名・テナント ID・受注 ID を入れない（ログにも書かない）。httpx の URL のログは抑えてある
+  ④ httpx のクライアントはプロセスで 1 つ（リクエストごとに作らない。#660）。手順・ログ・集計は `docs/infra/go-compute-service-gcp.md`
 - **外部入力（PDF・メール本文）に当てる正規表現**: `[ \t]*-?[ \t]*` のように可変長の繰り返しを任意の記号を挟んで
   隣接させると、長い空白列の後にマッチが失敗する行で分け方を総当たりして O(N²) の後戻りになる（空白2万文字で約7秒）。
   2つ目の繰り返しは記号があるときだけ置く（`[ \t]*(?:-[ \t]*)?`）。cron が全テナント横断で回すので CPU を浪費する

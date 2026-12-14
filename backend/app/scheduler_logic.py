@@ -18,6 +18,8 @@ from app.repositories.supa_infra.common.scheduling_settings_repo import (
 )
 from app.repositories.supa_infra.master.product_repo import ProductRepository
 from app.repositories.supa_infra.transaction.schedule_repo import ScheduleRepository
+from app.services import calc_shadow_service
+from app.services.calc_shadow_service import ProcessFact, ShadowRecorder
 from app.services.scheduling_settings_service import get_effective_params
 from app.utils.calendar import (
     JST,
@@ -80,6 +82,54 @@ def schedule_order(
     standalone: bool = False,
     desired_deadline: str | None = None,
 ) -> list[dict[str, Any]]:
+    """注文に対してスケジュールを作成する（引数・戻り値・例外は ``_schedule_order_impl`` と同じ）。
+
+    ``dry_run=True`` のときだけ、計算サービス（backend-go）とのシャドー比較のために、各工程で使った事実と
+    結果を記録する（Epic #762 / Issue #779）。環境変数が未設定・無効なら記録係は作られず、挙動も DB の
+    呼び出し回数も変わらない。比較は別スレッドで行い、ここでは待たない。結果は常に Python のものを返す。
+    """
+    shadow = calc_shadow_service.start_recording() if dry_run else None
+    try:
+        result = _schedule_order_impl(
+            order_id=order_id,
+            product_id=product_id,
+            quantity=quantity,
+            product_repo=product_repo,
+            schedule_repo=schedule_repo,
+            tenant_id=tenant_id,
+            start_time=start_time,
+            dry_run=dry_run,
+            calendar_config=calendar_config,
+            settings_repo=settings_repo,
+            standalone=standalone,
+            desired_deadline=desired_deadline,
+            shadow=shadow,
+        )
+    except Exception:
+        if shadow is not None:
+            shadow.mark_python_failed()
+            calc_shadow_service.submit(shadow)
+        raise
+    if shadow is not None:
+        calc_shadow_service.submit(shadow)
+    return result
+
+
+def _schedule_order_impl(
+    order_id: int | None,
+    product_id: int,
+    quantity: int,
+    product_repo: ProductRepository,
+    schedule_repo: ScheduleRepository,
+    tenant_id: str,
+    start_time: datetime | None = None,
+    dry_run: bool = False,
+    calendar_config: CalendarConfig | None = None,
+    settings_repo: SchedulingSettingsRepository | None = None,
+    standalone: bool = False,
+    desired_deadline: str | None = None,
+    shadow: ShadowRecorder | None = None,
+) -> list[dict[str, Any]]:
     """
     注文に対してスケジュールを作成する。
 
@@ -96,6 +146,7 @@ def schedule_order(
         settings_repo: スケジューリング設定リポジトリ（Noneの場合はデフォルトパラメータ使用）
         standalone: Trueの場合、既存スケジュールを無視して純粋な工程所要時間のみで計算する
         desired_deadline: 顧客希望納期（RoutingUnconfirmedError に付与して呼び出し側で利用）
+        shadow: シャドー比較の記録係（None なら記録しない。Issue #779）
 
     Returns:
         作成されたスケジュールのリスト
@@ -132,6 +183,7 @@ def schedule_order(
         # 合計所要時間 0 の工程は「マイルストーン工程」（検査・承認・出荷判定など
         # 作業時間を持たない工程）として受け入れる（Issue #378）。
         if total_duration_min == 0:
+            _shadow_add_milestone(shadow)
             schedule_data, current_process_start = _build_milestone_schedule(
                 routing=routing,
                 order_id=order_id,
@@ -144,6 +196,13 @@ def schedule_order(
             created_schedules.append(schedule_data)
             continue
 
+        fact = _shadow_start_process(
+            shadow,
+            current_process_start,
+            total_duration_min,
+            standalone,
+            calendar_config,
+        )
         best = _resolve_placement(
             equipment_group_id=equipment_group_id,
             current_process_start=current_process_start,
@@ -155,6 +214,7 @@ def schedule_order(
             schedule_repo=schedule_repo,
             calendar_config=calendar_config,
             standalone=standalone,
+            fact=fact,
         )
 
         chosen_start = _require_start_datetime(best["start"])
@@ -168,6 +228,8 @@ def schedule_order(
                 chosen_start, total_duration_min, calendar_config
             )
         )
+
+        _shadow_finish_process(shadow, fact, best, schedule_segments)
 
         for segment_start, segment_end in schedule_segments:
             schedule_data = {
@@ -187,6 +249,44 @@ def schedule_order(
         current_process_start = schedule_segments[-1][1]
 
     return created_schedules
+
+
+def _shadow_add_milestone(shadow: ShadowRecorder | None) -> None:
+    """シャドー比較: 所要時間 0 の工程を「対象外」として数える（記録係が無ければ何もしない）。"""
+    if shadow is not None:
+        shadow.add_milestone()
+
+
+def _shadow_start_process(
+    shadow: ShadowRecorder | None,
+    process_start: datetime,
+    duration_minutes: float,
+    standalone: bool,
+    calendar_config: CalendarConfig | None,
+) -> ProcessFact | None:
+    """シャドー比較: 工程の事実の入れ物を作る（記録係が無ければ None）。"""
+    if shadow is None:
+        return None
+    return shadow.start_process(
+        process_start, duration_minutes, standalone, calendar_config
+    )
+
+
+def _shadow_finish_process(
+    shadow: ShadowRecorder | None,
+    fact: ProcessFact | None,
+    best: dict,
+    segments: list[tuple[datetime, datetime]],
+) -> None:
+    """シャドー比較: Python が選んだ設備と区間を記録する（記録係が無ければ何もしない）。"""
+    if shadow is None or fact is None:
+        return
+    shadow.finish_process(
+        fact,
+        best["machine_id"],
+        segments,
+        has_gap_segments=best.get("segments") is not None,
+    )
 
 
 def _require_start_datetime(chosen_start: Any) -> datetime:
@@ -209,6 +309,7 @@ def _resolve_placement(
     schedule_repo: ScheduleRepository,
     calendar_config: CalendarConfig | None,
     standalone: bool,
+    fact: ProcessFact | None = None,
 ) -> dict:
     """工程の配置候補（設備・開始時刻・セグメント）を解決する。
 
@@ -237,6 +338,7 @@ def _resolve_placement(
         schedule_repo=schedule_repo,
         calendar_config=calendar_config,
         standalone=standalone,
+        fact=fact,
     )
 
 
@@ -283,8 +385,13 @@ def _select_best_machine(
     schedule_repo: ScheduleRepository,
     calendar_config: CalendarConfig | None,
     standalone: bool = False,
+    fact: ProcessFact | None = None,
 ) -> dict:
-    """設備グループから最も早く完了できる設備を選定してその候補情報を返す。"""
+    """設備グループから最も早く完了できる設備を選定してその候補情報を返す。
+
+    ``fact`` を渡すと、候補ごとに Python が使った事実（パラメータ・既存スケジュール・最後の終了時刻）を
+    積む（シャドー比較用。Issue #779。None なら何もしない）。
+    """
     machine_ids = _get_equipment_ids_by_group(product_repo, equipment_group_id)
     if not machine_ids:
         # 設備グループにメンバーが未登録の場合は設備なし扱いでスケジュール
@@ -300,6 +407,10 @@ def _select_best_machine(
 
     candidates = []
     for machine_id in machine_ids:
+        cand: dict[str, Any] | None = None
+        if fact is not None:
+            cand = {"machine_id": machine_id}
+            fact.candidates.append(cand)
         if standalone:
             # 既存スケジュールを無視: current_process_start からそのまま計算
             actual_start = get_next_available_start_time(
@@ -321,6 +432,8 @@ def _select_best_machine(
             params = _resolve_params(
                 machine_id, equipment_group_id, tenant_id, settings_repo, product_repo
             )
+            if cand is not None:
+                cand.update(params=params, existing=[], last_end=None)
             gap_result = _try_gap_fill(
                 machine_id=machine_id,
                 current_process_start=current_process_start,
@@ -328,6 +441,7 @@ def _select_best_machine(
                 params=params,
                 schedule_repo=schedule_repo,
                 calendar_config=calendar_config,
+                cand=cand,
             )
             if gap_result is not None:
                 candidates.append(
@@ -341,6 +455,8 @@ def _select_best_machine(
                 )
             else:
                 last_end = schedule_repo.get_last_end_time(machine_id)
+                if cand is not None:
+                    cand["last_end"] = last_end
                 base_start = (
                     max(last_end, current_process_start)
                     if last_end
@@ -453,8 +569,11 @@ def _try_gap_fill(
     params: SchedulingParams,
     schedule_repo: ScheduleRepository,
     calendar_config: CalendarConfig | None,
+    cand: dict[str, Any] | None = None,
 ) -> list[tuple[datetime, datetime]] | None:
     """既存スケジュールのギャップに greedy 詰め込みを試みる。
+
+    ``cand`` を渡すと、読んだ既存スケジュールを ``cand["existing"]`` に入れる（シャドー比較用。Issue #779）。
 
     Returns:
         成功した場合は (start, end) セグメントのリスト。
@@ -464,6 +583,8 @@ def _try_gap_fill(
     existing = schedule_repo.get_schedules_by_equipment(
         machine_id, current_process_start, horizon_end
     )
+    if cand is not None:
+        cand["existing"] = existing
     if not existing:
         return None
 
