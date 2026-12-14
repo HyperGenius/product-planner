@@ -1,6 +1,6 @@
 # CLAUDE.md — `backend-go/` での作業ガイドライン
 
-Python バックエンドの計算部分を Go で再実装する場所（Issue #758）。**本番のバックエンドは Python のまま**で、ここはまだ本番から呼ばれない。
+Python バックエンドの計算部分を Go で再実装する場所（Issue #758）。**本番のバックエンドは Python のまま**。Cloud Run の計算サービスとしてデプロイ済みで、Python（Render）が結果の突き合わせ（シャドー比較。応答には使わない）のために呼ぶ（Issue #779。有効にするまでは呼ばれない）。
 経緯と範囲は [docs/features/go-calendar-port.md](../docs/features/go-calendar-port.md)。
 Cloud Run の計算サービスとして段階的に使う計画（Epic #762）の設計は [docs/features/go-compute-service-design.md](../docs/features/go-compute-service-design.md)。
 

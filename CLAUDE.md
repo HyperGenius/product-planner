@@ -84,7 +84,7 @@ cd backend && ruff check . && mypy .
 | --- | --- |
 | [backend/CLAUDE.md](backend/CLAUDE.md) | 開発ツール・Supabase クライアントと service role・依存の固定・Storage・raw body・JST・ルーターの分割 |
 | [frontend/CLAUDE.md](frontend/CLAUDE.md) | データ取得・日付のパース・Vitest・一覧/表/ダイアログの部品 |
-| [backend-go/CLAUDE.md](backend-go/CLAUDE.md) | Python の計算部分の Go 移植（Python との突き合わせテスト・移植の落とし穴。まだ本番では使われない） |
+| [backend-go/CLAUDE.md](backend-go/CLAUDE.md) | Python の計算部分の Go 移植（Python との突き合わせテスト・移植の落とし穴。本番の応答にはまだ使われない） |
 | [supabase/CLAUDE.md](supabase/CLAUDE.md) | マイグレーション（制約名・履歴・RPC の最新の定義）・本番への適用の確認・Edge Function |
 | [tools/CLAUDE.md](tools/CLAUDE.md) | 共有PC用の PowerShell 5.1 スクリプト |
 | `backend/__tests__/{integration,e2e}/CLAUDE.md`・`frontend/e2e/CLAUDE.md` | テストの tier ごとの書き方 |

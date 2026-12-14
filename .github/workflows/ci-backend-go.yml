@@ -13,6 +13,10 @@ on:
       - 'backend/app/utils/calendar.py'
       - 'backend/app/models/common/scheduling_settings.py'
       - 'backend/requirements.txt'
+      # Python の呼び出しクライアント・シャドー比較（Go との突き合わせのテストがある。Issue #779）
+      - 'backend/app/services/calc_service_client.py'
+      - 'backend/app/services/calc_shadow_service.py'
+      - 'backend/__tests__/unit/services/test_calc_shadow_*.py'
   # PR の run で保存したキャッシュはその PR からしか復元できないので、main でも走らせて
   # 全 PR が初回から使えるキャッシュを作る
   push:
@@ -27,6 +31,10 @@ on:
       - 'backend/app/utils/calendar.py'
       - 'backend/app/models/common/scheduling_settings.py'
       - 'backend/requirements.txt'
+      # Python の呼び出しクライアント・シャドー比較（Go との突き合わせのテストがある。Issue #779）
+      - 'backend/app/services/calc_service_client.py'
+      - 'backend/app/services/calc_shadow_service.py'
+      - 'backend/__tests__/unit/services/test_calc_shadow_*.py'
 
   # デプロイのワークフロー（deploy-backend-go.yml）が、デプロイの前に同じテストを呼ぶ（定義を 2 か所に書かない）
   workflow_call:
@@ -93,10 +101,12 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-          cache-dependency-glob: backend/requirements.txt
+          cache-dependency-glob: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
 
       - name: Install dependencies
-        run: uv pip install --system -r backend/requirements.txt
+        run: uv pip install --system -r backend/requirements.txt -r backend/requirements-dev.txt
 
       # リポジトリルートから実行する（gen_golden.py は自分の位置から backend/ を探す）。-I は手元と同じ隔離モード
       - name: Generate golden.json (Python)
@@ -117,5 +127,19 @@ jobs:
           # 突き合わせが 1 つでも skip されたら失敗にする
           if grep -q -e '--- SKIP' -e 'SKIP:' "$RUNNER_TEMP/go-test.log"; then
             echo "skip されたテストがあります（golden.json を読めていない）" >&2
+            exit 1
+          fi
+
+      # Python の呼び出しクライアントが作るリクエストを、本物の Go のサーバーで突き合わせる（Issue #779）。
+      # 4 種類の配置（gap_fill / append / no_equipment / standalone）が一致すること。飛ばされたら失敗にする
+      - name: Test Python shadow compare against the real Go server
+        working-directory: backend
+        env:
+          CALC_E2E_GO: '1'
+        run: |
+          set -o pipefail
+          pytest -p no:cacheprovider -rs -v __tests__/unit/services/test_calc_shadow_e2e.py __tests__/unit/services/test_calc_shadow_service.py 2>&1 | tee "$RUNNER_TEMP/pytest.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/pytest.log"; then
+            echo "skip されたテストがあります（Go のサーバーとの突き合わせが動いていない）" >&2
             exit 1
           fi
