@@ -211,6 +211,15 @@ Go は DB に触れず、渡された入力を計算するだけで、機密デ�
 * これは arm64 の Docker Desktop での値。Cloud Run（amd64）での冷間起動・往復時間は Phase 4 のデプロイ後に測る
 * 実行用イメージの digest での固定は、Phase 3 の Artifact Registry の運用と合わせて決める（今はタグ固定）
 
+## GCP 基盤（Phase 3・Issue #771）
+
+`infra/terraform/calc_service.tf`・`outputs.tf`。適用の手順・確認・ローテーション・リージョン移動は [docs/infra/go-compute-service-gcp.md](../infra/go-compute-service-gcp.md)。
+
+* Artifact Registry・サービスアカウント（実行用・デプロイ用。**キーなし**）・Workload Identity Federation（このリポジトリの `main` だけ）・Secret Manager のシークレット 2 つ（値は手で投入）・Cloud Run の枠（`min_instances=0`・`max_instances=3`・256Mi・イメージは CI が更新）・予算アラート（任意）
+* リージョンは `calc_service.region`（既定 `asia-southeast1`）。Cloud Run と Artifact Registry で共通。Go が DB を読む段階で Tokyo に移すときは値を変える（作り直しになり、URL が変わる）
+* **公開（`allUsers`）は、組織のポリシーで拒否される環境では Terraform で付けず手作業にする**（`manage_public_invoker = false` が既定）。ポリシーを緩められない場合は、#763 の案 1（認証必須 + ID トークン）に戻す必要がある
+* `terraform apply` は、公開・課金に関わるため、`plan` を確認したユーザーが実行する
+
 ## 呼び出し箇所と切り替え
 
 * `schedule_order` を呼ぶ `routers/transaction/orders/simulation.py`・`approval_workflow.py`・`services/order_simulation_service.py` のうち、**まずシミュレーション（dry_run）だけ**をシャドー比較の対象にする。本番保存（`dry_run=False`）は、前の工程の保存結果が次の工程に見えるため、c（注文単位）の段階で扱う
