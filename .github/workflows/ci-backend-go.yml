@@ -8,6 +8,11 @@ on:
       - 'backend-go/**'
       - 'scripts/check-backend-go-dockerfile.sh'
       - '.github/workflows/ci-backend-go.yml'
+      # Go は Python の計算の二重実装。Python 側（gen_golden.py が読むもの）だけを変えた PR でも突き合わせを走らせる
+      - 'backend/app/scheduler_logic.py'
+      - 'backend/app/utils/calendar.py'
+      - 'backend/app/models/common/scheduling_settings.py'
+      - 'backend/requirements.txt'
   # PR の run で保存したキャッシュはその PR からしか復元できないので、main でも走らせて
   # 全 PR が初回から使えるキャッシュを作る
   push:
@@ -17,6 +22,14 @@ on:
       - 'backend-go/**'
       - 'scripts/check-backend-go-dockerfile.sh'
       - '.github/workflows/ci-backend-go.yml'
+      # Go は Python の計算の二重実装。Python 側（gen_golden.py が読むもの）だけを変えた PR でも突き合わせを走らせる
+      - 'backend/app/scheduler_logic.py'
+      - 'backend/app/utils/calendar.py'
+      - 'backend/app/models/common/scheduling_settings.py'
+      - 'backend/requirements.txt'
+
+  # デプロイのワークフロー（deploy-backend-go.yml）が、デプロイの前に同じテストを呼ぶ（定義を 2 か所に書かない）
+  workflow_call:
 
 jobs:
   lint:
@@ -60,3 +73,49 @@ jobs:
         with:
           version: ${{ steps.golangci.outputs.version }}
           working-directory: backend-go
+
+  # Python の実装が作る golden.json と Go の結果を突き合わせる（Issue #773）。
+  # Python の計算を変えて Go を直し忘れると、ここで落ちる
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend-go/go.mod
+          cache-dependency-path: backend-go/go.mod
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/requirements.txt
+
+      - name: Install dependencies
+        run: uv pip install --system -r backend/requirements.txt
+
+      # リポジトリルートから実行する（gen_golden.py は自分の位置から backend/ を探す）。-I は手元と同じ隔離モード
+      - name: Generate golden.json (Python)
+        run: python -I backend-go/testdata/gen_golden.py
+
+      # 生成に失敗・欠落すると Go のテストは skip（成功扱い）になるので、ここで止める
+      - name: Check golden.json
+        run: |
+          test -s backend-go/testdata/golden.json || { echo "golden.json がありません" >&2; exit 1; }
+          size="$(wc -c < backend-go/testdata/golden.json)"
+          [ "$size" -gt 1000000 ] || { echo "golden.json が小さすぎます（${size} バイト）" >&2; exit 1; }
+
+      - name: Test (go test)
+        working-directory: backend-go
+        run: |
+          set -o pipefail
+          go test -race -v ./... 2>&1 | tee "$RUNNER_TEMP/go-test.log"
+          # 突き合わせが 1 つでも skip されたら失敗にする
+          if grep -q -e '--- SKIP' -e 'SKIP:' "$RUNNER_TEMP/go-test.log"; then
+            echo "skip されたテストがあります（golden.json を読めていない）" >&2
+            exit 1
+          fi

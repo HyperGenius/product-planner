@@ -1,7 +1,7 @@
 # 計算サービス（backend-go）の GCP 基盤
 
 Epic #762 / Issue #771（Phase 3）。`backend-go/` を Cloud Run に載せるための基盤を `infra/terraform/calc_service.tf` で管理する。
-設計と決定は [go-compute-service-design.md](../features/go-compute-service-design.md)。イメージは Phase 4 の GitHub Actions が build → push → deploy する。
+設計と決定は [go-compute-service-design.md](../features/go-compute-service-design.md)。イメージは GitHub Actions（`.github/workflows/deploy-backend-go.yml`。Issue #773）が build → push → deploy する。デプロイ・ロールバックの手順は「デプロイ（Phase 4）」。
 
 ## 作るもの
 
@@ -138,6 +138,68 @@ gcloud projects get-iam-policy $P --flatten=bindings --filter="bindings.members:
 curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw calc_service_url)"
 ```
 
+## デプロイ（Phase 4・Issue #773）
+
+`main` への push（`backend-go/**`）と、`main` からの `workflow_dispatch` で `deploy-backend-go.yml` が動く。**WIF の条件が `refs/heads/main` なので、PR・別ブランチからは認証が通らず、デプロイできない**（意図どおり）。
+
+流れ: テスト（`ci-backend-go.yml`。lint・golden 突き合わせ）→ build（amd64）→ Artifact Registry へ push（タグは git SHA）→ `--no-traffic` で新リビジョンを作る（タグ `candidate`）→ タグ付き URL でスモークテスト → 通ったときだけトラフィックを切り替え、タグを外す。
+
+* スモークテスト: `GET /healthz` が `{"status":"ok"}`（プレースホルダも 200 を返すので、本文まで見る）・シークレット無しの `POST /v1/scheduler/place-process` が 401（認証が有効で、シークレットを読めて起動できている）。失敗したら**切り替えず、旧リビジョンのまま**ジョブが落ちる。シークレットの値は CI に渡さない
+* `gcloud run deploy` にはイメージ以外を渡さない（環境変数・シークレット・リソースは Terraform が持つ）
+* 同時実行は 1 本（実行中のデプロイは中断しない）
+
+### GitHub の Variables（初回だけ）
+
+リポジトリの Settings → Secrets and variables → Actions → **Variables**（Secrets でない。秘密の値ではないため）に、`terraform output` の値を設定する。**サービスアカウントキー・`CALC_SERVICE_SECRET` の値は GitHub に置かない**。
+
+| Variable | `terraform output` |
+| --- | --- |
+| `CALC_SERVICE_WIF_PROVIDER` | `calc_service_wif_provider` |
+| `CALC_SERVICE_DEPLOYER_SERVICE_ACCOUNT` | `calc_service_deployer_service_account` |
+| `CALC_SERVICE_IMAGE_REPOSITORY` | `calc_service_image_repository` |
+| `CALC_SERVICE_NAME` | `calc_service_name` |
+| `CALC_SERVICE_REGION` | `calc_service_region` |
+
+### 初回の順序
+
+1. Variables を設定する
+2. PR をマージして `deploy-backend-go.yml` を動かす（または Actions から `workflow_dispatch`）。プレースホルダが計算サービスのイメージに置き換わる
+3. 公開の `allUsers`・Terraform の差分を確かめる（下）
+4. `calc_service.startup_probe = true` を `terraform.tfvars` に足し、`plan`（`startup_probe` の追加だけであること）→ `apply`
+5. 次回以降のデプロイは、`main` へのマージで自動
+
+初回デプロイの後の確認:
+
+```bash
+P=<project-id>; R=<calc_service.region>
+# 公開の付与が残っている（デプロイでは消えない）
+gcloud run services get-iam-policy calc-service --region=$R --project=$P | grep -B1 -A1 allUsers
+# イメージ以外に Terraform の差分が出ない（ignore_changes が効いている）
+cd infra/terraform && terraform plan -var-file=environments/prod/terraform.tfvars
+```
+
+### ロールバック
+
+壊れたイメージは、スモークテストで止まり本番のトラフィックを受けない。**切り替わった後に問題が分かった場合**は、直前のリビジョンへ戻す。
+
+```bash
+gcloud run revisions list --service=calc-service --region=$R --project=$P   # 新しい順。戻したい名前を確かめる
+gcloud run services update-traffic calc-service --region=$R --project=$P --to-revisions=<リビジョン名>=100
+```
+
+* 戻した後は `--to-latest` を実行するまで、新しいデプロイにもトラフィックは流れない。**デプロイ用ワークフローは最後に `--to-latest` で切り替える**ので、戻した状態を保ちたいなら、原因を直すまでデプロイしない
+* 別の経路: Actions の `workflow_dispatch` で `image_sha` に、以前のイメージの git SHA を指定する（Artifact Registry に残っている最新 10 個まで。ビルドはせず、そのイメージをスモークテストを通して載せ直す）
+* 戻した後に `terraform plan` で `traffic` の差分が出ないこと（`ignore_changes` 済み）
+
+### 実測の手順（Issue #773）
+
+結果は**集計値だけ**（最小・中央値・最大）を `docs/features/go-compute-service-design.md` に書く。実在の URL・ID・シークレットは書かない。
+
+* **冷間起動**: 15 分以上アイドルにした後の最初のリクエストの時間（`curl -w '%{time_total}'`）を 10 回程度。
+* **Render ↔ Cloud Run**: Render のシェルから、`/healthz` を `curl -w '%{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total}\n'` で 20 回（温まった状態）。`place-process` は `docs/features/go-compute-service/examples/` の入力で測る。**シークレットは手元のシェルの変数にだけ入れ、履歴・ログ・Issue に残さない**（`read -s`）
+* **Render ↔ Supabase**: Render のシェルから `SELECT 1` を 50 回（本番のデータは読まない）。接続文字列は履歴に残さない
+* 結果から、`calc_service.timeout_seconds`（今は仮の 30）と、Phase 5 のクライアントのタイムアウトの目安を決める
+
 ## Phase 4 に渡す値
 
 `terraform output` の値を、GitHub の Variables（秘密ではない値）に設定する。**シークレットの値は GitHub に置かない**（Cloud Run が Secret Manager から読む）。
@@ -154,5 +216,5 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw calc_service_u
 
 * Workload Identity のプール・プロバイダは、削除しても 30 日は同じ ID を再利用できない。`destroy` して作り直すときは、ID を変える
 * `ignore_changes` で CI が付けるラベル・注釈・イメージを無視している。Terraform でコンテナの設定（環境変数・リソース）を変えると新しいリビジョンになるが、イメージは今動いているものが維持される
-* Cloud Run のコンテナの `startup_probe`（`/healthz`）は、本物のイメージが載る Phase 4 で足す（プレースホルダのイメージは `/healthz` を持たない）
+* Cloud Run の `startup_probe`（`/healthz`）は、初回デプロイで計算サービスのイメージが載った**後**に `calc_service.startup_probe = true` にする（プレースホルダは `/healthz` を持たず、先に付けると起動に失敗する）
 * Terraform の state・tfvars は Git に入れない（`.gitignore` 済み）。このドキュメントには実際のプロジェクト ID・番号・メールアドレスを書かない

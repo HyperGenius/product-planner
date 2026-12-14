@@ -93,4 +93,10 @@ Python の ruff（lint・format）と mypy に当たるものを、手元（pre-
 - 手で動かすとき: `cd backend-go && golangci-lint run && gofmt -l . && go vet ./...`（出力が空・0 issues）。
   goimports は gofmt が通す import の空行（`_` の import の前など）も指摘するので、gofmt だけで済ませない
 - `testdata/` は生成物・スクリプトを含むので lint・format の対象外
-- `go test ./...` は CI で動かしていない（`golden.json` の生成に Python 環境が要るため）。手元で `backend-go/` から実行する
+- `go test` は CI（`ci-backend-go.yml` の `test` ジョブ）でも動く（Issue #773）。CI は Python で `golden.json` を作ってから `go test -race -v` を実行し、
+  **skip が 1 つでもあれば失敗**にする（`golden.json` を読めないと突き合わせが skip され、成功に見えるため）。
+  トリガーの `paths` に `backend/app/scheduler_logic.py`・`backend/app/utils/calendar.py`・`backend/app/models/common/scheduling_settings.py` を入れてある:
+  **`gen_golden.py` が新しい Python のモジュールを読むようになったら、ここにも足す**（足さないと、そのファイルだけを変えた PR で突き合わせが走らない）
+- `main` への push（`backend-go/**`）で `deploy-backend-go.yml` が、同じテスト → build → push → `--no-traffic` のデプロイ → スモークテスト → トラフィックの切り替えを行う。
+  **イメージ以外の設定（環境変数・シークレット・リソース）は Terraform が持つ**ので、`gcloud run deploy` には渡さない。手順・ロールバックは `docs/infra/go-compute-service-gcp.md`
+- 手元の確認は `backend-go/` から `go test ./...`（`golden.json` を先に作る）

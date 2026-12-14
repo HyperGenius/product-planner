@@ -34,7 +34,7 @@ docker run --rm -p 8080:8080 -e CALC_SERVICE_SECRET=$(python3 -c "print('k'*40)"
 ```
 
 静的な実行ファイル 1 つだけの distroless（`static-debian13:nonroot`、uid 65532）。シークレットはイメージに入れず、起動時に渡す。
-Apple Silicon で build すると arm64 になる。Cloud Run 向けは amd64（Phase 4 の CI が ubuntu で build する）。手元で合わせるなら `--platform linux/amd64`。
+Apple Silicon で build すると arm64 になる。Cloud Run 向けは amd64（`deploy-backend-go.yml` が ubuntu で build する）。手元で合わせるなら `--platform linux/amd64`。
 
 ## テスト
 
@@ -42,6 +42,7 @@ Python 実装の結果を正として突き合わせる。`golden.json` は Git 
 
 ```bash
 backend/.venv/bin/python backend-go/testdata/gen_golden.py   # リポジトリルートから
+# CI（ci-backend-go.yml の test ジョブ）も同じ。golden.json を先に作る（backend-go/CLAUDE.md）
 cd backend-go && go test ./...
 ```
 

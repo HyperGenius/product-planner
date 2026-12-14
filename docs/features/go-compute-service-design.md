@@ -220,6 +220,13 @@ Go は DB に触れず、渡された入力を計算するだけで、機密デ�
 * **公開（`allUsers`）は、組織のポリシーで拒否される環境では Terraform で付けず手作業にする**（`manage_public_invoker = false` が既定）。ポリシーを緩められない場合は、#763 の案 1（認証必須 + ID トークン）に戻す必要がある
 * `terraform apply` は、公開・課金に関わるため、`plan` を確認したユーザーが実行する
 
+## CI/CD（Phase 4・Issue #773）
+
+* CI（`ci-backend-go.yml`）: lint に加えて `test` ジョブが、Python で `golden.json` を作って `go test -race -v` を実行する。**skip が 1 つでもあれば失敗**にする（`golden.json` を読めないと突き合わせが skip され成功に見えるため）。Python の計算（`scheduler_logic.py`・`calendar.py`・`scheduling_settings.py`）だけを変えた PR でも動く
+* デプロイ（`deploy-backend-go.yml`）: `main` → テスト → build → push（タグは git SHA）→ `--no-traffic` で新リビジョン → タグ付き URL でスモークテスト（`/healthz`・シークレット無しの `place-process` が 401）→ 通ったときだけトラフィックを切り替え。失敗したら旧リビジョンのまま。認証は WIF（キーなし）で、GitHub に置くのは秘密でない Variables だけ
+* 手順・ロールバック・実測の方法は [docs/infra/go-compute-service-gcp.md](../infra/go-compute-service-gcp.md)
+* タイムアウト・往復時間の**実測値は、デプロイ後に測って、ここに集計値で追記する**（未実施）
+
 ## 呼び出し箇所と切り替え
 
 * `schedule_order` を呼ぶ `routers/transaction/orders/simulation.py`・`approval_workflow.py`・`services/order_simulation_service.py` のうち、**まずシミュレーション（dry_run）だけ**をシャドー比較の対象にする。本番保存（`dry_run=False`）は、前の工程の保存結果が次の工程に見えるため、c（注文単位）の段階で扱う
@@ -230,7 +237,7 @@ Go は DB に触れず、渡された入力を計算するだけで、機密デ�
 
 * [x] Cloud Run のリージョン: Singapore で始め、Go が DB を読む段階で Tokyo
 * [x] `min_instances=0`
-* [ ] 往復のタイムアウト（冷間起動の時間を Phase 4 で測ってから決める。仮置きは、シャドー比較が応答の後なので長めでよい）
+* [ ] 往復のタイムアウト（冷間起動の時間を Phase 4（#773）で測ってから決める。仮置きは、シャドー比較が応答の後なので長めでよい。手順は `docs/infra/go-compute-service-gcp.md` の「実測の手順」）
 * [x] 本番データの実測（上記。往復時間そのものは Render から測っていないので、Phase 4 のデプロイ後に実測する）
 * [x] 入出力の JSON スキーマ案（上記。レビューして確定する）
 * [ ] `standalone` が「`existing` を空・`last_end` を null にした場合」と同じ結果になるかを、Phase 0.5 のゴールデンテストで確かめる
