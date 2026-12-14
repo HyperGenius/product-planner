@@ -103,7 +103,7 @@ Go は DB に触れず、渡された入力を計算するだけで、機密デ�
 * **ローテーション**: 現在の値と次の値の2つを受け付けられるようにし、Render を切り替えてから古い値を消す（無停止）
 * 公開 URL でも費用が暴走しないよう、`max_instances` を小さく、リクエストのボディの上限を設け、予算アラートを置く
 * ログにシークレットと入力の中身を出さない（実データ・顧客情報をログや Issue に出さない方針）
-* `/healthz` はシークレット無しで 200 を返してよい（中身を返さない）
+* `/health` はシークレット無しで 200 を返してよい（中身を返さない）
 
 ## 入出力の JSON スキーマ案（`POST /v1/scheduler/place-process`）
 
@@ -171,7 +171,7 @@ Go は DB に触れず、渡された入力を計算するだけで、機密デ�
 
 | 項目 | 内容 |
 | --- | --- |
-| エンドポイント | `GET /healthz`（シークレット不要・`{"status":"ok"}`）、`POST /v1/scheduler/place-process` |
+| エンドポイント | `GET /health`（シークレット不要・`{"status":"ok"}`）、`POST /v1/scheduler/place-process` |
 | 認証 | `X-Internal-Secret`。**ボディを読む前**に、ハッシュしてから定数時間で比べる。`CALC_SERVICE_SECRET`（必須・32 文字以上）と `CALC_SERVICE_SECRET_NEXT`（任意）のどちらでも通す。未設定・短いと起動に失敗する |
 | 入力 | `Content-Type: application/json` のみ。未知のフィールド・オフセットなしの日時・後ろの余計なデータは 400 |
 | 上限・タイムアウト | ボディ 1 MiB（`Content-Length` 省略でも超えたら 413）。`ReadHeaderTimeout` 5 秒・`ReadTimeout` 10 秒・`WriteTimeout` 15 秒・`IdleTimeout` 60 秒 |
@@ -206,7 +206,7 @@ Go は DB に触れず、渡された入力を計算するだけで、機密デ�
 | `PORT` | `-e PORT=9000` で待ち受けるポートが変わる |
 | `docker stop` | 約 0.2 秒・終了コード 0（`-t 15` でも 0）。OOM なし |
 | メモリ | `-m 128m` で動作。200 リクエスト処理後 約 **10.5 MiB**（Cloud Run の最小 256 MiB に十分収まる） |
-| 起動時間 | コンテナの開始から「起動しました」のログまで 約 150 ms（ランタイムの起動を含む）。`docker run -d` から `/healthz` が 200 を返すまで 約 750 ms（`docker` の起動と `curl` のポーリングを含む上限） |
+| 起動時間 | コンテナの開始から「起動しました」のログまで 約 150 ms（ランタイムの起動を含む）。`docker run -d` から `/health` が 200 を返すまで 約 750 ms（`docker` の起動と `curl` のポーリングを含む上限） |
 
 * これは arm64 の Docker Desktop での値。Cloud Run（amd64）での冷間起動・往復時間は Phase 4 のデプロイ後に測る
 * 実行用イメージの digest での固定は、Phase 3 の Artifact Registry の運用と合わせて決める（今はタグ固定）
@@ -223,7 +223,7 @@ Go は DB に触れず、渡された入力を計算するだけで、機密デ�
 ## CI/CD（Phase 4・Issue #773）
 
 * CI（`ci-backend-go.yml`）: lint に加えて `test` ジョブが、Python で `golden.json` を作って `go test -race -v` を実行する。**skip が 1 つでもあれば失敗**にする（`golden.json` を読めないと突き合わせが skip され成功に見えるため）。Python の計算（`scheduler_logic.py`・`calendar.py`・`scheduling_settings.py`）だけを変えた PR でも動く
-* デプロイ（`deploy-backend-go.yml`）: `main` → テスト → build → push（タグは git SHA）→ `--no-traffic` で新リビジョン → タグ付き URL でスモークテスト（`/healthz`・シークレット無しの `place-process` が 401）→ 通ったときだけトラフィックを切り替え。失敗したら旧リビジョンのまま。認証は WIF（キーなし）で、GitHub に置くのは秘密でない Variables だけ
+* デプロイ（`deploy-backend-go.yml`）: `main` → テスト → build → push（タグは git SHA）→ `--no-traffic` で新リビジョン → タグ付き URL でスモークテスト（`/health`・シークレット無しの `place-process` が 401）→ 通ったときだけトラフィックを切り替え。失敗したら旧リビジョンのまま。認証は WIF（キーなし）で、GitHub に置くのは秘密でない Variables だけ
 * 手順・ロールバック・実測の方法は [docs/infra/go-compute-service-gcp.md](../infra/go-compute-service-gcp.md)
 * タイムアウト・往復時間の**実測値は、デプロイ後に測って、ここに集計値で追記する**（未実施）
 

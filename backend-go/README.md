@@ -14,7 +14,7 @@ Python バックエンドの計算部分を Go で再実装する学習用の場
 ```bash
 cd backend-go
 CALC_SERVICE_SECRET=$(python3 -c "print('k'*40)") go run ./cmd/server   # PORT 未設定なら 8080
-curl -s localhost:8080/healthz
+curl -s localhost:8080/health
 curl -s -X POST localhost:8080/v1/scheduler/place-process \
   -H "Content-Type: application/json" -H "X-Internal-Secret: <CALC_SERVICE_SECRET の値>" \
   --data-binary @../docs/features/go-compute-service/examples/gap-fill.request.json

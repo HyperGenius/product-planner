@@ -151,7 +151,7 @@ func samePlacement(want, got scheduler.PlaceResponse) bool {
 
 func TestHealthzNeedsNoSecret(t *testing.T) {
 	s, _ := newTestServer(t, nil)
-	w := do(s, http.MethodGet, "/healthz", nil, nil)
+	w := do(s, http.MethodGet, "/health", nil, nil)
 	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"status":"ok"}` {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
@@ -382,9 +382,9 @@ func TestRoutingErrors(t *testing.T) {
 	if w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != http.MethodPost {
 		t.Errorf("GET place: %d Allow=%q", w.Code, w.Header().Get("Allow"))
 	}
-	w = do(s, http.MethodPost, "/healthz", strings.NewReader("{}"), nil)
+	w = do(s, http.MethodPost, "/health", strings.NewReader("{}"), nil)
 	if w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != http.MethodGet {
-		t.Errorf("POST healthz: %d Allow=%q", w.Code, w.Header().Get("Allow"))
+		t.Errorf("POST health: %d Allow=%q", w.Code, w.Header().Get("Allow"))
 	}
 }
 
