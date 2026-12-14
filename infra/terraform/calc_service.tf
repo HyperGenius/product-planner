@@ -271,13 +271,15 @@ resource "google_cloud_run_v2_service" "calc_service" {
     }
   }
 
-  # イメージは CI（gcloud run deploy）が更新する。CI が付けるラベル・注釈も無視する
+  # イメージは CI（gcloud run deploy）が更新する。CI が付けるラベル・注釈も無視する。
+  # template[0].revision（リビジョン名）は無視しない: 無視すると、state にある今のリビジョン名をそのまま送って、
+  # 設定を変えた更新が「同じ名前で中身が違う」と 409 になる（Issue #773 の startup_probe の適用で発生）。
+  # 代わりに、CI のデプロイの後の plan には revision の「 → null」の差分が出る（apply しても、同じイメージ・設定の新しいリビジョンができるだけ）
   lifecycle {
     ignore_changes = [
       template[0].containers[0].image,
       template[0].labels,
       template[0].annotations,
-      template[0].revision,
       labels,
       annotations,
       client,
