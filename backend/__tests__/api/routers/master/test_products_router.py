@@ -17,6 +17,7 @@ from app.models.master.product_similarity_schemas import (
     SimilarProduct,
     SimilarProductsResponse,
 )
+from app.repositories.supa_infra.common import DuplicateRecordError
 from app.services import product_similarity_service
 from fastapi.testclient import TestClient
 
@@ -144,6 +145,40 @@ class TestProductRouter:
         mock_repo.create.assert_called_once()
         call_args = mock_repo.create.call_args[0][0]
         assert call_args["name"] == "New Product"
+
+    def test_create_product_duplicate_code_returns_409(self, headers, mock_repo):
+        """POST /: 図番の重複は 500 ではなく 409（duplicate_product_code）"""
+        mock_repo.create.side_effect = DuplicateRecordError(
+            "dup", constraint="products_tenant_id_code_key"
+        )
+        mock_repo.find_by_code.return_value = {
+            "id": 7,
+            "code": "NP001",
+            "name": "既存",
+            "is_active": False,
+        }
+
+        response = client.post(
+            "/products", json={"name": "N", "code": "NP001"}, headers=headers
+        )
+
+        assert response.status_code == 409
+        detail = response.json()["detail"]
+        assert detail["error"] == "duplicate_product_code"
+        assert detail["conflicting_product"]["id"] == 7
+        mock_repo.find_by_code.assert_called_once_with("NP001")
+
+    def test_update_product_duplicate_code_returns_409(self, headers, mock_repo):
+        """PATCH /{id}: 図番の重複は 409"""
+        mock_repo.update.side_effect = DuplicateRecordError(
+            "dup", constraint="products_tenant_id_code_key"
+        )
+        mock_repo.find_by_code.return_value = None
+
+        response = client.patch("/products/1", json={"code": "P001"}, headers=headers)
+
+        assert response.status_code == 409
+        assert response.json()["detail"]["error"] == "duplicate_product_code"
 
     def test_update_product(self, headers, mock_repo):
         """PATCH /{id}: 更新のテスト"""

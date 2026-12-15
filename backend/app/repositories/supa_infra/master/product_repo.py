@@ -29,6 +29,18 @@ class ProductRepository(BaseRepository[T]):
             result.append(row)
         return cast(list[T], result)
 
+    def find_by_code(self, code: str) -> T | None:
+        """図番が一致する製品を1件返す（RLS でテナント内に絞られる）。重複エラーの案内用。"""
+        res = (
+            self.client.table(SupabaseTableName.PRODUCTS.value)
+            .select("id, code, name, is_active")
+            .eq("code", code)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return cast(T, rows[0]) if rows else None
+
     def get_routings_by_product(self, product_id: int) -> list[T]:
         """製品IDに紐づく工程順序を取得"""
         res = (

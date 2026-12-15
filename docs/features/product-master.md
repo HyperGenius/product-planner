@@ -134,6 +134,17 @@ const displayName = product.name   // 品名として表示（NOT NULL のため
 | `frontend/src/components/similar-products-warning.tsx` | 作成・編集ダイアログの類似製品の警告欄（#516） |
 | `frontend/src/lib/product-merge-utils.ts` | 統合画面の表示規則（統合できない理由・止める理由の文言等）（#515） |
 
+### 図番の重複（409 `duplicate_product_code`）
+
+`products` は `UNIQUE (tenant_id, code)`。作成（`POST /products`）・更新（`PATCH /products/{id}`）で同じ図番に当たると、
+`DuplicateRecordError` を 409 に変換する（変換しないと 500 になり、画面には原因の分からない失敗しか出ない）。
+
+- 応答の `detail` は `error` / `message` / `conflicting_product`（`id` / `code` / `name` / `is_active`。`ProductRepository.find_by_code()` で引く。引けなければ省略）。
+  生の DB 制約名は載せない。
+- 画面（作成・編集ダイアログ）は図番の入力欄の下に「この図番は製品「○○」（無効）で使われています」を出す
+  （`duplicateProductCodeMessage()`）。衝突先が無効だと既定の一覧に出ないので、無効であることも伝える。図番を書き換えると消える。
+  重複以外の失敗は従来どおりトースト。
+
 ## 工程ルーティング (process_routings)
 
 製品ごとの製造工程を管理する。工程管理ダイアログ（`ProductRoutingsDialog`）から CRUD 操作を行う。

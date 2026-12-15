@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { guessProductCode } from "./product-code-utils"
+import { ApiError } from "@/lib/api-client"
+import { duplicateProductCodeMessage, guessProductCode } from "./product-code-utils"
 
 /** 品名から図番の初期値を読み取る (Issue #705)。品名はダミー値 */
 describe("guessProductCode", () => {
@@ -21,5 +22,24 @@ describe("guessProductCode", () => {
   it("番号が2つ以上あるときは決めない（同じ番号の繰り返しは1つと数える）", () => {
     expect(guessProductCode("12345 / 67890")).toBe("")
     expect(guessProductCode("12345（12345）")).toBe("12345")
+  })
+})
+
+describe("duplicateProductCodeMessage", () => {
+  const conflict = (c?: object) =>
+    new ApiError(409, { detail: { error: "duplicate_product_code", conflicting_product: c } })
+
+  it("衝突先の品名を出し、無効なら無効と伝える", () => {
+    expect(duplicateProductCodeMessage(conflict({ name: "製品A", is_active: false }))).toBe(
+      "この図番は製品「製品A」（無効）で使われています",
+    )
+    expect(duplicateProductCodeMessage(conflict({ name: "製品A", is_active: true }))).toBe(
+      "この図番は製品「製品A」で使われています",
+    )
+  })
+
+  it("衝突先が無くても文言を返し、重複以外は null", () => {
+    expect(duplicateProductCodeMessage(conflict())).toBe("この図番は別の製品で使われています")
+    expect(duplicateProductCodeMessage(new ApiError(500, {}))).toBeNull()
   })
 })
