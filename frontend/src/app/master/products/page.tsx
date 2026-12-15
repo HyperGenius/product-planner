@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useSearchParams, useRouter } from "next/navigation"
 import { AlertTriangle, Circle, Merge, MoreHorizontal, Plus, Search } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { duplicateProductCodeMessage } from "@/lib/product-code-utils"
 import { toast } from "sonner"
 import {
   useProducts,
@@ -99,6 +100,7 @@ export default function ProductsPage() {
   const [toggleActiveTarget, setToggleActiveTarget] = useState<Product | null>(null)
   const [productName, setProductName] = useState("")
   const [productCode, setProductCode] = useState("")
+  const [codeError, setCodeError] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
   // 既定は有効な製品のみ表示。無効な製品は明示的にフィルタを切り替えたときだけ見える
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("active")
@@ -193,6 +195,7 @@ export default function ProductsPage() {
     setSelectedProduct(product)
     setProductName(product.name)
     setProductCode(product.code ?? "")
+    setCodeError(null)
     setIsEditDialogOpen(true)
   }
 
@@ -242,6 +245,7 @@ export default function ProductsPage() {
       return
     }
 
+    setCodeError(null)
     try {
       await updateMutation.mutateAsync({
         id: selectedProduct.id,
@@ -256,7 +260,9 @@ export default function ProductsPage() {
       setIsEditDialogOpen(false)
       setSelectedProduct(null)
     } catch (error) {
-      toast.error("製品の更新に失敗しました")
+      const duplicate = duplicateProductCodeMessage(error)
+      if (duplicate) setCodeError(duplicate)
+      else toast.error("製品の更新に失敗しました")
       console.error(error)
     }
   }
@@ -486,9 +492,19 @@ export default function ProductsPage() {
               <Input
                 id="edit-code"
                 value={productCode}
-                onChange={(e) => setProductCode(e.target.value)}
+                onChange={(e) => {
+                  setProductCode(e.target.value)
+                  setCodeError(null)
+                }}
                 placeholder="例: A-001"
+                aria-invalid={codeError ? true : undefined}
+                aria-describedby={codeError ? "edit-code-error" : undefined}
               />
+              {codeError && (
+                <p id="edit-code-error" role="alert" className="text-sm text-destructive">
+                  {codeError}
+                </p>
+              )}
             </div>
             <div className="grid gap-2">
               <Label htmlFor="edit-name">品名 *</Label>

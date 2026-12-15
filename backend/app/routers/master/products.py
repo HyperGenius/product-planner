@@ -28,6 +28,7 @@ from app.models.master.product_merge_schemas import (
     ProductMergeRequest,
 )
 from app.models.master.product_similarity_schemas import SimilarProductsResponse
+from app.repositories.supa_infra.common import DuplicateRecordError
 from app.repositories.supa_infra.master.product_name_alias_repo import (
     ProductNameAliasHistoryRepository,
     ProductNameAliasRepository,
@@ -43,6 +44,34 @@ product_router = APIRouter(prefix="/products", tags=["Master (Products)"])
 logger = get_logger(__name__)
 
 
+def _duplicate_product_code_conflict(
+    repo: ProductRepository, code: str | None
+) -> HTTPException:
+    """製品の一意制約違反（`products` の UNIQUE (tenant_id, code)）を 409 Conflict へ変換する。
+
+    変換しないと 500 になり、画面には原因の分からない失敗しか出ない。
+    衝突先の製品（無効化されていて一覧に出ていないことがある）を `conflicting_product` で返し、
+    画面でどの製品と重なったかを示せるようにする。生の DB 制約名・例外文言は載せない。
+    """
+    detail: dict[str, Any] = {
+        "error": "duplicate_product_code",
+        "message": "同じ図番の製品が既に登録されています",
+    }
+    if code:
+        try:
+            found = repo.find_by_code(code)
+        except APIError:
+            found = None  # 案内の取得に失敗しても 409 自体は返す
+        if found:
+            detail["conflicting_product"] = {
+                "id": found["id"],
+                "code": found.get("code"),
+                "name": found.get("name"),
+                "is_active": found.get("is_active", True),
+            }
+    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+
 @product_router.post("")
 def create_product(
     product_data: ProductCreateSchema,  # Pydanticモデル
@@ -51,7 +80,10 @@ def create_product(
 ):
     """製品を新規作成"""
     logger.info(f"Creating product {product_data}")
-    return repo.create(product_data.with_tenant_id(tenant_id))
+    try:
+        return repo.create(product_data.with_tenant_id(tenant_id))
+    except DuplicateRecordError as e:
+        raise _duplicate_product_code_conflict(repo, product_data.code) from e
 
 
 @product_router.get("")
@@ -389,7 +421,10 @@ def update_product(
                 detail="製品の有効/無効の切り替えは president または platform_admin のみ操作できます",
             )
 
-    return repo.update(product_id, update_dict)
+    try:
+        return repo.update(product_id, update_dict)
+    except DuplicateRecordError as e:
+        raise _duplicate_product_code_conflict(repo, update_dict.get("code")) from e
 
 
 @product_router.delete("/{product_id}")

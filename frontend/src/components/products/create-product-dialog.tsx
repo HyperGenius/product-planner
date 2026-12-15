@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { SimilarProductsWarning } from "@/components/similar-products-warning"
 import { useCreateProduct } from "@/hooks/use-products"
+import { duplicateProductCodeMessage } from "@/lib/product-code-utils"
 import type { Product, ProductCreate, SimilarProduct } from "@/types/product"
 
 interface CreateProductDialogProps {
@@ -55,15 +56,20 @@ export function CreateProductDialog({
 }: CreateProductDialogProps) {
   const createMutation = useCreateProduct()
   const [submitting, setSubmitting] = React.useState(false)
+  // 図番の重複は入力欄の下に出す（トーストだと消えてしまい、どの図番か分からない）
+  const [codeError, setCodeError] = React.useState<string | null>(null)
 
   const submit = async (data: ProductCreate) => {
     setSubmitting(true)
+    setCodeError(null)
     try {
       let product: Product
       try {
         product = await createMutation.mutateAsync(data)
       } catch (error) {
-        toast.error("製品の作成に失敗しました")
+        const duplicate = duplicateProductCodeMessage(error)
+        if (duplicate) setCodeError(duplicate)
+        else toast.error("製品の作成に失敗しました")
         console.error(error)
         return
       }
@@ -94,6 +100,8 @@ export function CreateProductDialog({
           initialValues={initialValues}
           submitLabel={submitting ? submittingLabel : submitLabel}
           submitting={submitting}
+          codeError={codeError}
+          onCodeChange={() => setCodeError(null)}
           onCancel={() => onOpenChange(false)}
           onSubmit={submit}
           onSelectSimilar={onSelectSimilar}
@@ -107,6 +115,8 @@ function CreateProductForm({
   initialValues,
   submitLabel,
   submitting,
+  codeError,
+  onCodeChange,
   onCancel,
   onSubmit,
   onSelectSimilar,
@@ -114,6 +124,8 @@ function CreateProductForm({
   initialValues?: Partial<ProductCreate>
   submitLabel: string
   submitting: boolean
+  codeError: string | null
+  onCodeChange: () => void
   onCancel: () => void
   onSubmit: (data: ProductCreate) => void
   onSelectSimilar?: (product: SimilarProduct) => void
@@ -143,9 +155,19 @@ function CreateProductForm({
           <Input
             id={codeId}
             value={code}
-            onChange={(e) => setCode(e.target.value)}
+            onChange={(e) => {
+              setCode(e.target.value)
+              onCodeChange()
+            }}
             placeholder="例: A-001"
+            aria-invalid={codeError ? true : undefined}
+            aria-describedby={codeError ? `${codeId}-error` : undefined}
           />
+          {codeError && (
+            <p id={`${codeId}-error`} role="alert" className="text-sm text-destructive">
+              {codeError}
+            </p>
+          )}
         </div>
         <div className="grid gap-2">
           <Label htmlFor={nameId}>品名 *</Label>
