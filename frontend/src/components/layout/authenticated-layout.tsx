@@ -3,6 +3,7 @@
 
 import * as React from "react"
 import { usePathname } from "next/navigation"
+import { Separator } from "@/components/ui/separator"
 import { SidebarProvider, SidebarTrigger, SidebarInset } from "@/components/ui/sidebar"
 import { AppSidebar } from "./app-sidebar"
 
@@ -55,13 +56,9 @@ export function AuthenticatedLayout({ children, user }: AuthenticatedLayoutProps
       <AppSidebar user={user} />
       {/* メインエリア */}
       <SidebarInset className="relative">
-        
-        {/* トリガーボタンを絶対配置 */}
-        <div className="absolute -left-1 top-1/14 z-50 -translate-y-1/2 pl-1">
-          <SidebarTrigger className="bg-background shadow-md border rounded-r-lg" />
-        </div>
-
-        <header className="flex h-15 shrink-0 items-center justify-between gap-2 border-b px-4">
+        <header className="flex h-15 shrink-0 items-center gap-2 border-b px-4">
+          <SidebarTrigger className="-ml-1" />
+          <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
           <div className="font-semibold">{pageTitle}</div>
         </header>
 
