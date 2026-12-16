@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { AlertTriangle } from "lucide-react"
+import { AlertTriangle, CircleHelp } from "lucide-react"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
   useDeleteStockAssignment,
   useOrderStockAssignments,
@@ -29,7 +30,6 @@ import {
   initialStockAssignmentForm,
   isAssignmentPending,
   plannedSourceUsage,
-  shouldShowStockHint,
   stockAssignmentWarnings,
   stockPlaceLabel,
   stockProcessRows,
@@ -92,12 +92,9 @@ export function OrderStockAssignments({
   orderQuantity,
   orderCustomerId = null,
   orderCustomerLabel = null,
-  anchorId,
 }: {
   orderId: number
   orderQuantity: number
-  /** カードの要素の id（工程の進捗カードの案内からスクロールして来る先。Issue #673） */
-  anchorId?: string
   /** 受注の顧客（引き当て元の日報の顧客先と見比べる。Issue #673）。顧客不明なら null */
   orderCustomerId?: number | null
   /** 受注の顧客の通称（無ければ正式名） */
@@ -122,12 +119,36 @@ export function OrderStockAssignments({
 
   const stockRows = data ? stockProcessRows(data, undefined).filter((row) => row.hasStock) : []
   const hasStock = stockRows.length > 0
+  // 引き当てが済んで集計にも反映されているときは、続けて引き当てる操作を出さない
+  const allReflected =
+    data != null &&
+    data.assignments.length > 0 &&
+    data.assignments.every((a) => !isAssignmentPending(a, data.computed_at))
 
   return (
-    <div id={anchorId} className="scroll-mt-4 rounded-lg border bg-card p-6 shadow-sm">
-      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-xl font-semibold">{STOCK_LABEL}からの引き当て</h2>
-        {canEdit && data?.assignable && (
+    <div className="rounded-lg border bg-card p-6 shadow-sm">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
+          <h2 className="text-xl font-semibold">{STOCK_LABEL}からの引き当て</h2>
+          {/* 説明はタブレットで開けるようクリックで開く（ツールチップにしない） */}
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                className="h-7 w-7 text-muted-foreground"
+                aria-label="引き当てが要るとき"
+              >
+                <CircleHelp className="h-4 w-4" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="text-sm">
+              受注日より前に{STOCK_LABEL}した場合は引き当て作業が必要です
+            </PopoverContent>
+          </Popover>
+        </div>
+        {canEdit && data?.assignable && !allReflected && (
           <Button
             size="sm"
             variant="outline"
@@ -139,9 +160,6 @@ export function OrderStockAssignments({
           </Button>
         )}
       </div>
-      {data?.product_name && (
-        <p className="mb-3 text-xs text-muted-foreground">この受注の製品: {productLabel(data)}</p>
-      )}
 
       {isLoading ? (
         <p className="text-sm text-muted-foreground">読み込み中...</p>
@@ -236,19 +254,11 @@ export function OrderStockAssignments({
                             {formatWorkDate(a.assigned_on)} に引き当て
                             {a.note ? <span className="text-foreground">・{a.note}</span> : null}
                           </p>
-                          {pending ? (
+                          {pending && (
                             // 前回の集計の内訳は登録し直す前のものなので出さない
                             <p className="text-xs text-muted-foreground">
                               次の集計（10〜15分ごと）で工程の進捗に反映されます
                             </p>
-                          ) : (
-                            <>
-                              <p className="mb-0.5 text-xs text-muted-foreground">引き当て元（日報の明細）</p>
-                              <SourceEntries
-                                entries={a.sources}
-                                empty="充てられる未割当の日報の明細はありませんでした"
-                              />
-                            </>
                           )}
                         </td>
                       </tr>
@@ -258,13 +268,6 @@ export function OrderStockAssignments({
               </tbody>
             </table>
           )}
-          <details className="text-xs text-muted-foreground">
-            <summary className="cursor-pointer select-none">引き当てが要るとき</summary>
-            <p className="mt-1">
-              日報の実績は、受注日より後に作った分だけが、受注の顧客の受注に付きます。受注日より前に{STOCK_LABEL}した分や、
-              日報の顧客先が違う分は付かないので、ここで引き当てると工程の進捗に反映されます。
-            </p>
-          </details>
         </div>
       )}
 
@@ -569,33 +572,5 @@ function ComparisonRow({ label, from, to }: { label: string; from: string; to: s
       <td className="break-words py-1.5 pr-2">{from}</td>
       <td className="break-words py-1.5">{to}</td>
     </tr>
-  )
-}
-
-/**
- * 工程の進捗カードの下に出す案内 (Issue #673)。日報の実績が付いていない工程があり、その製品に引き当てられるもの
- * （作り置きの推定か未割当の日報）があるときだけ出し、引き当てのカード（`targetId`）へスクロールさせる。
- * 進捗・引き当ては受注詳細の各カードと同じクエリキーなので、追加のリクエストは増えない
- */
-export function StockAssignmentHint({ orderId, targetId }: { orderId: number; targetId: string }) {
-  const { data: progress } = useOrderProgress(orderId)
-  const { data: stock } = useOrderStockAssignments(orderId)
-  if (!shouldShowStockHint(progress, stock)) return null
-
-  return (
-    <div className="mt-4 space-y-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
-      <p>
-        日報の実績が付いていない工程があります。{STOCK_LABEL}から出した場合は、「{STOCK_LABEL}からの引き当て」で充てると進捗に反映されます。
-      </p>
-      <Button
-        size="sm"
-        variant="outline"
-        onClick={() =>
-          document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" })
-        }
-      >
-        {STOCK_LABEL}からの引き当てへ
-      </Button>
-    </div>
   )
 }

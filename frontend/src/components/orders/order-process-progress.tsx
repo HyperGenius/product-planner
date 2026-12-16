@@ -2,7 +2,6 @@
 
 import { format } from "date-fns"
 import { ja } from "date-fns/locale"
-import { StockAssignmentHint } from "@/components/orders/order-stock-assignments"
 import { Badge } from "@/components/ui/badge"
 import { useOrderProgress } from "@/hooks/use-daily-report-progress"
 import { useProcessRoutings } from "@/hooks/use-process-routings"
@@ -70,16 +69,10 @@ export function buildProgressRows(
 export function OrderProcessProgress({
   orderId,
   productId = null,
-  stockHintTargetId,
 }: {
   orderId: number
   /** 受注の製品。渡すと、日報で追わない工程を「日報の対象外」として工程順に並べる */
   productId?: number | null
-  /**
-   * 作り置きの引き当てのカードの要素の id。渡すと、実績の付いていない工程があり引き当てられるものがあるときに
-   * そのカードへの案内を出す（Issue #673）
-   */
-  stockHintTargetId?: string
 }) {
   const { data, isLoading, isError } = useOrderProgress(orderId)
   const { data: routings } = useProcessRoutings(productId)
@@ -166,7 +159,6 @@ export function OrderProcessProgress({
           </tbody>
         </table>
       )}
-      {stockHintTargetId && <StockAssignmentHint orderId={orderId} targetId={stockHintTargetId} />}
     </div>
   )
 }

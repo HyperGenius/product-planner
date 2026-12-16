@@ -1,5 +1,5 @@
 import { formatWorkDate } from "@/lib/daily-report-name-utils"
-import type { OrderProgress, ProcessProgress } from "@/types/daily-report-progress"
+import type { ProcessProgress } from "@/types/daily-report-progress"
 import type {
   OrderStockAssignments,
   StockAssignment,
@@ -310,29 +310,4 @@ export function isAssignmentPending(
 ): boolean {
   if (!computedAt) return true
   return new Date(assignment.updated_at).getTime() > new Date(computedAt).getTime()
-}
-
-/**
- * 工程の進捗カードに「作り置きから引き当てられるかも」の案内を出すか (Issue #673)。
- * 日報の実績が付いていない工程があり、引き当てられる受注で、その製品に引き当てられるもの（推定か未割当の日報）が
- * あるときだけ。反映待ちの引き当てがあるときは、登録済みなので出さない
- */
-export function shouldShowStockHint(
-  progress: Pick<OrderProgress, "computed_at" | "processes"> | undefined,
-  stock:
-    | Pick<
-        OrderStockAssignments,
-        | "computed_at"
-        | "assignable"
-        | "process_names"
-        | "stock_estimates"
-        | "candidate_totals"
-        | "assignments"
-      >
-    | undefined,
-): boolean {
-  if (!progress?.computed_at || !stock?.assignable) return false
-  if (!progress.processes.some((p) => p.status === "not_started")) return false
-  if (stock.assignments.some((a) => isAssignmentPending(a, stock.computed_at))) return false
-  return stockProcessRows(stock, progress.processes).some((row) => row.hasStock)
 }

@@ -113,7 +113,7 @@ describe("OrderStockAssignments", () => {
       "「カシメ」の後28 個－",
       "「クグシ」の後8,222 個－",
     ])
-    expect(screen.getByText("この受注の製品: ボルトM6（B-06）")).toBeInTheDocument()
+    expect(screen.queryByText(/この受注の製品/)).toBeNull()
     expect(screen.getByRole("button", { name: "作り置きから引き当てる" })).toBeInTheDocument()
   })
 
@@ -128,7 +128,7 @@ describe("OrderStockAssignments", () => {
     expect(screen.getByRole("button", { name: "作り置きから引き当てる" })).toBeInTheDocument()
   })
 
-  it("集計に反映済みの引き当ては、充当した日報の明細（日報の表記）を出す", async () => {
+  it("集計に反映済みの引き当ては、引き当て元の明細を出さず、引き当てるボタンも出さない", async () => {
     setup({
       data: {
         ...DATA,
@@ -145,12 +145,29 @@ describe("OrderStockAssignments", () => {
     // 引き当てた日とメモは明細の行に出す
     expect(within(table).getAllByText("・棚の分")).toHaveLength(2)
     expect(within(table).getAllByText(/^2026\/11\/02 に引き当て/)).toHaveLength(2)
-    expect(within(table).getByText("ボルトM6 作り置き")).toBeInTheDocument()
-    expect(within(table).getByText("A社 / 50t 3号機")).toBeInTheDocument()
-    // 集計しても充てられる明細が無かった引き当て
-    expect(within(table).getByText("充てられる未割当の日報の明細はありませんでした")).toBeInTheDocument()
+    expect(within(table).queryByText("引き当て元（日報の明細）")).toBeNull()
+    expect(within(table).queryByText("ボルトM6 作り置き")).toBeNull()
+    // 反映済みなら続けて引き当てる操作は出さない（取り消すと出る）
+    expect(screen.queryByRole("button", { name: "作り置きから引き当てる" })).toBeNull()
     // 引き当てがあるときは「引き当てられるもの」の表は出さない
     expect(screen.queryByRole("table", { name: "引き当てられる作り置き" })).toBeNull()
+  })
+
+  it("反映待ちの引き当てがあるあいだは、引き当てるボタンを残す", async () => {
+    setup({ data: { ...DATA, assignments: [{ ...ASSIGNMENT, updated_at: "2026-11-02T04:00:00Z" }] } })
+    render(<OrderStockAssignments orderId={1} orderQuantity={5000} />)
+
+    expect(await screen.findByRole("button", { name: "作り置きから引き当てる" })).toBeInTheDocument()
+  })
+
+  it("見出しの？アイコンで、引き当てが要るときの注記を開く", async () => {
+    setup()
+    render(<OrderStockAssignments orderId={1} orderQuantity={5000} />)
+
+    await userEvent.click(await screen.findByRole("button", { name: "引き当てが要るとき" }))
+    expect(
+      await screen.findByText("受注日より前に作り置きした場合は引き当て作業が必要です"),
+    ).toBeInTheDocument()
   })
 
   it("集計より後に登録した引き当ては反映待ちにし、前回の内訳は出さない（Issue #673）", async () => {
@@ -199,7 +216,7 @@ describe("OrderStockAssignments", () => {
     setup({
       data: {
         ...DATA,
-        assignments: [{ ...ASSIGNMENT, process_name: "プレス", qty: 10 }],
+        assignments: [{ ...ASSIGNMENT, process_name: "プレス", qty: 10, updated_at: "2026-11-02T04:00:00Z" }],
         candidate_totals: { クグシ: { count: 45, qty: 9000 } },
       },
       progress: [{ process_name: "プレス", good_qty: 10 }],
@@ -270,7 +287,7 @@ describe("OrderStockAssignments", () => {
     const { puts } = setup({
       data: {
         ...DATA,
-        assignments: [{ ...ASSIGNMENT, process_name: "クグシ", qty: 100 }],
+        assignments: [{ ...ASSIGNMENT, process_name: "クグシ", qty: 100, updated_at: "2026-11-02T04:00:00Z" }],
         candidates: { クグシ: [{ ...SOURCE, customer_id: 2 }] },
         candidate_totals: { クグシ: { count: 1, qty: 30 } },
       },
