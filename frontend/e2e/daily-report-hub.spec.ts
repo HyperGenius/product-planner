@@ -69,6 +69,7 @@ function group(fields: Record<string, unknown>) {
     customer_names: ["サンプル"],
     other_customer_orders: [],
     forecasts: [],
+    review: null,
     ...fields,
   }
 }
@@ -266,7 +267,8 @@ test.describe("日報の実績のハブと各ページ（Issue #707）", () => {
     await open(page, "/master/daily-reports")
     await expect(page.getByRole("link", { name: "① 日報の製品をつなぐ 3品名" })).toBeVisible({ timeout: 30000 })
     await expect(page.getByRole("link", { name: "② 製品の工程を日報に合わせる 2製品" })).toBeVisible()
-    await expect(page.getByRole("link", { name: "③ 受注の無い製造を確かめる 4製品" })).toBeVisible()
+    await expect(page.getByRole("link", { name: "③ 日報の実績を受注に引き当てる 3製品" })).toBeVisible()
+    await expect(page.getByRole("link", { name: "④ 受注を起票するか作り置きにするか決める 1製品" })).toBeVisible()
     await expect(page.getByRole("region", { name: "先に片付けること" })).toContainText(
       "日報の顧客先のうち2顧客先がアプリに未登録です",
     )
@@ -348,22 +350,16 @@ test.describe("日報の実績のハブと各ページ（Issue #707）", () => {
     await screenshot(page, "process-comparison-picker-1920")
   })
 
-  test("③ 受注の無い製造を確かめる（#741）", async ({ page }) => {
+  test("③ 日報の実績を受注に引き当てる（#741）", async ({ page }) => {
     await open(page, "/master/daily-reports/unordered")
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("4製品", { timeout: 30000 })
-    await expect(page.getByTestId("unordered-row")).toHaveCount(4)
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("3製品", { timeout: 30000 })
+    await expect(page.getByTestId("unordered-row")).toHaveCount(3)
     await expect(page.getByRole("group", { name: "やることで絞り込む" }).getByRole("button")).toHaveText([
-      "すべて4",
+      "すべて3",
       "後の受注に引き当てる1",
       "別の顧客の受注に引き当てる1",
-      "受注を起票する1",
       "日報を直してもらう1",
     ])
-    // その製品のまだ受注になっていない内示（#732）
-    await expect(page.getByRole("link", { name: "サンプル・2026年12月・600個（受注済み 200個）" })).toHaveAttribute(
-      "href",
-      "/orders/forecasts/21",
-    )
     await screenshot(page, "unordered-1920")
     await page.getByRole("button", { name: /確かめなくてよい実績/ }).click()
     await expect(page.getByRole("region", { name: "確かめなくてよい実績" }).getByRole("heading", { level: 3 })).toHaveCount(3)
@@ -458,9 +454,14 @@ test.describe("日報の実績のハブと各ページ（Issue #707）", () => {
     await screenshot(page, "unordered-assign-choose-1180")
   })
 
-  test("作り置き（推定）", async ({ page }) => {
+  test("④ 受注を起票するか作り置きにするか決める・作り置き（推定）", async ({ page }) => {
     await open(page, "/master/daily-reports/stock")
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("2製品", { timeout: 30000 })
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("1製品", { timeout: 30000 })
+    // その製品のまだ受注になっていない内示（#732）
+    await expect(page.getByRole("link", { name: "サンプル・2026年12月・600個（受注済み 200個）" })).toHaveAttribute(
+      "href",
+      "/orders/forecasts/21",
+    )
     await expect(page.getByRole("link", { name: "テスト精機・2027年1月〜3月・900個" })).toHaveAttribute(
       "href",
       "/orders/forecasts/22",

@@ -14,7 +14,7 @@ export const NEW_ORDER_RETURN_PATHS = {
   // 内示から受注にする（Issue #728）
   "/orders/forecasts": "内示",
   // 日報の実績の③から受注を起票する（Issue #743）。見出しは `DAILY_REPORT_WORK_META.unordered` と揃える
-  "/master/daily-reports/unordered": "③ 受注の無い製造を確かめる",
+  "/master/daily-reports/unordered": "③ 日報の実績を受注に引き当てる",
 } as const
 
 export type NewOrderReturnPath = keyof typeof NEW_ORDER_RETURN_PATHS

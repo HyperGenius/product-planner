@@ -20,7 +20,7 @@ import { DAILY_REPORT_HUB_TITLE } from "@/lib/daily-report-worklist-utils"
  * ページの行も同じ結果から出すので件数と一致する。
  *
  * - 前提バナー: アプリに未登録の日報の顧客先・顧客先が空欄・対象外の日報の製品があるときだけ出す
- * - ① 日報の製品をつなぐ（products）・② 製品の工程を日報に合わせる（processes）・③ 受注の無い製造を確かめる（unordered）
+ * - ① 日報の製品をつなぐ（products）・② 製品の工程を日報に合わせる（processes）・③ 日報の実績を受注に引き当てる（unordered）・④ 受注を起票するか作り置きにするか決める（stock）
  * - 参考: 作り置き（stock）・結び付いた割合・登録済みの対応付け・対象外（aliases）
  *
  * 画面の文言は docs/ui-writing-guidelines.md に従う。仕組み・判定条件・抽出条件は `DailyReportHelp`（見出しの横の「?」）に書く

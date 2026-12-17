@@ -12,7 +12,7 @@
 すべての期間の実績から求める）以下のあいだは `items` から外して `reviewed` に並べる。
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 
@@ -283,6 +283,8 @@ class UnorderedState:
     progress: list[OrderProcessProgress]
     stocked_product_ids: set[int]
     sequence: dict[tuple[int, str], int]
+    # ①の「受注以外の生産」で登録した製品（Issue #794）
+    non_order_product_ids: set[int] = field(default_factory=set)
 
     def groups(self, since: date | None = None) -> list[UnorderedGroup]:
         return group_unordered(
@@ -292,11 +294,21 @@ class UnorderedState:
             self.stocked_product_ids,
             since=since,
             process_sequence=self.sequence,
+            non_order_product_ids=self.non_order_product_ids,
         )
 
     @property
     def order_by_id(self) -> dict[int, OrderInfo]:
         return {o.id: o for o in self.orders}
+
+
+def _fetch_non_order_marks(db: Client, tenant_id: str) -> list[dict[str, Any]]:
+    return _fetch_by_id(
+        db,
+        SupabaseTableName.DAILY_REPORT_NON_ORDER_PRODUCTS.value,
+        "id, product_id",
+        tenant_id,
+    )
 
 
 def load_state(db: Client, tenant_id: str) -> UnorderedState:
@@ -325,6 +337,9 @@ def load_state(db: Client, tenant_id: str) -> UnorderedState:
         progress=progress,
         stocked_product_ids=set(fetch_stocked_product_ids(db, tenant_id)),
         sequence=_process_sequence(routings),
+        non_order_product_ids={
+            int(r["product_id"]) for r in _fetch_non_order_marks(db, tenant_id)
+        },
     )
 
 
@@ -632,6 +647,10 @@ def get_unordered(
         "items": [item(g) for g in groups if not is_closed(g)],
         "reviewed": [item(g) for g in groups if is_closed(g)],
         "assignments": [assignment(row, s) for row, s in assignment_rows],
+        "non_order_marks": [
+            {"id": str(r["id"]), "product_id": int(r["product_id"])}
+            for r in _fetch_non_order_marks(db, tenant_id)
+        ],
     }
 
 
@@ -853,6 +872,49 @@ def add_review(
     return _review_record(
         cast(dict[str, Any], data[0] if isinstance(data, list) else data)
     )
+
+
+def add_non_order_mark(
+    db: Client, tenant_id: str, user_id: str, product_id: int
+) -> dict[str, Any]:
+    """①の「受注以外の生産」で登録した製品の印を付ける（Issue #794）。付けてあれば同じ印を返す。"""
+    table = SupabaseTableName.DAILY_REPORT_NON_ORDER_PRODUCTS.value
+    existing = (
+        db.table(table)
+        .select("id, product_id")
+        .eq("tenant_id", tenant_id)
+        .eq("product_id", product_id)
+        .execute()
+    )
+    if existing.data:
+        row = cast(list[dict[str, Any]], existing.data)[0]
+    else:
+        inserted = (
+            db.table(table)
+            .insert(
+                {
+                    "tenant_id": tenant_id,
+                    "product_id": product_id,
+                    "created_by": user_id,
+                }
+            )
+            .execute()
+        )
+        row = cast(list[dict[str, Any]], inserted.data)[0]
+    return {"id": str(row["id"]), "product_id": int(row["product_id"])}
+
+
+def delete_non_order_mark(db: Client, tenant_id: str, mark_id: str) -> None:
+    """受注以外の生産の印を外す。製品の行は「受注を起票する」に戻る。"""
+    result = (
+        db.table(SupabaseTableName.DAILY_REPORT_NON_ORDER_PRODUCTS.value)
+        .delete()
+        .eq("tenant_id", tenant_id)
+        .eq("id", mark_id)
+        .execute()
+    )
+    if not result.data:
+        raise UnorderedAssignmentError(404, "受注以外の生産の印が見つかりません")
 
 
 def delete_review(db: Client, tenant_id: str, review_id: str) -> None:

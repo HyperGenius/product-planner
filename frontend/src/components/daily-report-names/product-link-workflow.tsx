@@ -3,6 +3,7 @@
 import * as React from "react"
 import { Check, ChevronRight, Plus, Search } from "lucide-react"
 import { toast } from "sonner"
+import { useAddNonOrderMark, useDeleteNonOrderMark } from "@/hooks/use-non-order-products"
 import { CreateProductDialog } from "@/components/products/create-product-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -264,6 +265,8 @@ function OpenRow({
   const ignore = useIgnoreName()
   const unignore = useUnignoreName()
   const unlink = useUnlinkProductName()
+  const addNonOrderMark = useAddNonOrderMark()
+  const deleteNonOrderMark = useDeleteNonOrderMark()
   const busy =
     createAlias.isPending ||
     linkNewProduct.isPending ||
@@ -319,7 +322,19 @@ function OpenRow({
         customer_id: customerId,
         product_id: product.id,
       })
-      onDone({ text: `製品「${product.name}」を登録してつないだ`, linked: true, undo: undoLink })
+      // 受注以外の生産なので、作り置きのページの「受注を起票するか作り置きにするか」には出さない（印だけ失敗しても続ける）
+      const mark = await addNonOrderMark.mutateAsync(product.id).catch((error) => {
+        console.error(error)
+        return null
+      })
+      onDone({
+        text: `製品「${product.name}」を登録してつないだ`,
+        linked: true,
+        undo: async () => {
+          await undoLink()
+          if (mark) await deleteNonOrderMark.mutateAsync(mark.id).catch(console.error)
+        },
+      })
     } catch (error) {
       console.error(error)
       toast.error(`製品「${product.name}」を登録しました。日報の品名はつなげませんでした`, {

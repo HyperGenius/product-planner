@@ -19,6 +19,8 @@ from app.dependencies import (
     get_supabase_client,
 )
 from app.models.daily_report_unordered import (
+    NonOrderMarkCreate,
+    NonOrderMarkResponse,
     UnorderedReviewCreate,
     UnorderedReviewRecord,
 )
@@ -73,5 +75,38 @@ def delete_unordered_review(
     _require_alias_editor(tenant_id, user_id, client)
     try:
         service.delete_review(client, tenant_id, str(review_id))
+    except service.UnorderedAssignmentError as exc:
+        _raise_service_error(exc)
+
+
+@daily_report_unordered_review_router.post(
+    "/non-order-products",
+    response_model=NonOrderMarkResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_non_order_mark(
+    payload: NonOrderMarkCreate,
+    tenant_id: str = Depends(get_current_tenant_id),
+    user_id: str = Depends(get_current_user_id),
+    client: Client = Depends(get_supabase_client),
+):
+    """①の「受注以外の生産」で登録した製品の印を付ける（Issue #794）。付けてあれば同じ印を返す。"""
+    _require_alias_editor(tenant_id, user_id, client)
+    return service.add_non_order_mark(client, tenant_id, user_id, payload.product_id)
+
+
+@daily_report_unordered_review_router.delete(
+    "/non-order-products/{mark_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+def delete_non_order_mark(
+    mark_id: UUID,
+    tenant_id: str = Depends(get_current_tenant_id),
+    user_id: str = Depends(get_current_user_id),
+    client: Client = Depends(get_supabase_client),
+):
+    """受注以外の生産の印を外す（取り消す）。製品の行は「受注を起票する」に戻る。"""
+    _require_alias_editor(tenant_id, user_id, client)
+    try:
+        service.delete_non_order_mark(client, tenant_id, str(mark_id))
     except service.UnorderedAssignmentError as exc:
         _raise_service_error(exc)

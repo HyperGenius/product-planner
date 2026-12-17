@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { http, HttpResponse } from "msw"
 import { toast } from "sonner"
-import { render, screen, userEvent, waitFor } from "@/test-utils/render"
+import { render, screen, userEvent, waitFor, within } from "@/test-utils/render"
 import { server } from "@/test-utils/msw/server"
 import { API_BASE } from "@/test-utils/msw/handlers"
 import { DAILY_REPORT_FORBIDDEN_UI_TEXT } from "@/test-utils/daily-report"
@@ -145,6 +145,40 @@ describe("ProductLinkWorkflow", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "「ピンA」を元に戻す" }))
     await waitFor(() => expect(deletes).toEqual(["ignored/ignored-1"]))
+  })
+
+  it("受注以外の生産で製品を登録したら、受注以外の生産の印を付ける。元に戻すと別名と印を外す（#794）", async () => {
+    mockApi({})
+    const productPosts: unknown[] = []
+    server.use(
+      http.get(`${API_BASE}/products/similar`, () => HttpResponse.json([])),
+      http.post(`${API_BASE}/products`, async ({ request }) => {
+        productPosts.push(await request.json())
+        return HttpResponse.json({ id: 500, name: "ピンA", code: "PN-1" }, { status: 201 })
+      }),
+      http.delete(`${API_BASE}/daily-reports/unordered/non-order-products/:id`, ({ params }) => {
+        deletes.push(`non-order/${params.id}`)
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    render(<ProductLinkWorkflow items={[unmatched({})]} />)
+
+    await userEvent.click(await screen.findByRole("button", { name: /受注以外の生産/ }))
+    const dialog = await screen.findByRole("dialog")
+    await userEvent.clear(within(dialog).getByLabelText("図番 *"))
+    await userEvent.type(within(dialog).getByLabelText("図番 *"), "PN-1")
+    await userEvent.click(within(dialog).getByRole("button", { name: "登録してつなぐ" }))
+
+    expect(await screen.findByText(/を登録してつないだ/)).toBeInTheDocument()
+    expect(productPosts).toHaveLength(1)
+    expect(posts.map((p) => p.path)).toEqual([
+      "/daily-reports/name-aliases/product",
+      "/daily-reports/unordered/non-order-products",
+    ])
+    expect(posts[1].body).toEqual({ product_id: 500 })
+
+    await userEvent.click(screen.getByRole("button", { name: "「ピンA」を元に戻す" }))
+    await waitFor(() => expect(deletes).toEqual(["100/alias-1", "non-order/ignored-1"]))
   })
 
   it("他の製品を探すで製品名・型番を絞ってつなげる", async () => {

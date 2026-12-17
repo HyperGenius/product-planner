@@ -48,6 +48,7 @@ class SupabaseTableName(Enum):
     DAILY_REPORT_STOCK_ASSIGNMENT_SOURCES = "daily_report_stock_assignment_sources"
     DAILY_REPORT_UNORDERED_ASSIGNMENTS = "daily_report_unordered_assignments"
     DAILY_REPORT_UNORDERED_REVIEWS = "daily_report_unordered_reviews"
+    DAILY_REPORT_NON_ORDER_PRODUCTS = "daily_report_non_order_products"
     ORDER_PROCESS_PROGRESS = "order_process_progress"
     ORDER_SIMULATION_RESULTS = "order_simulation_results"
     CUSTOMER_EXTRACTION_PROMPT_HISTORY = "customer_extraction_prompt_history"

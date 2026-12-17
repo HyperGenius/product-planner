@@ -19,7 +19,7 @@ import { groupProductsByCustomerRaw, type CustomerRawGroups } from "@/lib/daily-
  * 日報の表記（`GET /daily-reports/unmatched-names`）と未割当の実績のまとめを「次に何をするか」で振り分ける。
  * ②の行は製品の工程ルートと日報の工程が合わない製品（`GET /daily-reports/product-processes`、#708）、
  * ③の行は受注の無い製造の行き先（`GET /daily-reports/unordered`、#740 / #741）。どの表記・まとめも、前提・① 日報の製品をつなぐ・
- * ② 製品の工程を日報に合わせる・③ 受注の無い製造を確かめる・参考（確かめなくてよい実績）・対象外の**どれか1か所にだけ**置く
+ * ② 製品の工程を日報に合わせる・③ 日報の実績を受注に引き当てる・④ 受注を起票するか作り置きにするか決める・参考（確かめなくてよい実績）・対象外の**どれか1か所にだけ**置く
  * （送品の消し込みの #691 と同じ考え方）。
  *
  * ハブの件数と各ページの行は、必ず `classifyDailyReportWorklist()` の結果から出す（別々に数えない）。
@@ -81,16 +81,21 @@ export type DailyReportPlacement =
   | "products"
   | "processes"
   | "unordered"
+  | "stock"
   | "reference"
   | "excluded"
 
 /** 作業のキュー（依存関係の順に並べる） */
-export type DailyReportWorkKind = Extract<DailyReportPlacement, "products" | "processes" | "unordered">
+export type DailyReportWorkKind = Extract<
+  DailyReportPlacement,
+  "products" | "processes" | "unordered" | "stock"
+>
 
 export const DAILY_REPORT_WORK_KINDS: readonly DailyReportWorkKind[] = [
   "products",
   "processes",
   "unordered",
+  "stock",
 ]
 
 export interface DailyReportWorkMeta {
@@ -105,11 +110,13 @@ export interface DailyReportWorkMeta {
  * - ① 日報の (顧客先, 商品名) の組が1行（製品の別名は顧客単位）
  * - ② 製品が1行
  * - ③ (製品, 日報の顧客先, 行き先) のまとまりが1行（同じ製品の工程違いは1行。#741）。参考の行き先は数えない
+ * - ④ 受注を起票するか作り置きにするかを決める (製品, 日報の顧客先) が1行（作り置きのページ。#794）
  */
 export const DAILY_REPORT_WORK_META: Record<DailyReportWorkKind, DailyReportWorkMeta> = {
   products: { label: "日報の製品をつなぐ", unit: "品名" },
   processes: { label: "製品の工程を日報に合わせる", unit: "製品" },
-  unordered: { label: "受注の無い製造を確かめる", unit: "製品" },
+  unordered: { label: "日報の実績を受注に引き当てる", unit: "製品" },
+  stock: { label: `受注を起票するか${STOCK_LABEL}にするか決める`, unit: "製品" },
 }
 
 /** 前提の種類 */
@@ -138,26 +145,30 @@ export const DAILY_REPORT_STOCK_META: DailyReportWorkMeta = {
  * ③の行き先（次にやること）の見出し（Issue #741、Epic #739）。行き先の決め方は `DailyReportHelp` に書く。
  * - unordered: ③の作業。絞り込みに並べ、件数に数える
  * - reference: 確かめなくてよい実績。一覧の下に畳んで置き、件数に数えない
+ * - stock: 受注を起票するか作り置きにするか決める作業。作り置きのページに置き、④として件数に数える（#794）
+ * - stockReference: ①の「受注以外の生産」の製品の行。作り置きのページに畳んで置き、件数に数えない（#794）
  */
+export type UnorderedPlacement = "unordered" | "reference" | "stock" | "stockReference"
+
 export const UNORDERED_DESTINATION_META: Record<
   UnorderedDestination,
-  { label: string; placement: Extract<DailyReportPlacement, "unordered" | "reference"> }
+  { label: string; placement: UnorderedPlacement }
 > = {
   allocate_later: { label: "後の受注に引き当てる", placement: "unordered" },
   allocate_other: { label: "別の顧客の受注に引き当てる", placement: "unordered" },
-  register: { label: "受注を起票する", placement: "unordered" },
+  register: { label: `受注を起票するか${STOCK_LABEL}にするか`, placement: "stock" },
   approve: { label: "承認する", placement: "unordered" },
   fix_report: { label: "日報を直してもらう", placement: "unordered" },
   ref_shipped: { label: "出荷した受注の分", placement: "reference" },
   ref_stock: { label: STOCK_LABEL, placement: "reference" },
   ref_spare: { label: "予備の範囲", placement: "reference" },
+  ref_non_order: { label: "受注以外の生産", placement: "stockReference" },
 }
 
 /** ③の絞り込みの順 */
 export const UNORDERED_WORK_DESTINATIONS: readonly UnorderedDestination[] = [
   "allocate_later",
   "allocate_other",
-  "register",
   "approve",
   "fix_report",
 ]
@@ -243,6 +254,8 @@ export interface DailyReportWorklistCounts {
   processProducts: number | null
   /** ③の行き先が届いていない間は null。参考の行き先は数えない */
   unordered: number | null
+  /** ④（受注を起票するか作り置きにするか）。③の行き先が届いていない間は null */
+  stockOrders: number | null
 }
 
 export interface DailyReportWorklist {
@@ -268,10 +281,12 @@ export interface DailyReportWorklist {
     /** 工程に関する未割当のまとめ（製品の比較の右だけの工程・日報で追わない工程に出る） */
     unallocated: UnallocatedGroup[]
   }
-  /** ③ 受注の無い製造を確かめる（数量の多い順。参考の行き先を除く） */
+  /** ③ 日報の実績を受注に引き当てる（数量の多い順。参考の行き先を除く） */
   unordered: UnorderedGroup[]
-  /** 参考: 確かめなくてよい実績（③の一覧の下に畳んで置く。件数に数えない） */
-  reference: { unordered: UnorderedGroup[] }
+  /** ④ 受注を起票するか作り置きにするかを決める（数量の多い順。作り置きのページに置く。#794） */
+  stockOrders: UnorderedGroup[]
+  /** 参考: 確かめなくてよい実績（③の一覧の下に畳んで置く。件数に数えない）と、受注以外の生産の製品の行（作り置きのページ。#794） */
+  reference: { unordered: UnorderedGroup[]; nonOrder: UnorderedGroup[] }
   /** 対象外（日報の設備） */
   excluded: { names: UnmatchedName[] }
   counts: DailyReportWorklistCounts
@@ -297,7 +312,8 @@ export function classifyDailyReportWorklist(
     products: [],
     processes: { products: [], names: [], unallocated: [] },
     unordered: [],
-    reference: { unordered: [] },
+    stockOrders: [],
+    reference: { unordered: [], nonOrder: [] },
     excluded: { names: [] },
     counts: {
       customer: null,
@@ -305,6 +321,7 @@ export function classifyDailyReportWorklist(
       products: null,
       processProducts: null,
       unordered: null,
+      stockOrders: null,
     },
   }
 
@@ -337,10 +354,19 @@ export function classifyDailyReportWorklist(
     }
   }
   for (const group of sources.unordered?.items ?? []) {
-    if (UNORDERED_DESTINATION_META[group.destination].placement === "unordered") {
-      worklist.unordered.push(group)
-    } else {
-      worklist.reference.unordered.push(group)
+    switch (UNORDERED_DESTINATION_META[group.destination].placement) {
+      case "unordered":
+        worklist.unordered.push(group)
+        break
+      case "stock":
+        worklist.stockOrders.push(group)
+        break
+      case "stockReference":
+        worklist.reference.nonOrder.push(group)
+        break
+      case "reference":
+        worklist.reference.unordered.push(group)
+        break
     }
   }
   worklist.processes.products = [...(sources.productProcesses ?? [])]
@@ -358,6 +384,7 @@ export function classifyDailyReportWorklist(
   }
   if (sources.unordered) {
     worklist.counts.unordered = worklist.unordered.length
+    worklist.counts.stockOrders = worklist.stockOrders.length
   }
   return worklist
 }

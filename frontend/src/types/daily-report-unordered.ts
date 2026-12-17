@@ -15,6 +15,8 @@ export type UnorderedDestination =
   | "approve"
   | "ref_spare"
   | "register"
+  /** ①の「受注以外の生産」で登録した製品の、受注を起票するはずだった行（参考。Issue #794） */
+  | "ref_non_order"
 
 /**
  * 「受注を起票する」の行で確かめた結果（Issue #745）。
@@ -164,6 +166,14 @@ export interface DailyReportUnordered {
   assignments: UnorderedAssignment[]
   /** 確かめた結果を記録し、今の数量が記録した数量以下の「受注を起票する」の行（Issue #745）。③の件数に数えない */
   reviewed: UnorderedGroup[]
+  /** ①の「受注以外の生産」で登録した製品の印（Issue #794）。`ref_non_order` の行の取り消しに使う */
+  non_order_marks: NonOrderMark[]
+}
+
+/** 受注以外の生産の印（Issue #794） */
+export interface NonOrderMark {
+  id: string
+  product_id: number
 }
 
 /** POST /daily-reports/unordered/assignments。引き当てる数はサーバーが求める */

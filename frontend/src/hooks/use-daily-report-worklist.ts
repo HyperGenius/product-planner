@@ -20,6 +20,9 @@ export interface DailyReportWorkCounts {
   products: WorkCount
   processProducts: WorkCount
   unordered: WorkCount
+  /** ④ 受注を起票するか作り置きにするかを決める行（作り置きのページ。#794） */
+  stockOrders: WorkCount
+  /** 作り置きの推定の製品の数（参考） */
   stock: WorkCount
 }
 
@@ -59,6 +62,7 @@ export function useDailyReportWorklist(months: number | null = DEFAULT_PERIOD_MO
       products: workCount(worklist.counts.products, names.isError),
       processProducts: workCount(worklist.counts.processProducts, productProcesses.isError),
       unordered: workCount(worklist.counts.unordered, unordered.isError),
+      stockOrders: workCount(worklist.counts.stockOrders, unordered.isError),
       stock: workCount(stock.data ? countStockProducts(stock.data) : null, stock.isError),
     }),
     [

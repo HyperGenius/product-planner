@@ -27,7 +27,6 @@ import {
   useCancelUnorderedAssignment,
   useRetargetUnorderedAssignment,
 } from "@/hooks/use-unordered-assignments"
-import { useAddUnorderedReview, useDeleteUnorderedReview } from "@/hooks/use-unordered-reviews"
 import { productLabel } from "@/lib/daily-report-coverage-utils"
 import {
   candidateOrderLabel,
@@ -81,11 +80,11 @@ type AssignDialogState =
   | { kind: "assign"; group: UnorderedGroup; orders?: UnorderedCandidateOrder[] }
   | { kind: "retarget"; assignment: UnorderedAssignment }
 
-/** 引き当てた実績・確かめた結果（#745）の欄の見出し */
-export const UNORDERED_ASSIGNED_LABEL = "引き当てた・確かめた実績"
+/** 引き当てた実績の欄の見出し */
+export const UNORDERED_ASSIGNED_LABEL = "引き当てた実績"
 
 /**
- * ③「受注の無い製造を確かめる」の一覧（Issue #741、Epic #739）。
+ * ③「日報の実績を受注に引き当てる」の一覧（Issue #741、Epic #739。「受注を起票する」の行は作り置きのページへ移した。#794）。
  * 1行は (製品, 日報の顧客先, 行き先) のまとまりで、絞り込みは「やること」（行き先）。絞り込みの件数の合計は「すべて」と一致し、
  * 0件の絞り込みは出さない。確かめなくてよい実績（参考の行き先）は一覧の下に畳んで置き、件数に数えない。
  * 期間を変えたら絞り込み・表示件数を戻したいので、呼び出し側で期間を `key` に入れる。
@@ -94,13 +93,11 @@ export const UNORDERED_ASSIGNED_LABEL = "引き当てた・確かめた実績"
  * 「#ID に引き当てますか？」を開く（承認前の受注は引き当てられないので開かない）。呼び出し側は取り直しが終わってから渡し、
  * 一度見たら `onCreatedOrderSeen` で消す（期間を変えて一覧を作り直したときに開き直さない）
  *
- * 「受注を起票する」の行で予備として残す・見込みで作ったを記録すると（Issue #745）、行は「引き当てた・確かめた実績」に移る
  */
 export function UnorderedGroupList({
   groups,
   references,
   assignments = [],
-  reviewed = [],
   createdOrderId = null,
   onCreatedOrderSeen,
 }: {
@@ -110,8 +107,6 @@ export function UnorderedGroupList({
   references: UnorderedGroup[]
   /** ③から引き当てた実績（`GET /daily-reports/unordered` の `assignments`、Issue #742） */
   assignments?: UnorderedAssignment[]
-  /** 確かめた結果を記録した行（同 `reviewed`、Issue #745） */
-  reviewed?: UnorderedGroup[]
   /** 「受注を起票する」の行から作った受注（Issue #743） */
   createdOrderId?: number | null
   onCreatedOrderSeen?: () => void
@@ -135,8 +130,6 @@ export function UnorderedGroupList({
   const add = useAddUnorderedAssignment()
   const retarget = useRetargetUnorderedAssignment()
   const cancel = useCancelUnorderedAssignment()
-  const addReview = useAddUnorderedReview()
-  const deleteReview = useDeleteUnorderedReview()
 
   // 引き当てた行は一覧から消えて unmount するので、ダイアログと結果の知らせは一覧が持ち、mutateAsync の結果で出す
   const undo = async (assignmentId: string) => {
@@ -183,40 +176,6 @@ export function UnorderedGroupList({
     }
   }
 
-  // 確かめた結果を記録した行も一覧から消えて unmount するので、mutateAsync の結果で知らせる
-  const undoReview = async (reviewId: string) => {
-    try {
-      await deleteReview.mutateAsync(reviewId)
-      toast.success("元に戻しました")
-    } catch {
-      toast.error("元に戻せませんでした")
-    }
-  }
-
-  const review = async (group: UnorderedGroup, kind: UnorderedReviewKind) => {
-    try {
-      const record = await addReview.mutateAsync({
-        product_id: group.product_id,
-        customer_id: group.customer_id,
-        kind,
-      })
-      toast.success(UNORDERED_REVIEW_KIND_META[kind].toast, {
-        action: { label: "元に戻す", onClick: () => void undoReview(record.id) },
-      })
-    } catch (error) {
-      toast.error(assignmentErrorMessage(error, "記録できませんでした"))
-    }
-  }
-
-  const cancelReview = async (reviewId: string) => {
-    try {
-      await deleteReview.mutateAsync(reviewId)
-      toast.success("取り消しました")
-    } catch {
-      toast.error("取り消せませんでした")
-    }
-  }
-
   const counts = countByDestination(groups)
   const options: { value: DestinationFilter; label: string; count: number }[] = [
     { value: "all", label: "すべて", count: groups.length },
@@ -231,7 +190,7 @@ export function UnorderedGroupList({
   const filtered = current === "all" ? groups : groups.filter((g) => g.destination === current)
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col gap-2" aria-label="受注の無い製造">
+    <section className="flex min-h-0 flex-1 flex-col gap-2" aria-label="日報の実績を受注に引き当てる">
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="やることで絞り込む">
         {options.map((option) => (
           <Button
@@ -253,7 +212,7 @@ export function UnorderedGroupList({
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
         {filtered.length === 0 ? (
           <p className="rounded-lg border bg-card py-8 text-center text-sm text-muted-foreground">
-            確かめる製造はありません
+            引き当てる実績はありません
           </p>
         ) : (
           <ul className="divide-y rounded-lg border bg-card" aria-label="やること">
@@ -262,8 +221,6 @@ export function UnorderedGroupList({
                 key={unorderedGroupKey(group)}
                 group={group}
                 onAssign={canEdit ? () => setDialog({ kind: "assign", group }) : undefined}
-                onReview={canEdit ? (kind) => void review(group, kind) : undefined}
-                isReviewing={addReview.isPending}
               />
             ))}
           </ul>
@@ -277,12 +234,10 @@ export function UnorderedGroupList({
         )}
         <UnorderedAssignments
           assignments={assignments}
-          reviewed={reviewed}
           canEdit={canEdit}
-          isCanceling={cancel.isPending || deleteReview.isPending}
+          isCanceling={cancel.isPending}
           onCancel={(assignment) => void cancelAssignment(assignment)}
           onRetarget={(assignment) => setDialog({ kind: "retarget", assignment })}
-          onCancelReview={(reviewId) => void cancelReview(reviewId)}
         />
         <UnorderedReferences groups={references} />
       </div>
@@ -354,7 +309,7 @@ export function UnorderedGroupRow({
   )
 }
 
-function ProcessQuantities({ group }: { group: UnorderedGroup }) {
+export function ProcessQuantities({ group }: { group: UnorderedGroup }) {
   return (
     <ul className="flex flex-wrap gap-1.5" aria-label="工程ごとの数量">
       {group.processes.map((process) => (
@@ -370,7 +325,7 @@ function ProcessQuantities({ group }: { group: UnorderedGroup }) {
   )
 }
 
-function RowQuantity({ group }: { group: UnorderedGroup }) {
+export function RowQuantity({ group }: { group: UnorderedGroup }) {
   return (
     <span className="ml-auto text-right text-sm tabular-nums">
       {group.qty.toLocaleString()} 個
@@ -507,7 +462,7 @@ const ASSIGNMENT_STATUS_META: Record<UnorderedAssignmentStatus, { label: string;
 }
 
 /** 引き当てた日時（「12/6 14:05」） */
-function assignedAt(value: string): string {
+export function assignedAt(value: string): string {
   const date = new Date(value)
   return `${date.getMonth() + 1}/${date.getDate()} ${String(date.getHours()).padStart(2, "0")}:${String(
     date.getMinutes(),
@@ -515,37 +470,26 @@ function assignedAt(value: string): string {
 }
 
 /**
- * ③から引き当てた実績（反映待ちと直近7日。Issue #742）と、確かめた結果を記録した行（Issue #745）。新しい順に並べ、
+ * ③から引き当てた実績（反映待ちと直近7日。Issue #742）。新しい順に並べ、
  * 各行から取り消す（引き当ては引き当て先を変えるも）ができる。引き当てた・記録した行は③の一覧から消えてここに移る
  */
 function UnorderedAssignments({
   assignments,
-  reviewed,
   canEdit,
   isCanceling,
   onCancel,
   onRetarget,
-  onCancelReview,
 }: {
   assignments: UnorderedAssignment[]
-  reviewed: UnorderedGroup[]
   canEdit: boolean
   isCanceling: boolean
   onCancel: (assignment: UnorderedAssignment) => void
   onRetarget: (assignment: UnorderedAssignment) => void
-  onCancelReview: (reviewId: string) => void
 }) {
   const [open, setOpen] = React.useState(true)
-  const entries = [
-    ...assignments.map((assignment) => ({
-      kind: "assignment" as const,
-      at: assignment.created_at,
-      assignment,
-    })),
-    ...reviewed.flatMap((group) =>
-      group.review ? [{ kind: "review" as const, at: group.review.recorded_at, group }] : [],
-    ),
-  ].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
+  const entries = assignments
+    .map((assignment) => ({ at: assignment.created_at, assignment }))
+    .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
   if (entries.length === 0) return null
   return (
     <section aria-label={UNORDERED_ASSIGNED_LABEL} className="space-y-2">
@@ -562,17 +506,6 @@ function UnorderedAssignments({
       {open && (
         <ul className="divide-y rounded-lg border bg-card">
           {entries.map((entry) => {
-            if (entry.kind === "review") {
-              return (
-                <ReviewedRow
-                  key={`review-${entry.group.review!.id}`}
-                  group={entry.group}
-                  canEdit={canEdit}
-                  isCanceling={isCanceling}
-                  onCancel={onCancelReview}
-                />
-              )
-            }
             const { assignment } = entry
             const status = ASSIGNMENT_STATUS_META[assignment.status]
             const order = assignment.order
@@ -646,7 +579,7 @@ function UnorderedAssignments({
 }
 
 /** 確かめた結果を記録した行（Issue #745）。記録した結果・工程ごとの数量・記録した日時と加工日の範囲、右に今の行の数量 */
-function ReviewedRow({
+export function ReviewedRow({
   group,
   canEdit,
   isCanceling,

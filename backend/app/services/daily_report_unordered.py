@@ -15,7 +15,7 @@ DB から切り離した純粋なロジック。DB の入出力は `daily_report
 5. 別の顧客の確定済み・生産中の受注に、その工程の残りがある → `allocate_other`
 6. その製品の承認前（下書き・承認待ち）の受注がある → `approve`
 7. `exceeds_order_qty` で、超えた分が同じ顧客のその製品の確定済み・生産中の受注数の合計の `SPARE_RATIO` 以内 → `ref_spare`
-8. それ以外 → `register`（受注を起票する）
+8. それ以外 → `register`（受注を起票する）。①の「受注以外の生産」の印がある製品は `ref_non_order`（参考。Issue #794）
 
 「同じ顧客」は割り付けと同じく、日報の顧客先が照合できていない（`customer_id` が NULL）実績ではどの顧客の受注も
 同じ顧客とみなす（割り付けは顧客の照合できない明細をどの顧客の受注にも充当する）。そのため NULL の実績は 5 にならない。
@@ -59,11 +59,12 @@ UnorderedDestination = Literal[
     "approve",
     "ref_spare",
     "register",
+    "ref_non_order",
 ]
 
 # 参考（確かめなくてよい実績）の行き先。ハブ・③の件数に数えない（数え方は #741）
 REFERENCE_DESTINATIONS: frozenset[UnorderedDestination] = frozenset(
-    {"ref_shipped", "ref_stock", "ref_spare"}
+    {"ref_shipped", "ref_stock", "ref_spare", "ref_non_order"}
 )
 
 # 引き当てられる受注の一覧を付ける行き先
@@ -215,8 +216,11 @@ class _Context:
         orders: Iterable[OrderInfo],
         progress: Iterable[OrderProcessProgress],
         stocked_product_ids: Iterable[int],
+        non_order_product_ids: Iterable[int] = (),
     ):
         self.stocked = set(stocked_product_ids)
+        # ①の「受注以外の生産」で登録した製品（Issue #794）
+        self.non_order = set(non_order_product_ids)
         self.open_orders: dict[int, list[OrderInfo]] = {}
         self.unapproved_products: set[int] = set()
         self.last_shipped_on: dict[int, date] = {}
@@ -320,7 +324,9 @@ def _spare_or_register(
 
     destinations: dict[int, UnorderedDestination] = {}
     for row in pending:
-        destination: UnorderedDestination = "register"
+        destination: UnorderedDestination = (
+            "ref_non_order" if row.product_id in ctx.non_order else "register"
+        )
         if row.reason == "exceeds_order_qty":
             ordered = sum(
                 o.quantity
@@ -338,9 +344,12 @@ def decide_destinations(
     orders: Iterable[OrderInfo],
     progress: Iterable[OrderProcessProgress],
     stocked_product_ids: Iterable[int] = (),
+    non_order_product_ids: Iterable[int] = (),
 ) -> dict[int, tuple[UnorderedDestination, list[int]]]:
     """未割当の実績の行 ID → (行き先, 引き当てられる受注の ID)。③で扱わない理由の行は含めない。"""
-    return _decide_all(rows, _Context(orders, progress, stocked_product_ids))
+    return _decide_all(
+        rows, _Context(orders, progress, stocked_product_ids, non_order_product_ids)
+    )
 
 
 def _decide_all(
@@ -373,6 +382,7 @@ def group_unordered(
     stocked_product_ids: Iterable[int] = (),
     since: date | None = None,
     process_sequence: dict[tuple[int, str], int] | None = None,
+    non_order_product_ids: Iterable[int] = (),
 ) -> list[UnorderedGroup]:
     """未割当の実績を (製品, 日報の顧客先, 行き先) にまとめ、数量の多い順に返す。
 
@@ -382,7 +392,7 @@ def group_unordered(
     orders = list(orders)
     order_by_id = {o.id: o for o in orders}
     all_rows = sorted(rows, key=lambda r: r.id)
-    ctx = _Context(orders, progress, stocked_product_ids)
+    ctx = _Context(orders, progress, stocked_product_ids, non_order_product_ids)
     destinations = _decide_all(all_rows, ctx)
     sequence = process_sequence or {}
 
