@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 NameKindParam = Literal["equipment", "process", "customer", "product"]
 
@@ -126,12 +126,23 @@ class OrderedProductCandidateResponse(BaseModel):
     quantity: int | None = None
 
 
+IgnoredNameReason = Literal["ignored", "awaiting_order"]
+
+
 class IgnoredNameCreate(_RawTextSchema):
     """未照合キューの表記を「対象外」にする (Issue #489)。"""
 
     kind: NameKindParam
     # 製品のみ: 顧客先の表記（未照合一覧の customer_raw をそのまま送る。空欄なら None）
     customer_raw: str | None = Field(default=None, max_length=_RAW_TEXT_MAX_LENGTH)
+    # 対象外か、受注の起票待ち（製品のみ。Issue #792）か
+    reason: IgnoredNameReason = "ignored"
+
+    @model_validator(mode="after")
+    def _awaiting_order_is_product_only(self) -> IgnoredNameCreate:
+        if self.reason == "awaiting_order" and self.kind != "product":
+            raise ValueError("受注待ちにできるのは製品の表記だけです")
+        return self
 
     @field_validator("customer_raw", mode="before")
     @classmethod
@@ -146,6 +157,7 @@ class IgnoredNameResponse(BaseModel):
     kind: NameKindParam
     raw_text: str
     customer_raw: str | None = None
+    reason: IgnoredNameReason = "ignored"
     created_by: str
     created_at: str
 

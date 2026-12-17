@@ -34,6 +34,7 @@ from app.models.daily_report_names import (
     EquipmentNameAliasCreate,
     EquipmentNameAliasUpdate,
     IgnoredNameCreate,
+    IgnoredNameReason,
     IgnoredNameResponse,
     NameEntryResponse,
     NameKindParam,
@@ -360,14 +361,17 @@ def get_process_names(
     "/ignored-names", response_model=list[IgnoredNameResponse]
 )
 def list_ignored_names(
+    reason: IgnoredNameReason = Query(default="ignored"),
     tenant_id: str = Depends(get_current_tenant_id),
     client: Client = Depends(get_supabase_client),
 ):
+    """対象外（既定）または受注待ち（`reason=awaiting_order`、Issue #792）の表記の一覧。"""
     return fetch_all_rows(
         lambda: (
             client.table(SupabaseTableName.DAILY_REPORT_IGNORED_NAMES.value)
-            .select("id, kind, raw_text, customer_raw, created_by, created_at")
+            .select("id, kind, raw_text, customer_raw, reason, created_by, created_at")
             .eq("tenant_id", tenant_id)
+            .eq("reason", reason)
             .order("kind")
             .order("raw_text")
             .order("id")
@@ -402,6 +406,7 @@ def create_ignored_name(
                     "kind": payload.kind,
                     "raw_text": payload.raw_text,
                     "customer_raw": customer_raw,
+                    "reason": payload.reason,
                     "created_by": user_id,
                 }
             )
@@ -413,7 +418,11 @@ def create_ignored_name(
                 status_code=status.HTTP_409_CONFLICT,
                 detail={
                     "error": "duplicate_ignored_name",
-                    "message": "この表記は既に対象外です",
+                    "message": (
+                        "この表記は既に対象外です"
+                        if payload.reason == "ignored"
+                        else "この表記は既に受注待ちか対象外です"
+                    ),
                 },
             ) from e
         raise

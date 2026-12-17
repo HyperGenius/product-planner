@@ -12,6 +12,7 @@ const ignoredRow = (overrides: Partial<IgnoredName>): IgnoredName => ({
   kind: "product",
   raw_text: "試作品",
   customer_raw: null,
+  reason: "ignored",
   created_by: "u-1",
   created_at: "2026-09-01T00:00:00Z",
   ...overrides,

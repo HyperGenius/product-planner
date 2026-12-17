@@ -88,6 +88,10 @@ paths:
     別名だけ失敗したら製品は残してダイアログを閉じる（再度押すと同じ製品を作ろうとする）。類似製品の警告の「この製品に結び付ける」（`SimilarProductsWarning` の
     `onSelect`）は登録せず確認ダイアログ（#645）へ移す。作成ダイアログは**開いている行の分だけ描画する**（中の類似製品の警告が初期値の品名で行ごとに問い合わせる）。
     図番の初期値 `guessProductCode()` は送品の照合と同じ「数字5桁以上が1つだけ」。製品の作成はロールの制限が無く、別名のロールの部分集合なので `canEdit` だけで出す
+  - **①を1行ずつ進める画面（Issue #792）**: 編集できるロールの①は `ProductLinkWorkflow`（今の1行だけ開く・候補は1製品1行で型番付き・完了行に「元に戻す」）。
+    **確認ダイアログ（#645）を経由せず**つなぐ・受注待ち・対象外を実行し、取り消しで戻す（別名は `useUnlinkProductName`、対象外・受注待ちは `useUnignoreName`）。
+    「受注待ち」は `daily_report_ignored_names.reason='awaiting_order'`（製品のみ）で、`GET /ignored-names` は既定で対象外だけ返す（`?reason=awaiting_order` で受注待ち）。
+    ①の画面に「候補」は書けない（「類似製品なし」「類似製品が複数」）。見出しに件数は出さない。色は状態（完了・要注意）以外は無彩色。詳細は [docs/features/daily-report-hub.md](../../docs/features/daily-report-hub.md)
   - **②の製品単位の工程の突き合わせ（Issue #708）**: `GET /daily-reports/product-processes`（一覧）・`/{product_id}`（左右の比較）。明細は RPC
     `daily_report_product_process_stats`（(顧客先, 商品名, 工程の表記) ごとの集計、`p_since` で期間）で読み、純粋関数 `daily_report_product_processes` で
     照合・突き合わせる（保存しない）。照合の単位は割り付けと揃える（工程名は前後の空白を除く・同じ工程名の行は `sequence_order` の最小の行）ので、

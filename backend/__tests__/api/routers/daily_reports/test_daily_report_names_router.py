@@ -525,6 +525,7 @@ class TestDailyReportUnmatchedQueueRouter:
             "kind": "product",
             "raw_text": "試作品",
             "customer_raw": "顧客A",
+            "reason": "ignored",
             "created_by": USER,
             "created_at": "2026-10-01T00:00:00+00:00",
             **overrides,
@@ -549,9 +550,41 @@ class TestDailyReportUnmatchedQueueRouter:
                 "kind": "product",
                 "raw_text": "試作品",
                 "customer_raw": "顧客A",
+                "reason": "ignored",
                 "created_by": USER,
             }
         )
+
+    def test_create_awaiting_order_product(self, mock_client):
+        tables = _tables(mock_client)
+        row = self._ignored_row(reason="awaiting_order")
+        insert = tables.setdefault("daily_report_ignored_names", MagicMock()).insert
+        insert.return_value.execute.return_value = MagicMock(data=[row])
+
+        response = client.post(
+            "/daily-reports/ignored-names",
+            json={"kind": "product", "raw_text": "試作品", "reason": "awaiting_order"},
+        )
+
+        assert response.status_code == 201
+        assert response.json()["reason"] == "awaiting_order"
+        assert insert.call_args.args[0]["reason"] == "awaiting_order"
+
+    def test_awaiting_order_is_product_only(self, mock_client):
+        response = client.post(
+            "/daily-reports/ignored-names",
+            json={"kind": "process", "raw_text": "段取り", "reason": "awaiting_order"},
+        )
+
+        assert response.status_code == 422
+
+    def test_list_awaiting_order(self, mock_client):
+        row = self._ignored_row(reason="awaiting_order")
+        with patch(f"{ROUTER}.fetch_all_rows", return_value=[row]):
+            response = client.get("/daily-reports/ignored-names?reason=awaiting_order")
+
+        assert response.status_code == 200
+        assert response.json() == [row]
 
     def test_customer_raw_is_dropped_for_non_product(self, mock_client):
         tables = _tables(mock_client)
