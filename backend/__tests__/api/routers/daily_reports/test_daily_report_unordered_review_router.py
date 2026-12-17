@@ -98,3 +98,40 @@ class TestDailyReportUnorderedReviewRouter:
             response = client.delete(f"/daily-reports/unordered/reviews/{REVIEW_ID}")
         assert response.status_code == 403
         delete.assert_not_called()
+
+    def test_create_non_order_mark(self, mock_client):
+        mark = {"id": REVIEW_ID, "product_id": 100}
+        with patch(f"{SERVICE}.add_non_order_mark", return_value=mark) as add:
+            response = client.post(
+                "/daily-reports/unordered/non-order-products", json={"product_id": 100}
+            )
+        assert response.status_code == 201
+        assert response.json() == mark
+        add.assert_called_once_with(mock_client, TENANT, USER, 100)
+
+    def test_create_non_order_mark_requires_editor_role(self, role):
+        role["value"] = "iso_officer"
+        with patch(f"{SERVICE}.add_non_order_mark") as add:
+            response = client.post(
+                "/daily-reports/unordered/non-order-products", json={"product_id": 100}
+            )
+        assert response.status_code == 403
+        add.assert_not_called()
+
+    def test_delete_non_order_mark(self, mock_client):
+        with patch(f"{SERVICE}.delete_non_order_mark") as delete:
+            response = client.delete(
+                f"/daily-reports/unordered/non-order-products/{REVIEW_ID}"
+            )
+        assert response.status_code == 204
+        delete.assert_called_once_with(mock_client, TENANT, REVIEW_ID)
+
+    def test_delete_non_order_mark_not_found(self):
+        with patch(
+            f"{SERVICE}.delete_non_order_mark",
+            side_effect=UnorderedAssignmentError(404, "見つかりません"),
+        ):
+            response = client.delete(
+                f"/daily-reports/unordered/non-order-products/{REVIEW_ID}"
+            )
+        assert response.status_code == 404

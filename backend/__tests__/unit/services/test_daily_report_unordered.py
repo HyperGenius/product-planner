@@ -234,6 +234,26 @@ class TestDecideDestinations:
         ]
 
 
+class TestNonOrderProducts:
+    """①の「受注以外の生産」の印がある製品は、受注を起票する行を参考にする (Issue #794)。"""
+
+    def test_register_becomes_ref_non_order(self):
+        rows = [_row(1, "no_candidate_order", date(2026, 10, 1), product_id=100)]
+        result = decide_destinations(rows, [], [], non_order_product_ids=[100])
+        assert result[1] == ("ref_non_order", [])
+
+    def test_other_products_stay_register(self):
+        rows = [_row(1, "no_candidate_order", date(2026, 10, 1), product_id=200)]
+        result = decide_destinations(rows, [], [], non_order_product_ids=[100])
+        assert result[1] == ("register", [])
+
+    def test_earlier_destinations_win_over_the_mark(self):
+        rows = [_row(1, "no_candidate_order", date(2026, 9, 20))]
+        orders = [_order(1, status="pending_approval")]
+        result = decide_destinations(rows, orders, [], non_order_product_ids=[PRODUCT])
+        assert result[1] == ("approve", [])
+
+
 class TestGroupUnordered:
     def test_groups_by_product_customer_and_destination_with_max_process_qty(self):
         rows = [

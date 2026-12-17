@@ -25,6 +25,8 @@ UnorderedDestination = Literal[
     "ref_spare",
     # 受注を起票する
     "register",
+    # 受注以外の生産の印がある製品の、受注を起票するはずだった行（参考。Issue #794）
+    "ref_non_order",
 ]
 
 
@@ -158,6 +160,13 @@ class UnorderedAssignmentResponse(BaseModel):
     retarget_orders: list[UnorderedCandidateOrder]
 
 
+class NonOrderMarkResponse(BaseModel):
+    """①の「受注以外の生産」で登録した製品の印（Issue #794）。"""
+
+    id: str
+    product_id: int
+
+
 class DailyReportUnorderedResponse(BaseModel):
     # 割り付けの最終計算日時。一度も計算していなければ None
     computed_at: datetime | None
@@ -169,6 +178,12 @@ class DailyReportUnorderedResponse(BaseModel):
     assignments: list[UnorderedAssignmentResponse] = []
     # 確かめた結果を記録し、今の数量が記録した数量以下の「受注を起票する」の行（Issue #745）。③の件数に数えない
     reviewed: list[UnorderedGroupResponse] = []
+    # 受注以外の生産の印（Issue #794）。`ref_non_order` の行の取り消しに使う
+    non_order_marks: list[NonOrderMarkResponse] = []
+
+
+class NonOrderMarkCreate(BaseModel):
+    product_id: int
 
 
 class UnorderedAssignmentCreate(BaseModel):

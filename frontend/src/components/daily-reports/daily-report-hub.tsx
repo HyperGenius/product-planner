@@ -53,6 +53,13 @@ const STEPS: readonly QueueStep[] = [
     digit: 3,
     description: "受注に結び付かなかった日報の実績",
   },
+  {
+    kind: "stock",
+    page: "stock",
+    no: "④",
+    digit: 4,
+    description: "受注が無いまま作っている製品",
+  },
 ]
 
 /**
@@ -117,7 +124,7 @@ function BannerLine({ text, children }: { text: string; children: ReactNode }) {
 }
 
 /**
- * 日報の実績の作業のキュー（Issue #707）。依存関係の順（① → ② → ③）に縦に並べる。
+ * 日報の実績の作業のキュー（Issue #707）。依存関係の順（① → ② → ③ → ④）に縦に並べる。
  * 件数が0の作業は消さずに小さく「済み」と見せる（一巡したことが分かるように）。各作業は専用のページへ移る
  */
 export function DailyReportWorkQueue({ counts }: { counts: DailyReportWorkCounts }) {
@@ -125,6 +132,7 @@ export function DailyReportWorkQueue({ counts }: { counts: DailyReportWorkCounts
     products: counts.products,
     processes: counts.processProducts,
     unordered: counts.unordered,
+    stock: counts.stockOrders,
   }
   return (
     <nav aria-label="日報の実績の作業">

@@ -92,6 +92,11 @@ paths:
     **確認ダイアログ（#645）を経由せず**つなぐ・受注待ち・対象外を実行し、取り消しで戻す（別名は `useUnlinkProductName`、対象外・受注待ちは `useUnignoreName`）。
     「受注待ち」は `daily_report_ignored_names.reason='awaiting_order'`（製品のみ）で、`GET /ignored-names` は既定で対象外だけ返す（`?reason=awaiting_order` で受注待ち）。
     ①の画面に「候補」は書けない（「類似製品なし」「類似製品が複数」）。見出しに件数は出さない。色は状態（完了・要注意）以外は無彩色。詳細は [docs/features/daily-report-hub.md](../../docs/features/daily-report-hub.md)
+  - **③を引き当てに絞り、④で起票か作り置きかを決める（Issue #794）**: ③は引き当て・承認・日報を直してもらうだけで、行き先 `register` の行は作り置きのページ（④、`worklist.stockOrders`、
+    ハブの作業のキューの4つ目）に置く。④の操作は「受注を起票する」と「作り置きとして扱う」（#745 の確かめた結果の記録を使い、種類は行から自動）。
+    ①の「受注以外の生産」で登録した製品は `daily_report_non_order_products` の印で `register` が `ref_non_order`（参考）になり、④に出ない（取り消せる）。
+    行き先を足すときは `UNORDERED_DESTINATION_META` の `placement`（`unordered` / `reference` / `stock` / `stockReference`）を1つ決める。
+    `GET /daily-reports/unordered` のレスポンスを組むテストのフィクスチャには `non_order_marks: []` が要る
   - **②の製品単位の工程の突き合わせ（Issue #708）**: `GET /daily-reports/product-processes`（一覧）・`/{product_id}`（左右の比較）。明細は RPC
     `daily_report_product_process_stats`（(顧客先, 商品名, 工程の表記) ごとの集計、`p_since` で期間）で読み、純粋関数 `daily_report_product_processes` で
     照合・突き合わせる（保存しない）。照合の単位は割り付けと揃える（工程名は前後の空白を除く・同じ工程名の行は `sequence_order` の最小の行）ので、

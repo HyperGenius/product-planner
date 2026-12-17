@@ -14,8 +14,6 @@ import type {
   DailyReportUnordered,
   UnorderedAssignment,
   UnorderedGroup,
-  UnorderedReviewInput,
-  UnorderedReviewRecord,
 } from "@/types/daily-report-unordered"
 import { UNORDERED_ASSIGNED_LABEL, UnorderedGroupList } from "./unordered-group-list"
 
@@ -126,7 +124,6 @@ function Harness() {
       groups={data.items}
       references={[]}
       assignments={data.assignments}
-      reviewed={data.reviewed}
     />
   )
 }
@@ -147,6 +144,7 @@ function mockApi({
     items,
     assignments,
     reviewed: [],
+    non_order_marks: [],
   }
   const posts: unknown[] = []
   const deletes: string[] = []
@@ -201,7 +199,7 @@ beforeEach(() => {
 })
 
 describe("③の行から受注に引き当てる (Issue #742)", () => {
-  it("受注が1件なら確認して引き当て、行は「引き当てた・確かめた実績」に移る。トーストの「元に戻す」で取り消す", async () => {
+  it("受注が1件なら確認して引き当て、行は「引き当てた実績」に移る。トーストの「元に戻す」で取り消す", async () => {
     const api = mockApi()
     render(<Harness />)
 
@@ -331,7 +329,7 @@ describe("③の行から受注に引き当てる (Issue #742)", () => {
   })
 })
 
-describe("引き当てた・確かめた実績 (Issue #742)", () => {
+describe("引き当てた実績 (Issue #742)", () => {
   it("取り消すと引き当てる前に戻る", async () => {
     const api = mockApi({ items: [], assignments: [assignment()] })
     render(<Harness />)
@@ -446,133 +444,6 @@ describe("③から作った受注への引き当てを確かめる (Issue #743)
   })
 })
 
-/** 確かめた結果の API（Issue #745）。記録したら行を「引き当てた・確かめた実績」に移し、取り消したら戻す */
-function mockReviewApi(items: UnorderedGroup[]) {
-  const state: DailyReportUnordered = {
-    computed_at: "2026-12-06T05:00:00Z",
-    since: "2026-10-01",
-    items,
-    assignments: [],
-    reviewed: [],
-  }
-  const posts: unknown[] = []
-  const deletes: string[] = []
-  server.use(
-    http.get(`${API_BASE}/daily-reports/unordered`, () => HttpResponse.json(state)),
-    http.post(`${API_BASE}/daily-reports/unordered/reviews`, async ({ request }) => {
-      const body = (await request.json()) as UnorderedReviewInput
-      posts.push(body)
-      const record: UnorderedReviewRecord = {
-        id: "r-1",
-        kind: body.kind,
-        qty: 120,
-        recorded_at: "2026-12-06T05:10:00Z",
-      }
-      const group = state.items.find((g) => g.product_id === body.product_id)!
-      state.items = state.items.filter((g) => g !== group)
-      state.reviewed = [{ ...group, review: record }]
-      return HttpResponse.json(record, { status: 201 })
-    }),
-    http.delete(`${API_BASE}/daily-reports/unordered/reviews/:id`, ({ params }) => {
-      deletes.push(String(params.id))
-      state.items = items
-      state.reviewed = []
-      return new HttpResponse(null, { status: 204 })
-    }),
-  )
-  return { posts, deletes }
-}
-
-const NO_ORDER = unorderedGroup({
-  product_id: 5,
-  product_name: "テスト製品E",
-  customer_id: null,
-  customer_name: null,
-  destination: "register",
-  qty: 120,
-  customer_raws: [],
-})
-
-const EXCEEDED = unorderedGroup({
-  product_id: 6,
-  product_name: "テスト製品F",
-  destination: "register",
-  qty: 300,
-  open_order_count: 1,
-  open_order_quantity: 2000,
-})
-
-describe("③の起票の行で確かめた結果を記録する (Issue #745)", () => {
-  it("受注の無い製品の行は「見込みで作った」で記録し、行は「引き当てた・確かめた実績」に移る。トーストの「元に戻す」で戻る", async () => {
-    const api = mockReviewApi([NO_ORDER])
-    render(<Harness />)
-
-    await userEvent.click(await screen.findByRole("button", { name: "見込みで作った" }))
-
-    await waitFor(() =>
-      expect(api.posts).toEqual([{ product_id: 5, customer_id: null, kind: "speculative" }]),
-    )
-    const section = await screen.findByRole("region", { name: UNORDERED_ASSIGNED_LABEL })
-    const [row] = within(section).getAllByTestId("unordered-review")
-    expect(within(row).getByText("見込みで作った")).toBeInTheDocument()
-    expect(row.textContent).toContain("テスト製品E")
-    expect(screen.queryAllByTestId("unordered-row")).toHaveLength(0)
-    expect(section.textContent).not.toMatch(DAILY_REPORT_FORBIDDEN_UI_TEXT)
-
-    const [message, options] = vi.mocked(toast.success).mock.calls[0]
-    expect(message).toBe("見込みで作った分にしました")
-    const action = (options as { action: { label: string; onClick: () => void } }).action
-    expect(action.label).toBe("元に戻す")
-    action.onClick()
-    await waitFor(() => expect(api.deletes).toEqual(["r-1"]))
-    await waitFor(() => expect(toast.success).toHaveBeenLastCalledWith("元に戻しました"))
-    expect(await screen.findByRole("button", { name: "見込みで作った" })).toBeInTheDocument()
-  })
-
-  it("受注を作り終えた後に作った行は「予備として残す」。記録した行は「取り消す」で戻る", async () => {
-    const api = mockReviewApi([EXCEEDED])
-    render(<Harness />)
-
-    expect(await screen.findByRole("button", { name: "予備として残す" })).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "見込みで作った" })).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole("button", { name: "予備として残す" }))
-    await waitFor(() =>
-      expect(api.posts).toEqual([{ product_id: 6, customer_id: 10, kind: "spare" }]),
-    )
-    expect(toast.success).toHaveBeenCalledWith("予備として残しました", expect.anything())
-
-    const section = await screen.findByRole("region", { name: UNORDERED_ASSIGNED_LABEL })
-    expect(within(section).getByText("予備として残した")).toBeInTheDocument()
-    await userEvent.click(within(section).getByRole("button", { name: "取り消す" }))
-    await waitFor(() => expect(api.deletes).toEqual(["r-1"]))
-    await waitFor(() => expect(toast.success).toHaveBeenLastCalledWith("取り消しました"))
-    expect(await screen.findByRole("button", { name: "予備として残す" })).toBeInTheDocument()
-  })
-
-  it("記録した後に数量が増えた行は、前の記録を添えて起票の行に出る", async () => {
-    mockReviewApi([
-      {
-        ...EXCEEDED,
-        review: { id: "r-1", kind: "spare", qty: 200, recorded_at: "2026-12-06T05:00:00Z" },
-      },
-    ])
-    render(<Harness />)
-
-    const [row] = await screen.findAllByTestId("unordered-row")
-    expect(row.textContent).toContain("12/6 に 200個 を予備として残しました")
-    expect(await within(row).findByRole("button", { name: "予備として残す" })).toBeInTheDocument()
-  })
-
-  it("引き当てられないロールには記録のボタンを出さない", async () => {
-    mockRole("iso_officer")
-    mockReviewApi([NO_ORDER])
-    render(<Harness />)
-
-    expect(await screen.findByRole("link", { name: "受注を起票する" })).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "見込みで作った" })).not.toBeInTheDocument()
-  })
-})
-
 describe("③の「日報を直してもらう」の行 (Issue #745)", () => {
   it("「日報の行を見る」で、その製品・日報の顧客先の日報の行を出す", async () => {
     const fix = unorderedGroup({
@@ -583,7 +454,7 @@ describe("③の「日報を直してもらう」の行 (Issue #745)", () => {
       last_work_date: null,
       row_count: 1,
     })
-    mockReviewApi([fix])
+    mockApi({ items: [fix] })
     const queries: string[] = []
     server.use(
       http.get(`${API_BASE}/daily-reports/unallocated-actuals`, ({ request }) => {

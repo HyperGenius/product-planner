@@ -277,7 +277,7 @@ describe("NewOrderPage クエリの初期値と戻り先", () => {
     render(<NewOrderPage />)
 
     expect(screen.getByLabelText("数量 *")).toHaveValue(610)
-    expect(screen.getByRole("link", { name: "③ 受注の無い製造を確かめる" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "③ 日報の実績を受注に引き当てる" })).toHaveAttribute(
       "href",
       "/master/daily-reports/unordered",
     )

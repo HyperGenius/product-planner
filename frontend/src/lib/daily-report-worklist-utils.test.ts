@@ -85,6 +85,7 @@ function unordered(items: UnorderedGroup[]): DailyReportUnordered {
     items,
     assignments: [],
     reviewed: [],
+    non_order_marks: [],
   }
 }
 
@@ -102,7 +103,9 @@ function placedKeys(worklist: DailyReportWorklist): string[] {
     ...worklist.excluded.names.map(unmatchedNameKey),
     ...worklist.processes.unallocated.map(unallocatedGroupKey),
     ...worklist.unordered.map(unorderedGroupKey),
+    ...worklist.stockOrders.map(unorderedGroupKey),
     ...worklist.reference.unordered.map(unorderedGroupKey),
+    ...worklist.reference.nonOrder.map(unorderedGroupKey),
   ]
 }
 
@@ -185,6 +188,7 @@ const UNORDERED_ITEMS: UnorderedGroup[] = [
   unorderedGroup({ product_id: 7, customer_id: null, destination: "fix_report", qty: 8 }),
   unorderedGroup({ product_id: 8, destination: "approve", qty: 5 }),
   unorderedGroup({ product_id: 9, destination: "ref_spare", qty: 3 }),
+  unorderedGroup({ product_id: 10, destination: "ref_non_order", qty: 2 }),
 ]
 
 /** ② 工程ルートと日報の工程が合わない製品（`GET /daily-reports/product-processes`、#708） */
@@ -226,17 +230,24 @@ describe("UNALLOCATED_CATEGORY_PLACEMENT", () => {
 })
 
 describe("UNORDERED_DESTINATION_META", () => {
-  it("どの行き先も、③の絞り込みか確かめなくてよい実績のどちらか1つにだけ並べる", () => {
+  it("どの行き先も、③の絞り込み・確かめなくてよい実績・④（作り置きのページ）のどれか1つにだけ並べる", () => {
     const destinations = Object.keys(UNORDERED_DESTINATION_META) as UnorderedDestination[]
-    expect([...UNORDERED_WORK_DESTINATIONS, ...UNORDERED_REFERENCE_DESTINATIONS].sort()).toEqual(
-      [...destinations].sort(),
-    )
+    expect(
+      [
+        ...UNORDERED_WORK_DESTINATIONS,
+        ...UNORDERED_REFERENCE_DESTINATIONS,
+        "register",
+        "ref_non_order",
+      ].sort(),
+    ).toEqual([...destinations].sort())
     for (const d of UNORDERED_WORK_DESTINATIONS) {
       expect(UNORDERED_DESTINATION_META[d].placement).toBe("unordered")
     }
     for (const d of UNORDERED_REFERENCE_DESTINATIONS) {
       expect(UNORDERED_DESTINATION_META[d].placement).toBe("reference")
     }
+    expect(UNORDERED_DESTINATION_META.register.placement).toBe("stock")
+    expect(UNORDERED_DESTINATION_META.ref_non_order.placement).toBe("stockReference")
   })
 
   it("「充て」を使わない（「引き当てる」）", () => {
@@ -267,11 +278,15 @@ describe("classifyDailyReportWorklist", () => {
     expect(worklist.unordered.map((g) => [g.product_id, g.destination])).toEqual([
       [4, "allocate_later"],
       [4, "allocate_other"],
-      [5, "register"],
-      [6, "register"],
       [7, "fix_report"],
       [8, "approve"],
     ])
+    // 「受注を起票する」は④（作り置きのページ）、受注以外の生産の製品は④の参考
+    expect(worklist.stockOrders.map((g) => [g.product_id, g.destination])).toEqual([
+      [5, "register"],
+      [6, "register"],
+    ])
+    expect(worklist.reference.nonOrder.map((g) => g.product_id)).toEqual([10])
     expect(worklist.reference.unordered.map((g) => g.destination)).toEqual([
       "ref_shipped",
       "ref_stock",
@@ -281,7 +296,8 @@ describe("classifyDailyReportWorklist", () => {
 
   it("③の件数は参考を除いたまとまりの数で、絞り込みの件数の合計と一致する", () => {
     const worklist = classifyDailyReportWorklist({ unordered: unordered(UNORDERED_ITEMS) })
-    expect(worklist.counts.unordered).toBe(6)
+    expect(worklist.counts.unordered).toBe(4)
+    expect(worklist.counts.stockOrders).toBe(2)
     const byDestination = countByDestination(worklist.unordered)
     const sum = UNORDERED_WORK_DESTINATIONS.reduce((n, d) => n + (byDestination[d] ?? 0), 0)
     expect(sum).toBe(worklist.counts.unordered)
@@ -299,7 +315,8 @@ describe("classifyDailyReportWorklist", () => {
       prerequisiteProduct: 1,
       products: 3,
       processProducts: 2,
-      unordered: 6,
+      unordered: 4,
+      stockOrders: 2,
     })
     expect(worklist.counts.customer).toBe(worklist.prerequisite.groups.unregistered.length)
     // 未登録の顧客先の製品（ピンX）はまとまりの中に出し、別に数えない。数えるのは空欄（ピンZ）だけ
@@ -318,6 +335,7 @@ describe("classifyDailyReportWorklist", () => {
     // ②の行は製品の工程の突き合わせのまま（並びも API のまま）
     expect(worklist.processes.products.map((p) => p.product_id)).toEqual([2, 3])
     expect(worklist.counts.unordered).toBe(worklist.unordered.length)
+    expect(worklist.counts.stockOrders).toBe(worklist.stockOrders.length)
     expect(worklist.products.map((n) => [n.raw_text, n.customer_raw])).toEqual([
       ["ピンA", "顧客A"],
       ["ピンA", "顧客B"],
@@ -333,6 +351,7 @@ describe("classifyDailyReportWorklist", () => {
       products: 3,
       processProducts: null,
       unordered: null,
+      stockOrders: null,
     })
     // 照合状況だけでは③を数えない（③は行き先から数える）
     expect(classifyDailyReportWorklist({ coverage: coverage(GROUPS) }).counts).toMatchObject({
@@ -343,7 +362,7 @@ describe("classifyDailyReportWorklist", () => {
     })
     expect(
       classifyDailyReportWorklist({ unordered: unordered(UNORDERED_ITEMS) }).counts,
-    ).toMatchObject({ customer: null, unordered: 6 })
+    ).toMatchObject({ customer: null, unordered: 4, stockOrders: 2 })
     expect(
       classifyDailyReportWorklist({ productProcesses: PRODUCT_PROCESSES }).counts,
     ).toMatchObject({ processProducts: 2, unordered: null })
@@ -363,6 +382,7 @@ describe("classifyDailyReportWorklist", () => {
       products: 0,
       processProducts: 0,
       unordered: 0,
+      stockOrders: 0,
     })
   })
 })

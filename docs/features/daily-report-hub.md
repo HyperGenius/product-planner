@@ -16,7 +16,8 @@
 | `/master/daily-reports/products` | ① 日報の製品をつなぐ | 品名（(顧客先, 商品名) の組） |
 | `/master/daily-reports/processes` | ② 製品の工程を日報に合わせる（工程ルートと日報の工程が合わない製品、#708） | 製品 |
 | `/master/daily-reports/processes/[productId]` | ② 製品1つの工程ルート（左）と日報の工程（右）の比較（#708）。`?months=` は一覧の期間を持ち越す | － |
-| `/master/daily-reports/unordered` | ③ 受注の無い製造を確かめる | 製品（(製品, 日報の顧客先, 行き先) のまとまり。参考の行き先は数えない。#741） |
+| `/master/daily-reports/unordered` | ③ 日報の実績を受注に引き当てる | 製品（(製品, 日報の顧客先, 行き先) のまとまり。参考の行き先・「受注を起票する」は数えない。#741 / #794） |
+| `/master/daily-reports/stock` | ④ 受注を起票するか作り置きにするか決める（＋作り置き（推定）） | 製品（「受注を起票する」の行の (製品, 日報の顧客先) のまとまり。#794） |
 | `/master/daily-reports/stock` | 参考: 作り置き（推定） | 製品（推定は (製品, 工程) ごとに出るので製品の数） |
 | `/master/daily-reports/aliases` | 参考: 登録済みの対応付け・対象外・日報の設備（管理のためのページ） | － |
 
@@ -598,3 +599,23 @@ UI文言ガイドライン（[docs/ui-writing-guidelines.md](../ui-writing-guide
   （書き換え・NULL の顧客先・取り消し）。Frontend `components/daily-report-unordered/unordered-group-list.test.tsx`（記録・元に戻す・取り消す・
   増えた行の補足・ロール・日報の行）。MSW の既定ハンドラに `GET /daily-reports/unallocated-actuals`（空）がある
 - 見た目: `e2e/daily-report-hub.spec.ts`（API は `page.route()` の固定応答。スクリーンショットは `frontend/test-results/daily-report-hub/`）
+
+
+## ③を引き当てに絞り、④で受注の起票か作り置きかを決める（Issue #794）
+
+①の「受注以外の生産」と③の「見込みで作った」が同じ内容を2回聞いていたので、③を「日報と受注が自動で結び付かなかった実績を、手で受注に引き当てる作業」に絞り、
+「受注を起票するか作り置きにするか」は作り置きのページ（④）に移した。
+
+- ③の行き先は引き当て（`allocate_later` / `allocate_other`）・承認（`approve`）・日報を直してもらう（`fix_report`）。ラベルは「日報の実績を受注に引き当てる」。
+  一覧の下の欄は「引き当てた実績」で、確かめた結果は並べない。起票・作り置きの操作は③に無い
+- ④（`/master/daily-reports/stock`）は、行き先が `register` の行を `classifyDailyReportWorklist()` の `stockOrders`（`UNORDERED_DESTINATION_META.register.placement = "stock"`）に置き、
+  `counts.stockOrders` を見出し・ハブの作業のキュー（④）の件数にする。行は「受注を起票する」（受注の作成を開く。作ったら③へ戻って引き当てを確かめる。#743）と
+  「作り置きとして扱う」（`STOCK_LABEL`）で、後者は #745 の確かめた結果の記録（`daily_report_unordered_reviews`）をそのまま使う。
+  `spare` / `speculative` の種類は行の状態（受注を作り終えた後か）で自動で決め、画面には出さない。
+  数量が増えた行は前の記録を添えて一覧に戻る。扱った行は一覧の下の「作り置きとして扱った実績」に移り、取り消すと戻る。その下に作り置き（推定）がある
+- ①の「受注以外の生産」で製品を登録すると、製品に印（`daily_report_non_order_products`、(テナント, 製品) で1件、RLS あり）を付ける
+  （`POST /daily-reports/unordered/non-order-products`。失敗しても登録・つなぐは続ける）。印のある製品の `register` の行は行き先が `ref_non_order`（参考）になり、
+  ④の決める一覧に出ず、畳んだ「受注以外の生産」欄に並ぶ（`worklist.reference.nonOrder`）。取り消す（`DELETE …/non-order-products/{id}`。`GET /daily-reports/unordered` の `non_order_marks` から ID を引く）と一覧に戻る。
+  ①の「元に戻す」は別名と印の両方を外す。引き当て・承認など `register` より前の行き先は印があっても変わらない。印を行き先に反映するのは `daily_report_unordered.py` の `_spare_or_register()`
+- 戻り先: `/orders/new` の戻り先は③のまま（作った受注への引き当ては③で確かめるため）
+- ハブの作業のキューは ① → ② → ③ → ④。④の件数は `GET /daily-reports/unordered` から出す（③と同じクエリ）

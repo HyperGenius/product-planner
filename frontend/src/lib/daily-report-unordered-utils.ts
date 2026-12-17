@@ -1,4 +1,5 @@
 import { format, parseISO } from "date-fns"
+import { STOCK_LABEL } from "@/lib/daily-report-stock-utils"
 import { formatWorkDate } from "@/lib/daily-report-name-utils"
 import { buildNewOrderHref } from "@/lib/order-prefill-utils"
 import type {
@@ -81,6 +82,8 @@ export function unorderedSituation(group: UnorderedGroup): string {
         : "出荷した受注の分です"
     case "ref_stock":
       return "受注の前に作っておいた分です"
+    case "ref_non_order":
+      return "受注以外の生産として登録した製品です"
   }
 }
 
@@ -131,16 +134,16 @@ export const UNORDERED_REVIEW_KIND_META: Record<
   { action: string; done: string; toast: string; note: string }
 > = {
   spare: {
-    action: "予備として残す",
-    done: "予備として残した",
-    toast: "予備として残しました",
-    note: "予備として残しました",
+    action: `${STOCK_LABEL}として扱う`,
+    done: `${STOCK_LABEL}として扱った`,
+    toast: `${STOCK_LABEL}として扱いました`,
+    note: `${STOCK_LABEL}として扱いました`,
   },
   speculative: {
-    action: "見込みで作った",
-    done: "見込みで作った",
-    toast: "見込みで作った分にしました",
-    note: "見込みで作った分にしました",
+    action: `${STOCK_LABEL}として扱う`,
+    done: `${STOCK_LABEL}として扱った`,
+    toast: `${STOCK_LABEL}として扱いました`,
+    note: `${STOCK_LABEL}として扱いました`,
   },
 }
 

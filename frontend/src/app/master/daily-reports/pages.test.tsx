@@ -127,7 +127,7 @@ const PRODUCT_PROCESSES: ProductProcessMismatch[] = [
 ]
 
 /**
- * ③ 受注の無い製造の行き先（Issue #741）。作業は4製品（引き当て2・起票・承認）、参考は3製品。
+ * ③ 受注の無い製造の行き先（Issue #741）。③は3製品（引き当て2・承認）、④は起票の1製品、参考は3製品。
  * テスト製品Aは2工程を1行にまとめる
  */
 const UNORDERED_ITEMS: UnorderedGroup[] = [
@@ -191,6 +191,7 @@ function unorderedResponse(items: UnorderedGroup[] = UNORDERED_ITEMS): DailyRepo
     items,
     assignments: [],
     reviewed: [],
+    non_order_marks: [],
   }
 }
 
@@ -273,7 +274,7 @@ beforeEach(() => {
 })
 
 describe("日報の実績のハブ（Issue #707）", () => {
-  it("前提・①②③を依存関係の順に並べ、件数に単位を付ける", async () => {
+  it("前提・①②③④を依存関係の順に並べ、件数に単位を付ける", async () => {
     const requests = mockSources()
     render(<DailyReportHubPage />)
 
@@ -282,13 +283,15 @@ describe("日報の実績のハブ（Issue #707）", () => {
       expect(within(queue).getAllByRole("link").map((l) => l.getAttribute("aria-label"))).toEqual([
         "① 日報の製品をつなぐ 2品名",
         "② 製品の工程を日報に合わせる 1製品",
-        "③ 受注の無い製造を確かめる 4製品",
+        "③ 日報の実績を受注に引き当てる 3製品",
+        "④ 受注を起票するか作り置きにするか決める 1製品",
       ]),
     )
     expect(within(queue).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([
       "/master/daily-reports/products",
       "/master/daily-reports/processes",
       "/master/daily-reports/unordered",
+      "/master/daily-reports/stock",
     ])
     // ②③は既定の期間（直近3か月）で数える
     expect(requests[0].searchParams.get("months")).toBe("3")
@@ -345,7 +348,7 @@ describe("日報の実績のハブ（Issue #707）", () => {
       await screen.findByRole("link", { name: "① 日報の製品をつなぐ 済み" }),
     ).toBeInTheDocument()
     expect(screen.getByRole("link", { name: "② 製品の工程を日報に合わせる 済み" })).toBeInTheDocument()
-    expect(screen.getByRole("link", { name: "③ 受注の無い製造を確かめる 済み" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "③ 日報の実績を受注に引き当てる 済み" })).toBeInTheDocument()
     expect(screen.queryByRole("region", { name: "先に片付けること" })).toBeNull()
   })
 
@@ -362,7 +365,7 @@ describe("日報の実績のハブ（Issue #707）", () => {
     expect(
       await screen.findByRole("link", { name: "① 日報の製品をつなぐ 取得できませんでした" }),
     ).toBeInTheDocument()
-    expect(screen.getByRole("link", { name: "③ 受注の無い製造を確かめる －" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "③ 日報の実績を受注に引き当てる －" })).toBeInTheDocument()
     expect(screen.getByRole("alert")).toHaveTextContent("日報の表記を取得できませんでした")
   })
 
@@ -375,7 +378,7 @@ describe("日報の実績のハブ（Issue #707）", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "ヘルプを開く" }))
     const help = await screen.findByRole("dialog", { name: "日報の実績" })
-    expect(within(help).getByText(/前提 → ① → ② → ③/)).toBeInTheDocument()
+    expect(within(help).getByText(/前提 → ① → ② → ③ → ④/)).toBeInTheDocument()
     // 各ページの行・ダイアログから外した説明（Issue #702）
     expect(within(help).getByText(/過去・今後の日報にも反映されます/)).toBeInTheDocument()
     expect(within(help).getByText(/10〜15分ごとに集計します/)).toBeInTheDocument()
@@ -391,8 +394,8 @@ describe("日報の実績の各ページ（Issue #707）", () => {
     ["日報の顧客先", DailyReportCustomersPage],
     ["① 日報の製品をつなぐ", DailyReportProductsPage],
     ["② 製品の工程を日報に合わせる", DailyReportProcessesPage],
-    ["③ 受注の無い製造を確かめる", DailyReportUnorderedPage],
-    ["作り置き（推定）", DailyReportStockPage],
+    ["③ 日報の実績を受注に引き当てる", DailyReportUnorderedPage],
+    ["④ 受注を起票するか作り置きにするか決める", DailyReportStockPage],
     ["登録済みの対応付け・対象外", DailyReportAliasesPage],
   ]
 
@@ -479,27 +482,21 @@ describe("日報の実績の各ページ（Issue #707）", () => {
     render(<DailyReportUnorderedPage />)
 
     await waitFor(() =>
-      expect(getPageHeading()).toHaveTextContent("③ 受注の無い製造を確かめる4製品"),
+      expect(getPageHeading()).toHaveTextContent("③ 日報の実績を受注に引き当てる3製品"),
     )
     const filters = within(await screen.findByRole("group", { name: "やることで絞り込む" }))
       .getAllByRole("button")
       .map((b) => b.textContent)
-    // 0件の絞り込み（日報を直してもらう）は出さず、「要確認」は無い
+    // 0件の絞り込み（日報を直してもらう）は出さず、「受注を起票する」は④（作り置きのページ）に移した
     expect(filters).toEqual([
-      "すべて4",
+      "すべて3",
       "後の受注に引き当てる1",
       "別の顧客の受注に引き当てる1",
-      "受注を起票する1",
       "承認する1",
     ])
-    expect(screen.getByRole("button", { name: /^すべて\s*4$/, pressed: true })).toBeInTheDocument()
-    expect(screen.getAllByTestId("unordered-row")).toHaveLength(4)
-
-    await userEvent.click(screen.getByRole("button", { name: /^受注を起票する\s*1$/ }))
-    const rows = screen.getAllByTestId("unordered-row")
-    expect(rows).toHaveLength(1)
-    expect(rows[0]).toHaveTextContent("テスト製品C")
-    expect(rows[0]).toHaveTextContent("受注2件（20,000個）を作り終えた後も作っています")
+    expect(screen.getByRole("button", { name: /^すべて\s*3$/, pressed: true })).toBeInTheDocument()
+    expect(screen.getAllByTestId("unordered-row")).toHaveLength(3)
+    expect(screen.queryByText("テスト製品C")).toBeNull()
   })
 
   it("③: 同じ製品の工程は1行に並べ、右に最大の工程の数量と行数を出す", async () => {
@@ -535,12 +532,12 @@ describe("日報の実績の各ページ（Issue #707）", () => {
       "href",
       "/orders/77",
     )
-    expect(rows[3]).toHaveTextContent("承認前の受注があります")
-    expect(within(rows[3]).getByRole("link", { name: "承認" })).toHaveAttribute(
+    expect(rows[2]).toHaveTextContent("承認前の受注があります")
+    expect(within(rows[2]).getByRole("link", { name: "承認" })).toHaveAttribute(
       "href",
       "/orders/approval",
     )
-    expect(within(rows[3]).getByRole("link", { name: "起票の確認" })).toHaveAttribute(
+    expect(within(rows[2]).getByRole("link", { name: "起票の確認" })).toHaveAttribute(
       "href",
       "/orders/intake",
     )
@@ -567,10 +564,10 @@ describe("日報の実績の各ページ（Issue #707）", () => {
     )
     expect(within(references).getByText(/11\/15までに出荷した受注の分です/)).toBeInTheDocument()
     // 見出しの件数は作業だけ
-    expect(getPageHeading()).toHaveTextContent("4製品")
+    expect(getPageHeading()).toHaveTextContent("3製品")
   })
 
-  it("③: 受注を起票する行に、その製品のまだ受注になっていない内示を出し、内示の詳細へ移れる（#732）", async () => {
+  it("④: 受注を起票する行に、その製品のまだ受注になっていない内示を出し、内示の詳細へ移れる（#732）", async () => {
     mockSources({
       unordered: unorderedResponse([
         unorderedGroup({
@@ -600,7 +597,7 @@ describe("日報の実績の各ページ（Issue #707）", () => {
         }),
       ]),
     })
-    render(<DailyReportUnorderedPage />)
+    render(<DailyReportStockPage />)
 
     expect(
       await screen.findByRole("link", { name: "顧客A社・2026年12月・300個（受注済み 100個）" }),
@@ -612,7 +609,7 @@ describe("日報の実績の各ページ（Issue #707）", () => {
     expect(document.body.textContent).not.toMatch(DAILY_REPORT_FORBIDDEN_UI_TEXT)
   })
 
-  it("③: 受注を起票する行から、製品・顧客・数量を入れて受注の作成を開く。内示があれば内示の詳細を開ける（#743）", async () => {
+  it("④: 受注を起票する行から、製品・顧客・数量を入れて受注の作成を開く。内示があれば内示の詳細を開ける（#743）", async () => {
     mockSources({
       unordered: unorderedResponse([
         unorderedGroup({
@@ -636,7 +633,7 @@ describe("日報の実績の各ページ（Issue #707）", () => {
         unorderedGroup({ product_id: 4, customer_id: null, destination: "register", qty: 5 }),
       ]),
     })
-    render(<DailyReportUnorderedPage />)
+    render(<DailyReportStockPage />)
 
     const [withForecast, withoutCustomer] = await screen.findAllByTestId("unordered-row")
     const href = within(withForecast)
@@ -715,7 +712,7 @@ describe("日報の実績の各ページ（Issue #707）", () => {
     })
     render(<DailyReportUnorderedPage />)
 
-    expect(await screen.findByText("確かめる製造はありません")).toBeInTheDocument()
+    expect(await screen.findByText("引き当てる実績はありません")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: /確かめなくてよい実績\s*3製品/ })).toBeInTheDocument()
   })
 
@@ -724,12 +721,33 @@ describe("日報の実績の各ページ（Issue #707）", () => {
     render(<DailyReportUnorderedPage />)
 
     const period = await screen.findByRole("group", { name: "加工日の期間" })
-    await screen.findByRole("region", { name: "受注の無い製造" })
+    await screen.findByRole("region", { name: "日報の実績を受注に引き当てる" })
     await userEvent.click(within(period).getByRole("button", { name: "すべて" }))
 
     await waitFor(() =>
       expect(requests.unorderedRequests.some((r) => !r.searchParams.has("months"))).toBe(true),
     )
+  })
+
+  it("④: 決める行の数を見出しに出し、受注以外の生産の製品は畳んだ欄に置く（#794）", async () => {
+    mockSources({
+      unordered: unorderedResponse([
+        ...UNORDERED_ITEMS,
+        unorderedGroup({ product_id: 9, product_name: "テスト製品H", destination: "ref_non_order" }),
+      ]),
+    })
+    render(<DailyReportStockPage />)
+
+    await waitFor(() =>
+      expect(getPageHeading()).toHaveTextContent("④ 受注を起票するか作り置きにするか決める1製品"),
+    )
+    const rows = await screen.findAllByTestId("unordered-row")
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toHaveTextContent("テスト製品C")
+    expect(rows[0]).toHaveTextContent("受注2件（20,000個）を作り終えた後も作っています")
+    expect(screen.queryByText("テスト製品H")).toBeNull()
+    await userEvent.click(screen.getByRole("button", { name: /受注以外の生産\s*1製品/ }))
+    expect(await screen.findByTestId("non-order-row")).toHaveTextContent("テスト製品H")
   })
 
   it("登録済みの対応付け: 日報の設備（ハブに数えない）をタブで出す", async () => {
