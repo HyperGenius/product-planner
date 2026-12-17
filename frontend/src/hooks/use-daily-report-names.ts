@@ -204,6 +204,14 @@ export function useIgnoredNames() {
   })
 }
 
+/** 「受注待ち」にした製品の表記の一覧（受注の起票を待っていて、①の作業から外した表記。Issue #792） */
+export function useAwaitingOrderNames() {
+  return useQuery<IgnoredName[]>({
+    queryKey: [...DAILY_REPORT_NAMES_QUERY_KEY, "awaiting-order"],
+    queryFn: () => apiClient<IgnoredName[]>(`${BASE}/ignored-names?reason=awaiting_order`),
+  })
+}
+
 function useInvalidateNames(alsoProducts = false) {
   const queryClient = useQueryClient()
   return () => {
@@ -312,6 +320,43 @@ export function useIgnoreName() {
           customer_raw: item.kind === "product" ? item.customer_raw : null,
         }),
       }),
+    onSuccess: invalidate,
+  })
+}
+
+/** 製品の表記を「受注待ち」にして①の作業から外す（Issue #792）。戻すのは `useUnignoreName` */
+export function useAwaitOrderName() {
+  const invalidate = useInvalidateNames()
+  return useMutation({
+    mutationFn: (item: Pick<UnmatchedName, "raw_text" | "customer_raw">) =>
+      apiClient<IgnoredName>(`${BASE}/ignored-names`, {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "product",
+          raw_text: item.raw_text,
+          customer_raw: item.customer_raw,
+          reason: "awaiting_order",
+        }),
+      }),
+    onSuccess: invalidate,
+  })
+}
+
+/**
+ * 日報の製品につないだ結果を取り消す（Issue #792）。登録の応答に別名の ID が無いので、
+ * 一覧から (顧客, 表記) で探して削除する。①の表記は未照合だったので、前の別名を付け替えた場合は無い
+ */
+export function useUnlinkProductName() {
+  const invalidate = useInvalidateNames(true)
+  return useMutation({
+    mutationFn: async (args: { customerId: number; rawText: string }) => {
+      const aliases = await apiClient<NameAliasByKind["product"][]>(`${BASE}/name-aliases/product`)
+      const alias = aliases.find(
+        (a) => a.customer_id === args.customerId && a.raw_text === args.rawText.trim(),
+      )
+      if (!alias) throw new Error("対応付けが見つかりません")
+      await apiClient(`/products/${alias.product_id}/aliases/${alias.id}`, { method: "DELETE" })
+    },
     onSuccess: invalidate,
   })
 }

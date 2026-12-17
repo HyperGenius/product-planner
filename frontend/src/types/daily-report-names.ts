@@ -145,6 +145,8 @@ export interface IgnoredName {
   raw_text: string
   /** 製品のみ: 顧客先の表記 */
   customer_raw: string | null
+  /** 対象外か、受注の起票待ち（製品のみ。Issue #792） */
+  reason: "ignored" | "awaiting_order"
   created_by: string
   created_at: string
 }

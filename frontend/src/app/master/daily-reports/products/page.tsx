@@ -1,5 +1,6 @@
 "use client"
 
+import { ProductLinkWorkflow } from "@/components/daily-report-names/product-link-workflow"
 import { UnmatchedNameList } from "@/components/daily-report-names/unmatched-name-list"
 import {
   DailyReportPageLayout,
@@ -19,20 +20,20 @@ import { DAILY_REPORT_WORK_META } from "@/lib/daily-report-worklist-utils"
  * 行の操作の作り直しは #704 / #705。行は `classifyDailyReportWorklist()` の①で、ハブの件数と一致する
  */
 export default function DailyReportProductsPage() {
-  const { worklist, counts, names, coverage, computedAt } = useDailyReportWorklist()
+  const { worklist, names, coverage, computedAt } = useDailyReportWorklist()
   const canEdit = useCanEditDailyReportNames()
   const meta = DAILY_REPORT_WORK_META.products
 
   return (
     <DailyReportPageLayout
       title={`① ${meta.label}`}
-      count={counts.products}
-      unit={meta.unit}
       computedAt={computedAt}
       isCoverageError={coverage.isError}
     >
       {names.isLoading || names.isError ? (
         <ListStatus isLoading={names.isLoading} isError={names.isError} />
+      ) : canEdit && worklist.products.length > 0 ? (
+        <ProductLinkWorkflow items={worklist.products} />
       ) : (
         <UnmatchedNameList
           items={worklist.products}

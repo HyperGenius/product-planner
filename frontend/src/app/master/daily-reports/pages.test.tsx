@@ -434,10 +434,10 @@ describe("日報の実績の各ページ（Issue #707）", () => {
     mockSources()
     render(<DailyReportProductsPage />)
 
-    await waitFor(() => expect(getPageHeading()).toHaveTextContent("① 日報の製品をつなぐ2品名"))
-    await screen.findByRole("button", { name: "ピンA" })
-    const rows = within(screen.getByRole("list")).getAllByRole("button", { expanded: false })
-    expect(rows.map((r) => r.textContent)).toEqual(["ピンA", "ピンB"])
+    await waitFor(() => expect(getPageHeading()).toHaveTextContent("① 日報の製品をつなぐ"))
+    // 今の1行（ピンA）だけ開き、ほかは1行表示
+    expect(await screen.findByRole("heading", { level: 2, name: /ピンA/ })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "「ピンB」を開く" })).toBeInTheDocument()
   })
 
   it("②: 工程ルートと日報の工程が合わない製品を、ハブと同じ件数で出し、製品の比較へ移る（#708）", async () => {
