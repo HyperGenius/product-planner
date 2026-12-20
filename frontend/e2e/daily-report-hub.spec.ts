@@ -368,11 +368,12 @@ test.describe("日報の実績のハブと各ページ（Issue #707）", () => {
   })
 
   test("③ 行から受注に引き当てるダイアログ・引き当てた実績（#742）", async ({ page }) => {
-    const twoProcessOrder = candidateOrder({
+    // 工程が多い受注でも、表が切れず警告欄も出ない（#799）
+    const nineProcessOrder = candidateOrder({
       processes: [
-        { process_name: "カシメ加工", good_qty: 1200, remaining: 800 },
-        { process_name: "仕上げ", good_qty: 1200, remaining: 800 },
-      ],
+        "リング抜絞り", "リングフチ切り", "リング中抜き", "リングバレル", "アミ抜絞り",
+        "アミ下洗い", "内職", "カシメ加工", "仕上げ洗浄",
+      ].map((process_name) => ({ process_name, good_qty: 0, remaining: 2000 })),
     })
     const unordered = {
       ...UNORDERED,
@@ -384,7 +385,7 @@ test.describe("日報の実績のハブと各ページ（Issue #707）", () => {
                 { process_name: "カシメ加工", row_count: 2, qty: 4202 },
                 { process_name: "仕上げ", row_count: 2, qty: 700 },
               ],
-              candidate_orders: [twoProcessOrder],
+              candidate_orders: [nineProcessOrder],
             }
           : item.destination === "allocate_other"
             ? {
@@ -434,6 +435,7 @@ test.describe("日報の実績のハブと各ページ（Issue #707）", () => {
     await expect(dialog.getByRole("heading", { name: "#2047 に引き当てますか？" })).toBeVisible()
     await expect(dialog.getByRole("button", { name: "やめる" })).toBeFocused()
     await expect(dialog.getByRole("button", { name: "足りないまま引き当てる" })).toBeVisible()
+    await expect(dialog.getByRole("list", { name: "足りない工程" })).toHaveCount(0)
     await screenshot(page, "unordered-assign-single-1920")
     await page.setViewportSize({ width: 1180, height: 820 })
     await screenshot(page, "unordered-assign-single-1180")

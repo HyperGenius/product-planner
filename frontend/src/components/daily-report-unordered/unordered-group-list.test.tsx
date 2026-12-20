@@ -232,9 +232,9 @@ describe("③の行から受注に引き当てる (Issue #742)", () => {
     expect(shiage.textContent).toContain("1,900 / 2,000")
 
     // 仕上げは受注数に届かないので警告し、確定ボタンの文言を変え、既定のフォーカスは「やめる」
-    expect(within(dialog).getByRole("list", { name: "足りない工程" }).textContent).toBe(
-      "仕上げがあと 100個 足りません",
-    )
+    // 足りない工程は表の橙で示し、警告の欄は置かない
+    expect(within(dialog).queryByRole("list", { name: "足りない工程" })).not.toBeInTheDocument()
+    expect(shiage.textContent).toContain("1,900 / 2,000")
     expect(within(dialog).getByRole("button", { name: "やめる" })).toHaveFocus()
     expect(dialog.textContent).not.toMatch(DAILY_REPORT_FORBIDDEN_UI_TEXT)
 
@@ -293,9 +293,7 @@ describe("③の行から受注に引き当てる (Issue #742)", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "A-78 に引き当てる" }))
     const dialog = await screen.findByRole("dialog")
-    expect(within(dialog).getByRole("list", { name: "足りない工程" }).textContent).toBe(
-      "プレスがあと 100個 足りません",
-    )
+    expect(within(dialog).queryByRole("list", { name: "足りない工程" })).not.toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole("button", { name: "足りないまま引き当てる" }))
     await waitFor(() =>
       expect(api.posts).toEqual([

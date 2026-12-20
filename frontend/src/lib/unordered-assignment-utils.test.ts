@@ -5,7 +5,6 @@ import {
   isDifferentCustomer,
   orderRemaining,
   planAssignment,
-  shortageMessage,
 } from "./unordered-assignment-utils"
 
 const ORDER = unorderedCandidateOrder({
@@ -47,7 +46,6 @@ describe("planAssignment", () => {
     ])
     expect(plan.shortages).toEqual([{ processName: "仕上げクグシ", shortBy: 100 }])
     expect(plan.qty).toBe(800)
-    expect(shortageMessage(plan.shortages[0])).toBe("仕上げクグシがあと 100個 足りません")
   })
 
   it("受注の工程に無い工程（日報で追わない工程）は比べず、実績の無い工程は 0 のまま足りないに出す", () => {
