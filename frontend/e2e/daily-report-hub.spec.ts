@@ -354,10 +354,9 @@ test.describe("日報の実績のハブと各ページ（Issue #707）", () => {
     await open(page, "/master/daily-reports/unordered")
     await expect(page.getByRole("heading", { level: 1 })).toContainText("3製品", { timeout: 30000 })
     await expect(page.getByTestId("unordered-row")).toHaveCount(3)
-    await expect(page.getByRole("group", { name: "やることで絞り込む" }).getByRole("button")).toHaveText([
-      "すべて3",
-      "後の受注に引き当てる1",
-      "別の顧客の受注に引き当てる1",
+    await expect(page.getByRole("navigation", { name: "区分" }).getByRole("link")).toHaveText([
+      "後の受注1",
+      "別の顧客1",
       "日報を直してもらう1",
     ])
     await screenshot(page, "unordered-1920")
@@ -423,10 +422,13 @@ test.describe("日報の実績のハブと各ページ（Issue #707）", () => {
       ],
     }
     await open(page, "/master/daily-reports/unordered", { unordered })
-    await expect(page.getByRole("region", { name: "引き当てた・確かめた実績" })).toBeVisible({ timeout: 30000 })
+    await expect(page.getByRole("region", { name: "引き当てた実績" })).toBeVisible({ timeout: 30000 })
     await screenshot(page, "unordered-assigned-1920")
+    await page
+      .getByRole("region", { name: "引き当てた実績" })
+      .screenshot({ path: "test-results/daily-report-hub/unordered-assigned-region.png" })
 
-    // 受注1件: 確認。仕上げが足りないので警告し、既定のフォーカスは「やめる」
+    // 受注1件でも足りない工程があるので、確認のダイアログを開く。既定のフォーカスは「やめる」
     await page.getByRole("button", { name: "#2047 に引き当てる" }).click()
     const dialog = page.getByRole("dialog")
     await expect(dialog.getByRole("heading", { name: "#2047 に引き当てますか？" })).toBeVisible()
@@ -440,18 +442,13 @@ test.describe("日報の実績のハブと各ページ（Issue #707）", () => {
     await screenshot(page, "unordered-assign-single-600")
     await dialog.getByRole("button", { name: "やめる" }).click()
 
-    // 受注複数: 選ぶ。別の顧客の受注なので顧客の行を目立たせる。選び直しても表の高さは変わらない
+    // 受注が複数なら受注ごとに「引き当てる」を並べる。別の顧客は橙で見比べる（#797）
     await page.setViewportSize({ width: 1180, height: 820 })
-    await page.getByRole("button", { name: "引き当てる受注を選ぶ" }).click()
-    await expect(dialog.getByRole("radio", { name: "S-0007" })).toBeChecked()
-    // 開くアニメーションが終わってから測る
-    await page.waitForTimeout(500)
-    const before = await dialog.boundingBox()
-    await dialog.getByRole("radio", { name: "S-0008" }).check()
-    await expect(dialog.getByRole("list", { name: "足りない工程" })).toBeVisible()
-    const after = await dialog.boundingBox()
-    expect(before && after && Math.abs(before.y - after.y) < 1 && Math.abs(before.height - after.height) < 1).toBeTruthy()
-    await screenshot(page, "unordered-assign-choose-1180")
+    await expect(page.getByRole("button", { name: "S-0007 に引き当てる" })).toBeVisible()
+    await expect(page.getByRole("button", { name: "S-0008 に引き当てる" })).toBeVisible()
+    await screenshot(page, "unordered-allocate-1180")
+    await page.setViewportSize({ width: 600, height: 900 })
+    await screenshot(page, "unordered-allocate-600")
   })
 
   test("④ 受注を起票するか作り置きにするか決める・作り置き（推定）", async ({ page }) => {
