@@ -3,7 +3,7 @@
 import * as React from "react"
 import { format } from "date-fns"
 import { ja } from "date-fns/locale"
-import { CheckCircle2, XCircle, Clock } from "lucide-react"
+import { AlertTriangle, CheckCircle2, Clock } from "lucide-react"
 import { simulationOverrun } from "@/lib/simulation-overrun-utils"
 import type { OrderSimulateResponse } from "@/types/order"
 
@@ -62,7 +62,7 @@ export function SimulationResult({
           {isFeasible ? (
             <CheckCircle2 className="h-6 w-6 text-green-600" />
           ) : (
-            <XCircle className="h-6 w-6 text-red-600" />
+            <AlertTriangle className="h-6 w-6 text-yellow-500" />
           )}
           <h3 className="text-lg font-semibold">回答納期</h3>
         </div>
@@ -76,7 +76,7 @@ export function SimulationResult({
         )}
         {overrun && (
           <p className="mt-1 text-sm font-medium text-red-700">
-            希望納期より {overrun.overDays}日超過（{overrun.first.processName}の終了から希望納期を過ぎます）
+            希望納期より {overrun.overDays}日超過
           </p>
         )}
       </div>

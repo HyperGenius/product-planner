@@ -125,21 +125,25 @@ function BulkSimulateSummaryContent({ results, onClose, onBulkRequestApproval }:
           <DialogTitle>
             一括シミュレーション結果（{results.length}件）　{currentPage}/{totalPages}ページ
           </DialogTitle>
-          <p className="flex items-center gap-2 text-sm text-muted-foreground mt-1 flex-wrap">
-            <span className="flex items-center gap-1">
-              <CheckCircle2 className="h-4 w-4 text-green-500" />
-              納期OK {okCount}件
-            </span>
-            <span className="text-muted-foreground/50">/</span>
-            <span className="flex items-center gap-1">
-              <AlertTriangle className="h-4 w-4 text-yellow-500" />
-              納期不可 {infeasibleCount}件
-            </span>
-            <span className="text-muted-foreground/50">/</span>
-            <span className="flex items-center gap-1">
-              <XCircle className="h-4 w-4 text-destructive" />
-              失敗 {failedCount}件
-            </span>
+          <p className="flex items-center gap-x-4 gap-y-1 text-sm text-muted-foreground mt-1 flex-wrap">
+            {okCount > 0 && (
+              <span className="flex items-center gap-1">
+                <CheckCircle2 className="h-4 w-4 text-green-500" />
+                納期OK {okCount}件
+              </span>
+            )}
+            {infeasibleCount > 0 && (
+              <span className="flex items-center gap-1">
+                <AlertTriangle className="h-4 w-4 text-yellow-500" />
+                納期不可 {infeasibleCount}件
+              </span>
+            )}
+            {failedCount > 0 && (
+              <span className="flex items-center gap-1">
+                <XCircle className="h-4 w-4 text-destructive" />
+                失敗 {failedCount}件
+              </span>
+            )}
           </p>
         </DialogHeader>
 
@@ -173,7 +177,7 @@ function BulkSimulateSummaryContent({ results, onClose, onBulkRequestApproval }:
                     <>
                       {overrun && (
                         <p className="font-medium text-red-700" data-testid="overrun-summary">
-                          超過 {overrun.overDays}日・{overrun.first.processName}の終了から
+                          超過 {overrun.overDays}日
                         </p>
                       )}
                       <p>

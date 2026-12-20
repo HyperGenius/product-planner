@@ -73,7 +73,7 @@ describe("BulkSimulateSummaryDialog", () => {
       const user = userEvent.setup()
       render(<BulkSimulateSummaryDialog results={overResults()} onClose={() => {}} />)
 
-      expect(screen.getByTestId("overrun-summary")).toHaveTextContent("超過 4日・プレスの終了から")
+      expect(screen.getByTestId("overrun-summary")).toHaveTextContent("超過 4日")
       expect(screen.queryByRole("list", { name: "工程スケジュール" })).not.toBeInTheDocument()
 
       await user.click(screen.getByRole("button", { name: "O-1の工程を見る" }))
@@ -84,5 +84,12 @@ describe("BulkSimulateSummaryDialog", () => {
       await user.click(screen.getByRole("button", { name: "O-1の工程を閉じる" }))
       expect(screen.queryByRole("list", { name: "工程スケジュール" })).not.toBeInTheDocument()
     })
+  })
+
+  it("0件の区分（納期OK・納期不可・失敗）はアイコンも説明も出さない (Issue #801)", () => {
+    render(<BulkSimulateSummaryDialog results={makeResults(2)} onClose={() => {}} />)
+    expect(screen.getByText("納期OK 2件")).toBeInTheDocument()
+    expect(screen.queryByText(/納期不可/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/失敗/)).not.toBeInTheDocument()
   })
 })
