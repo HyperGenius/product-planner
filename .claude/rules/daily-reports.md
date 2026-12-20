@@ -117,6 +117,9 @@ paths:
     行き先を足すときは作業か参考のどちらか1つに入れる。取得は `useDailyReportUnordered()`（キーは `["daily-report-coverage"]` の配下なので照合状況の無効化で一緒に取り直す）。
     予備の範囲の割合は Frontend `UNORDERED_SPARE_PERCENT` と Backend `SPARE_RATIO` を揃える。画面に「充て」を出さない（「引き当てる」。禁止語に入れた）。
     ③を描画するテストは MSW の既定ハンドラ `GET /daily-reports/unordered` に依存する
+  - **③の画面の構成（Issue #797）**: 区分（行き先）ごとの見出しの節＋行の左右比較（左＝日報、右＝引き当て先の受注）で、行ごとの区分タグ・「引き当てる受注を選ぶ」は無い。
+    引き当ては受注ごとの［引き当てる］1タップ（足りない工程があるときだけ確認のダイアログ）、一括は「後の受注」だけ、完了は緑の行＋［元に戻す］。色は
+    橙＝日報と受注の顧客の差、緑＝完了、黒の塗りボタン＝一括だけ（1つの色を枠・ボタン・文字で兼ねない）。進捗の分母に「日報を直してもらう」「承認する」を入れない
   - **③の行から受注に引き当てる（Issue #742）**: 引き当ては受注詳細の作り置きの引き当て（#624）と同じ `daily_report_stock_assignments` に、RPC
     `add_daily_report_unordered_assignment` で**加算**し、取り消しは `cancel_daily_report_unordered_assignment` で足した分だけ減らす（受注詳細の PUT は上書きのまま）。
     ③からの1回の引き当ては `daily_report_unordered_assignments` に残し、取り消しても行は消さない。**引き当てる数は画面から受け取らず**サービスが③の行き先を

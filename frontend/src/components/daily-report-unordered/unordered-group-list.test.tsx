@@ -262,30 +262,40 @@ describe("③の行から受注に引き当てる (Issue #742)", () => {
     expect(await screen.findByRole("button", { name: "#2047 に引き当てる" })).toBeInTheDocument()
   })
 
-  it("受注が複数なら選んで引き当てる。選び直すと前後の数を出し直し、別の顧客は顧客の行を目立たせる", async () => {
+  it("受注が複数なら受注ごとに「引き当てる」を並べ、1タップで引き当てる。別の顧客だけ橙で目立たせる", async () => {
     const api = mockApi({ items: [OTHER] })
     render(<Harness />)
 
-    await userEvent.click(await screen.findByRole("button", { name: "引き当てる受注を選ぶ" }))
-    const dialog = await screen.findByRole("dialog")
-    expect(
-      within(dialog).getByRole("heading", { name: "引き当てる受注を選ぶ" }),
-    ).toBeInTheDocument()
-    // 最初の受注（希望納期の早い順）を選んだ状態で開く
-    expect(within(dialog).getByRole("radio", { name: "A-77" })).toBeChecked()
-    expect(within(dialog).getByTestId("comparison-顧客")).toHaveAttribute("data-highlight", "true")
-    const changes = () => within(dialog).getByRole("table", { name: "引き当ての前後" })
-    expect(changes().textContent).toContain("500 / 500")
-    expect(changes().textContent).toContain("400")
-    // 足りる受注は通常の文言で、警告を出さない
-    expect(within(dialog).queryByRole("list", { name: "足りない工程" })).not.toBeInTheDocument()
+    // 選ぶボタンは無く、受注ごとのボタンだけがある
+    expect(screen.queryByRole("button", { name: "引き当てる受注を選ぶ" })).not.toBeInTheDocument()
+    const row = await screen.findByTestId("unordered-row")
+    // 日報の顧客と受注の顧客が違うので、日報側・受注側の顧客を橙にする
+    expect(within(row).getByText("顧客B").className).toContain("bg-orange-100")
+    expect(within(row).getAllByText("顧客A")[0].className).toContain("bg-orange-100")
+    expect(await within(row).findByRole("button", { name: "A-78 に引き当てる" })).toBeInTheDocument()
 
-    await userEvent.click(within(dialog).getByRole("radio", { name: "A-78" }))
-    expect(changes().textContent).toContain("900 / 1,000")
+    // 足りる受注（A-77）はダイアログを開かず、そのまま引き当てる
+    await userEvent.click(within(row).getByRole("button", { name: "A-77 に引き当てる" }))
+    await waitFor(() =>
+      expect(api.posts).toEqual([
+        { order_id: 77, product_id: 2, customer_id: 10, destination: "allocate_other" },
+      ]),
+    )
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(vi.mocked(toast.success).mock.calls[0][0]).toBe("A-77 に引き当てました"),
+    )
+  })
+
+  it("足りない工程がある受注は、確認のダイアログを開いてから引き当てる", async () => {
+    const api = mockApi({ items: [OTHER] })
+    render(<Harness />)
+
+    await userEvent.click(await screen.findByRole("button", { name: "A-78 に引き当てる" }))
+    const dialog = await screen.findByRole("dialog")
     expect(within(dialog).getByRole("list", { name: "足りない工程" }).textContent).toBe(
       "プレスがあと 100個 足りません",
     )
-
     await userEvent.click(within(dialog).getByRole("button", { name: "足りないまま引き当てる" }))
     await waitFor(() =>
       expect(api.posts).toEqual([
@@ -323,14 +333,14 @@ describe("③の行から受注に引き当てる (Issue #742)", () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(
       screen.queryByRole("button", {
-        name: /^(#2047 に引き当てる|引き当てる受注を選ぶ|取り消す|引き当て先を変える)$/,
+        name: /^(#2047 に引き当てる|取り消す|元に戻す|引き当て先を変える)$/,
       }),
     ).not.toBeInTheDocument()
   })
 })
 
 describe("引き当てた実績 (Issue #742)", () => {
-  it("取り消すと引き当てる前に戻る", async () => {
+  it("元に戻すと引き当てる前に戻る", async () => {
     const api = mockApi({ items: [], assignments: [assignment()] })
     render(<Harness />)
 
@@ -339,10 +349,10 @@ describe("引き当てた実績 (Issue #742)", () => {
       "href",
       "/orders/2047",
     )
-    await userEvent.click(await within(assigned).findByRole("button", { name: "取り消す" }))
+    await userEvent.click(await within(assigned).findByRole("button", { name: "元に戻す" }))
 
     await waitFor(() => expect(api.deletes).toEqual(["u-1"]))
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("引き当てを取り消しました"))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("元に戻しました"))
   })
 
   it("引き当て先を変える", async () => {
@@ -380,7 +390,7 @@ describe("引き当てた実績 (Issue #742)", () => {
 
     const assigned = await screen.findByRole("region", { name: UNORDERED_ASSIGNED_LABEL })
     expect(within(assigned).getByText("取り消し・反映待ち")).toBeInTheDocument()
-    expect(within(assigned).queryByRole("button", { name: "取り消す" })).not.toBeInTheDocument()
+    expect(within(assigned).queryByRole("button", { name: "元に戻す" })).not.toBeInTheDocument()
   })
 })
 

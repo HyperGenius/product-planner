@@ -484,17 +484,15 @@ describe("日報の実績の各ページ（Issue #707）", () => {
     await waitFor(() =>
       expect(getPageHeading()).toHaveTextContent("③ 日報の実績を受注に引き当てる3製品"),
     )
-    const filters = within(await screen.findByRole("group", { name: "やることで絞り込む" }))
-      .getAllByRole("button")
-      .map((b) => b.textContent)
-    // 0件の絞り込み（日報を直してもらう）は出さず、「受注を起票する」は④（作り置きのページ）に移した
-    expect(filters).toEqual([
-      "すべて3",
-      "後の受注に引き当てる1",
-      "別の顧客の受注に引き当てる1",
-      "承認する1",
-    ])
-    expect(screen.getByRole("button", { name: /^すべて\s*3$/, pressed: true })).toBeInTheDocument()
+    const chips = within(await screen.findByRole("navigation", { name: "区分" }))
+      .getAllByRole("link")
+      .map((a) => a.textContent)
+    // 0件の区分（日報を直してもらう）は出さず、「受注を起票する」は④（作り置きのページ）に移した
+    expect(chips).toEqual(["後の受注1", "別の顧客1", "承認する1"])
+    expect(screen.getByRole("heading", { name: "後の受注に引き当てる" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "別の顧客の受注に引き当てる" })).toBeInTheDocument()
+    expect(screen.getByTestId("unordered-progress")).toHaveTextContent("0 / 2 件 引き当て済み")
+    expect(screen.getByTestId("unordered-progress")).toHaveTextContent("承認待ち 1件")
     expect(screen.getAllByTestId("unordered-row")).toHaveLength(3)
     expect(screen.queryByText("テスト製品C")).toBeNull()
   })
@@ -505,7 +503,6 @@ describe("日報の実績の各ページ（Issue #707）", () => {
 
     const [row] = await screen.findAllByTestId("unordered-row")
     expect(within(row).getByText("テスト製品A（P-001）")).toBeInTheDocument()
-    expect(within(row).getByText("後の受注に引き当てる")).toBeInTheDocument()
     expect(row).toHaveTextContent("受注の前から、12/2受注の #2047 の分を作っています")
     expect(
       within(within(row).getByRole("list", { name: "工程ごとの数量" }))
@@ -514,9 +511,10 @@ describe("日報の実績の各ページ（Issue #707）", () => {
     ).toEqual(["カシメ加工 4,202", "仕上げ 4,187"])
     expect(row).toHaveTextContent("4,202 個")
     expect(row).toHaveTextContent("4 行")
-    expect(row).toHaveTextContent("2026/10/15 〜 2026/11/18・日報の顧客先 顧客C社")
+    expect(row).toHaveTextContent("2026/10/15 〜 2026/11/18")
+    expect(row).toHaveTextContent("日報顧客")
     // 引き当てられる受注の詳細へ移れる
-    expect(within(row).getByRole("link", { name: "顧客A・#2047" })).toHaveAttribute(
+    expect(within(row).getByRole("link", { name: "#2047" })).toHaveAttribute(
       "href",
       "/orders/2047",
     )
@@ -527,8 +525,10 @@ describe("日報の実績の各ページ（Issue #707）", () => {
     render(<DailyReportUnorderedPage />)
 
     const rows = await screen.findAllByTestId("unordered-row")
-    expect(rows[1]).toHaveTextContent("日報は顧客B、受注は顧客Aです")
-    expect(within(rows[1]).getByRole("link", { name: "顧客A・A-77" })).toHaveAttribute(
+    // 日報の顧客（顧客B）と受注の顧客（顧客A）は左右に並べる
+    expect(rows[1]).toHaveTextContent("日報顧客B")
+    expect(rows[1]).toHaveTextContent("引き当て先の受注顧客A")
+    expect(within(rows[1]).getByRole("link", { name: "A-77" })).toHaveAttribute(
       "href",
       "/orders/77",
     )
@@ -700,7 +700,8 @@ describe("日報の実績の各ページ（Issue #707）", () => {
     })
     render(<DailyReportUnorderedPage />)
 
-    expect(await screen.findByTestId("unordered-row")).toHaveTextContent("承認する")
+    expect(await screen.findByTestId("unordered-row")).toHaveTextContent("承認前の受注があります")
+    expect(screen.getByRole("heading", { name: "承認する" })).toBeInTheDocument()
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/master/daily-reports/unordered"))
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(screen.queryByRole("dialog")).toBeNull()
