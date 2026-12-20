@@ -114,3 +114,4 @@ paths:
   差し戻し → 製品（数量含む。`has_no_routings` は製品未選択でも true なので工程より先）→ 工程の登録待ち → 顧客 → 納期で、工程が無い下書きは顧客・納期が
   欠けていても工程の登録待ちにだけ出す。区分を足し引きするときは `getIntakeCategory()` の判定順・`INTAKE_CATEGORIES`（カード順）・
   `INTAKE_CATEGORY_CONFIG`（行の操作）をそろえて直す
+- **シミュレーション結果の見返し・納期超過の工程（Issue #801）**: 一括シミュレーションのサマリーは納期不可の行に超過日数と最初の工程を出し、行の中で工程を展開する（シートを重ねない）。行の［結果を見る］（`OrderRowAction` の `view_simulation`）は保存済みの結果から `SimulationSideSheet` を開く。超過の判定は `simulationOverrun()`（工程の終了日と希望納期の暦日の比較）の1か所。詳細は [docs/features/approval-workflow.md](../../docs/features/approval-workflow.md)

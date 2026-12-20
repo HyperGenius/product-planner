@@ -10,6 +10,7 @@ import {
   useRequestApproval,
   useShipOrder,
   useShipOrderWithoutRouting,
+  useFetchOrderSimulation,
   useSimulateOrderById,
   useWithdrawApproval,
 } from "@/hooks/use-orders"
@@ -27,6 +28,7 @@ export type OrderRowActionProps = Pick<
   | "withdrawIsPending"
   | "shipIsPending"
   | "onSimulate"
+  | "onViewSimulation"
   | "onRequestApproval"
   | "onApprove"
   | "onReject"
@@ -76,6 +78,7 @@ export function useOrderActions(orders: Order[] | undefined) {
   const shipWithoutRouting = useShipOrderWithoutRouting()
   const deleteOrder = useDeleteOrder()
   const simulateOrderById = useSimulateOrderById()
+  const fetchOrderSimulation = useFetchOrderSimulation()
 
   const viewingOrder = orders?.find((o) => o.id === viewingOrderId) ?? null
   const expandedOrder = orders?.find((o) => o.id === expandedOrderId) ?? null
@@ -209,6 +212,21 @@ export function useOrderActions(orders: Order[] | undefined) {
     }
   }
 
+  /** シミュレーション済みの注文の結果を、保存済みの内容からシートに開く（Issue #801） */
+  const handleViewSimulation = async (order: Order) => {
+    try {
+      const result = await fetchOrderSimulation(order.id)
+      if (!result) {
+        toast.info("結果が残っていません。再シミュレーションしてください")
+        return
+      }
+      setExpandedOrderId(order.id)
+      setExpandedSimResult(result)
+    } catch {
+      toast.error("シミュレーション結果を読み込めませんでした")
+    }
+  }
+
   const handleOpenEditDialog = (order: Order) => {
     setEditingOrder(order)
     setIsEditDialogOpen(true)
@@ -244,6 +262,7 @@ export function useOrderActions(orders: Order[] | undefined) {
     withdrawIsPending: withdrawApproval.isPending,
     shipIsPending: shipOrder.isPending || shipWithoutRouting.isPending,
     onSimulate: handleSimulate,
+    onViewSimulation: handleViewSimulation,
     onRequestApproval: handleRequestApprovalFromRow,
     onApprove: handleApproveFromRow,
     onReject: handleRejectRequest,

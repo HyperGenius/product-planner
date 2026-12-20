@@ -4,6 +4,7 @@ import * as React from "react"
 import { format } from "date-fns"
 import { ja } from "date-fns/locale"
 import { CheckCircle2, XCircle, Clock } from "lucide-react"
+import { simulationOverrun } from "@/lib/simulation-overrun-utils"
 import type { OrderSimulateResponse } from "@/types/order"
 
 interface SimulationResultProps {
@@ -46,6 +47,8 @@ export function SimulationResult({
 
   const formattedDate = format(calculatedDate, "yyyy年MM月dd日 HH:mm", { locale: ja })
 
+  const overrun = simulationOverrun(result, desiredDeadline)
+
   // 希望納期と比較
   const isFeasible = desiredDeadline
     ? result.is_feasible
@@ -71,6 +74,11 @@ export function SimulationResult({
               : "✗ 希望納期に間に合いません"}
           </p>
         )}
+        {overrun && (
+          <p className="mt-1 text-sm font-medium text-red-700">
+            希望納期より {overrun.overDays}日超過（{overrun.first.processName}の終了から希望納期を過ぎます）
+          </p>
+        )}
       </div>
 
       {summaryContent}
@@ -93,11 +101,16 @@ export function SimulationResult({
 
             // 所要時間 0 の工程（マイルストーン: 検査・承認・出荷判定など）
             const isMilestone = startDate.getTime() === endDate.getTime()
+            const isOver = overrun?.overIndexes.includes(index) ?? false
+            const isFirstOver = overrun?.first.index === index
 
             return (
               <div
                 key={index}
-                className="flex items-start gap-3 p-3 rounded-md bg-muted/50"
+                className={`flex items-start gap-3 p-3 rounded-md ${
+                  isOver ? "bg-red-50 ring-1 ring-red-200" : "bg-muted/50"
+                }`}
+                data-over={isOver ? "true" : undefined}
               >
                 <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-primary-foreground text-sm font-semibold">
                   {index + 1}
@@ -105,6 +118,17 @@ export function SimulationResult({
                 <div className="flex-1">
                   <p className="font-medium">
                     {schedule.process_name}
+                    {isFirstOver ? (
+                      <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-xs font-medium text-white">
+                        ここから希望納期を超過
+                      </span>
+                    ) : (
+                      isOver && (
+                        <span className="ml-2 rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-800">
+                          超過
+                        </span>
+                      )
+                    )}
                     {isMilestone && (
                       <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs font-normal text-muted-foreground">
                         マイルストーン

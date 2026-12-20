@@ -3,7 +3,7 @@
 import { useState } from "react"
 import { format } from "date-fns"
 import { ja } from "date-fns/locale"
-import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react"
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, XCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -14,7 +14,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { formatDeadlineDate } from "@/lib/order-utils"
-import type { BulkSimulateResult } from "@/types/order"
+import { simulationOverrun, type SimulationOverrun } from "@/lib/simulation-overrun-utils"
+import type { BulkSimulateResult, OrderSimulateResponse } from "@/types/order"
 
 const PAGE_SIZE = 5
 
@@ -31,6 +32,42 @@ function formatDate(iso: string) {
 
 // results が null の間は内容コンポーネントをアンマウントするので、
 // 結果がセットされるたびにページ番号・「NGのみ表示」が初期状態で始まる（Issue #551）
+/** 工程ごとの開始 → 終了。希望納期を過ぎる工程は赤くし、最初の工程に印を付ける */
+function ProcessList({
+  result,
+  overrun,
+}: {
+  result: OrderSimulateResponse
+  overrun: SimulationOverrun | null
+}) {
+  return (
+    <ol className="mt-1 max-h-60 space-y-1 overflow-y-auto" aria-label="工程スケジュール">
+      {result.process_schedules.map((schedule, index) => {
+        const isOver = overrun?.overIndexes.includes(index) ?? false
+        const isFirst = overrun?.first.index === index
+        return (
+          <li
+            key={index}
+            data-over={isOver ? "true" : undefined}
+            className={`flex flex-wrap items-baseline gap-x-2 rounded px-2 py-1 text-xs ${
+              isOver ? "bg-red-50 text-red-900 ring-1 ring-red-200" : "bg-background/60"
+            }`}
+          >
+            <span className="font-medium">{schedule.process_name}</span>
+            {isFirst && (
+              <span className="rounded bg-red-600 px-1 text-white">ここから超過</span>
+            )}
+            <span className="ml-auto tabular-nums text-muted-foreground">
+              {format(new Date(schedule.start_time), "MM/dd HH:mm", { locale: ja })} →{" "}
+              {format(new Date(schedule.end_time), "MM/dd HH:mm", { locale: ja })}
+            </span>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
 export function BulkSimulateSummaryDialog({ results, onClose, onBulkRequestApproval }: BulkSimulateSummaryDialogProps) {
   if (!results) return null
   return (
@@ -51,6 +88,15 @@ interface BulkSimulateSummaryContentProps {
 function BulkSimulateSummaryContent({ results, onClose, onBulkRequestApproval }: BulkSimulateSummaryContentProps) {
   const [requestedPage, setCurrentPage] = useState(1)
   const [showNgOnly, setShowNgOnly] = useState(false)
+  // 工程を開いている注文。ページ送り・絞り込みをしても開いたまま（別画面へ移らず、位置を見失わない。Issue #801）
+  const [openIds, setOpenIds] = useState<ReadonlySet<number>>(new Set())
+  const toggleOpen = (id: number) =>
+    setOpenIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
 
   const okCount = results.filter((r) => r.result !== null && r.result.is_feasible).length
   const infeasibleCount = results.filter((r) => r.result !== null && !r.result.is_feasible).length
@@ -101,6 +147,8 @@ function BulkSimulateSummaryContent({ results, onClose, onBulkRequestApproval }:
           {pagedResults.map((r) => {
             const isFailed = r.result === null
             const isInfeasible = r.result !== null && !r.result.is_feasible
+            const overrun = isInfeasible ? simulationOverrun(r.result, r.desiredDeadline) : null
+            const isOpen = openIds.has(r.orderId)
             const rowClass = isFailed
               ? "bg-destructive/10"
               : isInfeasible
@@ -108,10 +156,8 @@ function BulkSimulateSummaryContent({ results, onClose, onBulkRequestApproval }:
               : ""
 
             return (
-              <div
-                key={r.orderId}
-                className={`flex items-start gap-3 rounded-md px-3 py-2 ${rowClass}`}
-              >
+              <div key={r.orderId} className={`rounded-md px-3 py-2 ${rowClass}`}>
+              <div className="flex items-start gap-3">
                 {isFailed ? (
                   <XCircle className="h-4 w-4 shrink-0 text-destructive mt-0.5" />
                 ) : isInfeasible ? (
@@ -125,6 +171,11 @@ function BulkSimulateSummaryContent({ results, onClose, onBulkRequestApproval }:
                     <p>シミュレーション失敗</p>
                   ) : isInfeasible ? (
                     <>
+                      {overrun && (
+                        <p className="font-medium text-red-700" data-testid="overrun-summary">
+                          超過 {overrun.overDays}日・{overrun.first.processName}の終了から
+                        </p>
+                      )}
                       <p>
                         <span className="text-xs text-muted-foreground/70">希望　</span>
                         {formatDeadlineDate(r.desiredDeadline) ?? "未設定"}
@@ -141,6 +192,23 @@ function BulkSimulateSummaryContent({ results, onClose, onBulkRequestApproval }:
                     </p>
                   )}
                 </div>
+              </div>
+              {isInfeasible && r.result && (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="mt-1 h-8 px-1 text-muted-foreground"
+                    aria-expanded={isOpen}
+                    aria-label={`${r.orderNo}の工程を${isOpen ? "閉じる" : "見る"}`}
+                    onClick={() => toggleOpen(r.orderId)}
+                  >
+                    {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                    工程を見る
+                  </Button>
+                  {isOpen && <ProcessList result={r.result} overrun={overrun} />}
+                </>
+              )}
               </div>
             )
           })}

@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import {
   Sheet,
@@ -45,7 +46,15 @@ export function SimulationSideSheet({
             desiredDeadline={order?.desired_deadline}
           />
         </div>
-        <SheetFooter className="px-6 py-4 border-t shrink-0 flex flex-row justify-end gap-2">
+        <SheetFooter className="px-6 py-4 border-t shrink-0 flex flex-row items-center justify-end gap-2">
+          {order && (
+            <Link
+              href={`/orders/${order.id}`}
+              className="mr-auto text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground"
+            >
+              受注の詳細を開く
+            </Link>
+          )}
           <Button variant="outline" onClick={onClose}>
             閉じる
           </Button>
