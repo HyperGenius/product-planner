@@ -55,6 +55,7 @@ import type { Customer } from "@/types/customer"
 /** 行に出せる操作。画面ごとに `visibleActions` で絞る（Issue #554） */
 export type OrderRowAction =
   | "simulate"
+  | "view_simulation"
   | "request_approval"
   | "approve"
   | "reject"
@@ -68,6 +69,7 @@ export type OrderRowAction =
 
 export const ALL_ORDER_ROW_ACTIONS: readonly OrderRowAction[] = [
   "simulate",
+  "view_simulation",
   "request_approval",
   "approve",
   "reject",
@@ -99,6 +101,8 @@ export interface OrderTableRowProps {
   isBulkOperationInProgress?: boolean
   hasBulkSimFailed?: boolean
   onSimulate: (order: Order) => void
+  /** シミュレーション済みの下書きの結果を、保存済みの内容から開く（Issue #801）。省略時は［結果を見る］を出さない */
+  onViewSimulation?: (order: Order) => void
   onRequestApproval: (order: Order) => void
   onApprove: (order: Order) => void
   onReject: (order: Order) => void
@@ -151,6 +155,7 @@ export function OrderTableRow({
   isBulkOperationInProgress = false,
   hasBulkSimFailed,
   onSimulate,
+  onViewSimulation,
   onRequestApproval,
   onApprove,
   onReject,
@@ -202,6 +207,12 @@ export function OrderTableRow({
     shows("ship_without_routing") && canShipWithoutRouting(order, role)
   const canResimulate =
     shows("simulate") && !isRepair && order.status === "draft" && order.is_scheduled
+  const canViewSimulation =
+    shows("view_simulation") &&
+    !!onViewSimulation &&
+    !isRepair &&
+    order.status === "draft" &&
+    order.is_scheduled
   const canEditOrder = shows("edit") && order.status === "draft"
   const canConvert = shows("convert_to_repair") && canConvertToRepair(order)
   const canDelete = shows("delete")
@@ -538,6 +549,11 @@ export function OrderTableRow({
                     )}
                   </Button>
                 )
+              )}
+              {canViewSimulation && (
+                <Button size="sm" variant="outline" onClick={() => onViewSimulation?.(order)}>
+                  結果を見る
+                </Button>
               )}
               {canRequestApproval && (
                 <Button

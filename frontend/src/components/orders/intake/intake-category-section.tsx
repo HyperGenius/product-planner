@@ -54,6 +54,7 @@ const INTAKE_CATEGORY_CONFIG: Record<IntakeCategory, IntakeCategoryConfig> = {
     visibleActions: [
       "request_approval",
       "simulate",
+      "view_simulation",
       "convert_to_repair",
       "ship_without_routing",
       "delete",
@@ -90,7 +91,14 @@ const INTAKE_CATEGORY_CONFIG: Record<IntakeCategory, IntakeCategoryConfig> = {
     leadingActions: editButton,
   },
   ready_to_request: {
-    visibleActions: ["request_approval", "simulate", "edit", "convert_to_repair", "delete"],
+    visibleActions: [
+      "request_approval",
+      "simulate",
+      "view_simulation",
+      "edit",
+      "convert_to_repair",
+      "delete",
+    ],
     selectable: true,
   },
   waiting_routing: {

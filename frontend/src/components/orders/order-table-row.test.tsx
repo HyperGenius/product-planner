@@ -81,6 +81,24 @@ function renderRow(
 }
 
 describe("OrderTableRow", () => {
+  describe("シミュレーション結果を見る（Issue #801）", () => {
+    it("シミュレーション済みの下書きには［結果を見る］を出し、クリックで onViewSimulation を呼ぶ", async () => {
+      const onViewSimulation = vi.fn()
+      const order = makeOrder({ is_scheduled: true, source_type: "manual" })
+      renderRow(order, { onViewSimulation, visibleActions: ["view_simulation"] } as never)
+      await userEvent.click(screen.getByRole("button", { name: "結果を見る" }))
+      expect(onViewSimulation).toHaveBeenCalledWith(order)
+    })
+
+    it("未シミュレーションの下書き・visibleActions に無い画面には出さない", () => {
+      renderRow(makeOrder({ is_scheduled: false }), {
+        onViewSimulation: vi.fn(),
+        visibleActions: ["view_simulation"],
+      } as never)
+      expect(screen.queryByRole("button", { name: "結果を見る" })).not.toBeInTheDocument()
+    })
+  })
+
   describe("工程未入力の下書きの送品済み化（Issue #547）", () => {
     const LABEL = "送品済みにする（工程未入力の例外処理）"
 

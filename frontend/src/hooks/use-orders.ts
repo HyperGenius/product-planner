@@ -498,6 +498,17 @@ export function useOrderSimulation(orderId: number, options?: { enabled?: boolea
   })
 }
 
+/** 保存済みのシミュレーション結果を取り出す（行の［結果を見る］用。キャッシュがあればそれを使う。Issue #801） */
+export function useFetchOrderSimulation() {
+  const queryClient = useQueryClient()
+  return (orderId: number) =>
+    queryClient.fetchQuery({
+      queryKey: orderSimulationQueryKey(orderId),
+      queryFn: () => apiClient<OrderSimulateResponse | null>(`/orders/${orderId}/simulation`),
+      staleTime: 30_000,
+    })
+}
+
 function orderSimulationQueryKey(orderId: number) {
   return ["orders", orderId, "simulation"]
 }
