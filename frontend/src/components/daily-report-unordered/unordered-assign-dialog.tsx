@@ -16,7 +16,6 @@ import {
   isDifferentCustomer,
   orderRemaining,
   planAssignment,
-  shortageMessage,
   type AssignmentPlan,
   type AssignmentSourceInfo,
 } from "@/lib/unordered-assignment-utils"
@@ -53,10 +52,8 @@ export function UnorderedAssignDialog({
   const order = orders.find((o) => o.id === orderId) ?? orders[0]
   const plan = order ? planAssignment(source.processes, order) : null
   const hasShortage = (plan?.shortages.length ?? 0) > 0
-  const reservedShortageLines = Math.max(
-    0,
-    ...orders.map((o) => planAssignment(source.processes, o).shortages.length),
-  )
+  // 受注を選び直しても表の高さが変わらないよう、受注のうち一番多い工程の数に合わせる
+  const reservedProcessRows = Math.max(0, ...orders.map((o) => o.processes.length))
   const cancelRef = React.useRef<HTMLButtonElement>(null)
   const single = orders.length === 1
 
@@ -93,32 +90,10 @@ export function UnorderedAssignDialog({
         {order && plan && (
           <>
             <SourceTargetComparison source={source} order={order} />
-            <QuantityChanges plan={plan} />
+            <QuantityChanges plan={plan} reservedRows={reservedProcessRows} />
           </>
         )}
       </div>
-
-      {/*
-        確定の直前に必ず目に入るよう、本文のスクロールの外（ボタンの上）に置く。
-        受注を選び直して警告が出たり消えたりしてもダイアログが動かないよう、受注のうち一番多い行数分の高さを空けておく
-      */}
-      {reservedShortageLines > 0 && (
-        <div style={{ minHeight: `calc(${reservedShortageLines * 1.5 - 0.25}rem + 1rem + 2px)` }}>
-          {plan && hasShortage && (
-            <ul
-              className="space-y-1 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900"
-              aria-label="足りない工程"
-            >
-              {plan.shortages.map((s) => (
-                <li key={s.processName} className="flex gap-1.5">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                  {shortageMessage(s)}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
 
       <DialogFooter>
         <Button ref={cancelRef} variant="outline" onClick={onCancel} disabled={isPending}>
@@ -288,12 +263,18 @@ function SourceTargetComparison({
   )
 }
 
-/** 工程ごとの引き当ての前 → 後。受注を選び直しても高さが変わらないよう枠は固定（#633） */
-function QuantityChanges({ plan }: { plan: AssignmentPlan }) {
+/**
+ * 工程ごとの引き当ての前 → 後。受注を選び直しても高さが変わらないよう、枠の高さは受注のうち一番多い工程の数で決める（#633）。
+ * 足りない工程は受注の進捗の「後」を橙にするだけで、警告の欄は置かない（#797）
+ */
+function QuantityChanges({ plan, reservedRows }: { plan: AssignmentPlan; reservedRows: number }) {
   return (
     <section className="space-y-1.5">
       <h3 className="text-sm font-medium">工程ごとの数</h3>
-      <div className="h-36 overflow-y-auto rounded-md border">
+      <div
+        className="overflow-y-auto rounded-md border"
+        style={{ height: `min(${(1.9 + reservedRows * 2.1).toFixed(1)}rem, 22rem)` }}
+      >
         <table className="w-full text-sm" aria-label="引き当ての前後">
           <thead className="sticky top-0 z-10 bg-background">
             <tr className="border-b text-left text-xs text-muted-foreground">

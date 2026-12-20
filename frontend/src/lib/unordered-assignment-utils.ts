@@ -79,11 +79,6 @@ export function planAssignment(
   }
 }
 
-/** 足りない工程の警告（「仕上げクグシがあと 100個 足りません」） */
-export function shortageMessage(shortage: AssignmentShortage): string {
-  return `${shortage.processName}があと ${shortage.shortBy.toLocaleString()}個 足りません`
-}
-
 /** 受注の残り（工程のうち一番多い残り。受注の選択肢に並べる） */
 export function orderRemaining(order: Pick<UnorderedCandidateOrder, "processes">): number {
   return Math.max(0, ...order.processes.map((p) => p.remaining))
