@@ -24,4 +24,5 @@ paths:
     背景が黒いのは「承認する」だけ。「承認する」は確認なしの承認にせず、既存の `ApproveConfirmDialog` を開く
   - 送品の件数は `useShippingRows()` の①（サイドバーのバッジと同じ）。進捗（`useOrderProgressList`）は送品の消し込みと同じ対象・同じ指定で取りクエリキーを共有する
   - 注文の希望納期を変える操作は `PATCH /orders/{id}` を使わない（シミュ結果と `is_scheduled` を無効化するため、確定済みの注文では壊れる）
-
+  - ヘルプは見出しの横の「?」（共通部品 `PageHelp`。`DashboardHeader` の `help`）に置く。「見方」のような文字ボタンにしない。
+    見た目の確認は `frontend/e2e/president-dashboard.spec.ts`（backend 不要・API を固定応答にしてスクリーンショットを撮る。撮り方は `frontend/e2e/CLAUDE.md`）
