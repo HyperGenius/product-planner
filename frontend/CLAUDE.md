@@ -70,6 +70,9 @@ Next.js + TanStack Query + shadcn/ui のフロントエンド全体に効く規�
   見た目は `e2e/product-routings-dialog-layout.spec.ts` のように3つの幅で列幅・見出しの高さを測って確かめる。
   このダイアログは行ごとの編集・削除のアイコンを置かず、行を押すと下のフォームが編集に切り替わり、削除もフォームに置く（列を減らすため）。
   段取り・1個あたりの時間は表だけ `formatRoutingSeconds()` で分・時間に直し、入力・保存は秒のまま
+- **ページの説明（定義・判定条件・状態の移り変わり）は見出しの横の「?」に置く**: 共通部品 `PageHelp` / `PageHelpSection`（`components/page-help.tsx`）を
+  見出しの横に置く（`DashboardHeader` の `help`、`ListPageLayout` の `help`）。「見方」「ヘルプ」のような文字ボタンや、画面ごとに作ったヘルプのダイアログは作らない
+  （送品の消し込みの `ShippingHelp`、社長ダッシュボードの `PresidentHelp` が前例。Issue #803）。文言の方針は [docs/ui-writing-guidelines.md](../docs/ui-writing-guidelines.md) の7章
 - **確認ダイアログで非同期処理の完了を待つとき**: `AlertDialogAction` はクリックした時点で閉じるので、ミューテーションの完了を待って
   閉じたい（失敗時は開いたまま残したい）場合は `AlertDialogFooter` に普通の `Button` を置き、成功時に `open` を false にする（Issue #503）
 - **マスタを選ぶ検索付きコンボボックス（`Popover` + `Command`）**: 件数が増えうるマスタの選択は `Select` を使わずこちらにする

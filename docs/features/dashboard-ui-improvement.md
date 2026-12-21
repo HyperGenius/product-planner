@@ -416,3 +416,50 @@ Issue #456 でヘッダー行クリックと導線が重複するため削除済
 3. 「生産中の注文」が `confirmed` + `in_progress` の合計になっていること
 4. `cd frontend && npm run test` で `use-dashboard-metrics.test.ts` がパスすること
 5. `npx tsc --noEmit` / `npm run lint` がエラーなく通ること
+
+---
+
+## 7. 社長ダッシュボードの再構成（Issue #803）
+
+§4 承認待ちキューカード・§5 納期リスク注文カード・§6 president 向け KPI カードは、このセクションの構成に置き換えた
+（`ApprovalQueueCard` / `DeadlineRiskCard` と KPI の president 版は削除）。社長が「今日、判断すべきもの」を上から順に見られるようにする。
+
+### 構成（`components/dashboard/PresidentDashboard.tsx`、部品は `components/dashboard/president/`）
+
+1. **上段の3タイル**（`SummaryTiles`）: 承認依頼（「5件 (納期に間に合わない 3件)」。0 件なら併記しない）／納期に間に合わない注文（未対応のみ）／送品の未消し込み。
+   補足文は置かず、定義は見出しの横の「?」（`PageHelp`。`HelpDialog.tsx` の `PresidentHelp`）に書く。承認依頼・送品のタイルは該当画面へのリンク
+2. **納期に間に合わない注文**（`RiskList`）: 区分のタブ（すべて／承認待ち／承認済み／進捗遅れ）。1行に顧客・製品・納期・超過日数・補足を出し、
+   右に**固定幅2列**のボタンを置く。同じ意味のボタンは同じ列（行ごとにずれない）で、背景が黒いのは「承認する」だけ
+
+   | 区分 | 左の列 | 右の列 |
+   |---|---|---|
+   | 承認待ち | 顧客と調整中 | 承認する（既存の承認確認ダイアログ→`POST /orders/{id}/confirm`） |
+   | 承認済み | 顧客と調整中 | （なし） |
+   | 進捗遅れ | 確認済み | （なし） |
+
+   「顧客と調整中」「確認済み」を押すと `orders.deadline_risk_response` に保存され、その行は「対応中・対応済み」へ移って件数から外れる。「戻す」で未対応に戻る
+3. **送品の消し込み**（`ShippingCard`）: ①送品済みにするの注文を納期の早い順に5件。超える分は「その他 N件」（タイルの件数と一致）
+
+クイックアクション・最新の注文は社長の関心事ではないので、このダッシュボードには置かない（`DefaultDashboard` には残る）。
+
+### 判定（`lib/president-dashboard-utils.ts`）
+
+「納期までに完了見込みがない工程がある」を、いまあるデータで次のように置き換えた。**工場のフィードバックで見直す前提**。
+
+- 承認待ち: シミュ納期 > 希望納期（`getSimulatedDeadlineDiffDays`）
+- 承認済み（`confirmed` / `in_progress`）: 確定納期 > 希望納期
+- 進捗遅れ: 上に当たらない生産中の注文で、計画の終了日時を過ぎても完了していない工程がある（日報の進捗 `isProgressDelayed`。複数あれば最も古く遅れている工程）
+
+旧 `DeadlineRiskCard` にあった「希望納期が目前（残日数 ≤ 0）」の条件は、「間に合わない見込み」ではないので外した。
+
+### 対応状況（`orders.deadline_risk_response`）
+
+- 値は `customer_negotiating`（顧客と調整中）／`acknowledged`（確認済み）／NULL（未対応）。`orders.status` とは別の軸なので別カラム（`deadline_risk_responded_at` も持つ）。
+  マイグレーション `20261221000000_add_orders_deadline_risk_response.sql`
+- 書き込みは `PUT /orders/{id}/deadline-risk-response`（`{"response": ... | null}`）、**president 限定**。ステータス遷移・承認ログは伴わない
+- 「確認済み」は暫定。担当者を選んで進捗を確認する流れが決まったら置き換える
+
+### 送り出した範囲と別 Issue
+
+- 「納期を変更する」は含めない（別 Issue #804）。`PATCH /orders/{id}` で希望納期を変えると `simulated_deadline` と `is_scheduled` が無効化されるため、
+  確定済みの注文に使うには専用の API と変更履歴が要る

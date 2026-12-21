@@ -53,6 +53,11 @@
 - `toHaveScreenshot()` のピクセル比較は使わない（OS・フォントで差が出る・CI で回らない）。`page.screenshot()` で
   `test-results/`（gitignore 済み）に保存して PR に添付し、回帰は DOM（バーの `data-task-id` と `style.gridColumn` 等）で検証する。
   修正前を撮るときは修正対象のソースだけ `git stash push -- <paths>` して同じ spec を流す（dev サーバーが差し替わる）
+- **ロール別の画面を撮るとき（前例: `president-dashboard.spec.ts`、Issue #803 / `shipping-pages.spec.ts`）**: ログインは実際の Supabase（`supabase start` と
+  `npm run dev` だけ起動すればよい）で行い、backend は起動せず `page.route(/^http:\/\/localhost:8000\//)` で全 API を固定応答にする（知らないパスは `[]`）。
+  ロールは `GET /tenant/members/me` の `role` を返して切り替える。書き込み（PUT 等）も `{}` を返せばよく、確認ダイアログ・ヘルプ・タブレット幅
+  （1180×820）の状態は同じ spec の中で `page.screenshot({ fullPage: true })` を続けて撮る。判定が日付で変わる画面（納期超過・遅れ）は
+  `page.clock.setFixedTime()` で今日を固定し、注文・進捗のダミーデータも固定日付で組む。撮影が終わったら自分で起動した `next dev` を止める
 
 ## 現状の制約
 

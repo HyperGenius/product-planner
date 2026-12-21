@@ -8,6 +8,7 @@ import { SHIPMENTS_QUERY_KEY } from "@/hooks/use-shipments"
 import { ApiError, apiClient } from "@/lib/api-client"
 import { createClient } from "@/utils/supabase/client"
 import type {
+  DeadlineRiskResponse,
   EmailIntakeResult,
   ManualEmailIntakeRequest,
   ManualEmailIntakeResponse,
@@ -184,6 +185,25 @@ export function useUpdateOrder() {
       }),
     onSuccess: () => {
       invalidateOrdersAndShipments(queryClient)
+    },
+  })
+}
+
+/**
+ * 納期リスクへの対応状況（顧客と調整中・確認済み）を書くフック（Issue #803、president 限定）。
+ * `response` が null なら印を外して未対応に戻す。ステータスは変えない
+ */
+export function useSetDeadlineRiskResponse() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ id, response }: { id: number; response: DeadlineRiskResponse | null }) =>
+      apiClient<Order>(`/orders/${id}/deadline-risk-response`, {
+        method: "PUT",
+        body: JSON.stringify({ response }),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ORDERS_QUERY_KEY })
     },
   })
 }

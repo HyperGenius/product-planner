@@ -7,11 +7,14 @@ import { ja } from "date-fns/locale"
 /**
  * ダッシュボード共通のページヘッダー（タイトル＋当日日付）。
  */
-export function DashboardHeader() {
+export function DashboardHeader({ help }: { help?: React.ReactNode }) {
   return (
     <div className="mb-8 flex items-start justify-between">
       <div>
-        <h1 className="text-3xl font-bold tracking-tight">ダッシュボード</h1>
+        <div className="flex items-center gap-2">
+          <h1 className="text-3xl font-bold tracking-tight">ダッシュボード</h1>
+          {help}
+        </div>
         <p className="text-muted-foreground mt-1">今日の生産状況をご確認ください</p>
       </div>
       <div className="text-right text-sm text-muted-foreground pt-1">
