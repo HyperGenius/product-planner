@@ -19,6 +19,7 @@ from .approval_workflow import router as approval_workflow_router
 from .attachments import router as attachments_router
 from .crud import router as crud_router
 from .customer_link import router as customer_link_router
+from .deadline_risk_response import router as deadline_risk_response_router
 from .delivery_requests import router as delivery_requests_router
 from .email_intake import router as email_intake_router
 from .progress import router as progress_router
@@ -38,6 +39,7 @@ orders_router.include_router(email_intake_router, prefix="/orders")
 orders_router.include_router(delivery_requests_router, prefix="/orders")
 orders_router.include_router(crud_router, prefix="/orders")
 orders_router.include_router(customer_link_router, prefix="/orders")
+orders_router.include_router(deadline_risk_response_router, prefix="/orders")
 orders_router.include_router(attachments_router, prefix="/orders")
 orders_router.include_router(progress_router, prefix="/orders")
 orders_router.include_router(simulation_router, prefix="/orders")

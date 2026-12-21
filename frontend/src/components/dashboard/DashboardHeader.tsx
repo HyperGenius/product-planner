@@ -7,7 +7,7 @@ import { ja } from "date-fns/locale"
 /**
  * ダッシュボード共通のページヘッダー（タイトル＋当日日付）。
  */
-export function DashboardHeader() {
+export function DashboardHeader({ actions }: { actions?: React.ReactNode }) {
   return (
     <div className="mb-8 flex items-start justify-between">
       <div>
@@ -19,6 +19,7 @@ export function DashboardHeader() {
           <CalendarDays className="h-4 w-4" />
           <span>{format(new Date(), "yyyy年M月d日（E）", { locale: ja })}</span>
         </div>
+        {actions && <div className="mt-2 flex justify-end">{actions}</div>}
       </div>
     </div>
   )

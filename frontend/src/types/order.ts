@@ -1,3 +1,6 @@
+/** 納期リスクへの対応状況（Issue #803） */
+export type DeadlineRiskResponse = 'customer_negotiating' | 'acknowledged'
+
 /** 受注種別（Issue #493）。`repair` は修理・メンテナンス・洗浄など製品を持たない作業依頼 */
 export type OrderType = 'production' | 'repair'
 
@@ -54,6 +57,13 @@ export interface Order {
   /** 承認確定（confirm 操作）を行った日時 (ISO 8601 / timestamptz)。承認前・既存データでは未設定 */
   confirmed_at?: string | null
   rejection_reason?: string | null
+  /**
+   * 社長ダッシュボードの「納期に間に合わない注文」への対応状況（Issue #803）。`orders.status` とは別の軸。
+   * `customer_negotiating` = 顧客と調整中、`acknowledged` = 確認済み。null / 未設定 = 未対応
+   */
+  deadline_risk_response?: DeadlineRiskResponse | null
+  /** 対応状況を最後に変えた日時 (ISO 8601 / timestamptz) */
+  deadline_risk_responded_at?: string | null
   customer_certainty: 'confirmed' | 'forecast' | 'forecast_tentative' | null
   is_scheduled: boolean
   has_no_routings?: boolean
