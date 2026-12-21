@@ -44,9 +44,10 @@ export function DashboardRouter() {
   if (currentMember?.role === "president") {
     return (
       <PresidentDashboard
-        {...dashboardProps}
         orders={orders}
+        products={products}
         customers={customers}
+        ordersLoading={ordersLoading}
       />
     )
   }

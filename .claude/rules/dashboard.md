@@ -14,7 +14,7 @@ paths:
   各ダッシュボード・配下のパーツ（`KpiCards` 等）は表示専用。集計は `hooks/use-dashboard-metrics.ts`。
   Epic #399（Issue #401 が基盤、KPI 差し替え #ISSUE_D／承認待ちキュー #ISSUE_B／リスクカード #ISSUE_C）。
   詳細は [docs/features/dashboard-ui-improvement.md](../../docs/features/dashboard-ui-improvement.md)
-- **社長ダッシュボード（Issue #803）**: `PresidentDashboard` は上段3タイル・「納期に間に合わない注文」・送品の消し込みの構成で、
+- **社長ダッシュボード（Issue #803）**: `PresidentDashboard` は上段3タイル・「納期に間に合わない注文」・送品の消し込みの構成（クイックアクション・最新の注文は置かない）で、
   判定・件数・並びは `lib/president-dashboard-utils.ts` の純粋関数に集約し、画面（`components/dashboard/president/`）は表示専用にする
   （件数と行を別々に数えない）。旧 `ApprovalQueueCard` / `DeadlineRiskCard` と KPI の president 版は削除済みなので作り直さない。
   - 「間に合わない」の判定は暫定（承認待ち＝シミュ納期超過、承認済み＝確定納期超過、進捗遅れ＝日報で計画の終了を過ぎて未完了の工程）で、

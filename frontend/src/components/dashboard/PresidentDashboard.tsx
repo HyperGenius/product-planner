@@ -3,7 +3,6 @@
 import { useMemo } from "react"
 import { useOrderProgressList } from "@/hooks/use-daily-report-progress"
 import { useShippingRows } from "@/hooks/use-orders-shipping"
-import type { DashboardMetrics } from "@/hooks/use-dashboard-metrics"
 import {
   buildPresidentRiskRows,
   countApprovalRequests,
@@ -14,21 +13,17 @@ import type { Customer } from "@/types/customer"
 import type { Order } from "@/types/order"
 import type { Product } from "@/types/product"
 import { DashboardHeader } from "./DashboardHeader"
-import { QuickActions } from "./QuickActions"
-import { RecentOrders } from "./RecentOrders"
-import { PresidentHelpDialog } from "./president/HelpDialog"
+import { PresidentHelp } from "./president/HelpDialog"
 import { PresidentRiskList } from "./president/RiskList"
 import { PresidentShippingCard } from "./president/ShippingCard"
 import { PresidentSummaryTiles } from "./president/SummaryTiles"
 
 interface PresidentDashboardProps {
-  metrics: DashboardMetrics
   /** DashboardRouter が1回だけ取得した注文一覧 */
   orders: Order[] | undefined
   products: Product[] | undefined
   customers: Customer[] | undefined
   ordersLoading: boolean
-  productsLoading: boolean
 }
 
 /**
@@ -41,12 +36,10 @@ interface PresidentDashboardProps {
  * 日報の進捗と弥生の送品はこのロールでしか使わないのでここで取る（同じクエリキーなので他の画面と共有される）。
  */
 export function PresidentDashboard({
-  metrics,
   orders,
   products,
   customers,
   ordersLoading,
-  productsLoading,
 }: PresidentDashboardProps) {
   // 送品の消し込みと同じ対象（生産中）・同じ指定で取り、クエリキーを共有する
   const targetOrderIds = useMemo(
@@ -68,7 +61,7 @@ export function PresidentDashboard({
 
   return (
     <div className="container mx-auto py-6 px-4 max-w-6xl">
-      <DashboardHeader actions={<PresidentHelpDialog />} />
+      <DashboardHeader help={<PresidentHelp />} />
       <PresidentSummaryTiles
         loading={loading}
         approvalTotal={approval.total}
@@ -88,13 +81,6 @@ export function PresidentDashboard({
           />
         </div>
       </div>
-      <QuickActions />
-      <RecentOrders
-        recentOrders={metrics.recentOrders}
-        products={products}
-        ordersLoading={ordersLoading}
-        productsLoading={productsLoading}
-      />
     </div>
   )
 }
