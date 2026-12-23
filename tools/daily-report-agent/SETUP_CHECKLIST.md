@@ -277,3 +277,60 @@ Issue #478 の完了条件のうち、Windows の実機でしか確認できな�
 - [ ] アプリの「弥生の取り込み」画面に CSV が `共有フォルダ` として出て、最終取り込み日時が更新されている
 - [ ] 同じファイルをもう一度出力しても行が増えない（`duplicate`）
 - [ ] heartbeat の `payload.targets` に `shipment_files` の集計がある
+
+---
+
+## 付録: 別の部門の PC を追加する（検査部門）
+
+製造部門とは別の PC に、同じエージェントをもう1台設置する。スクリプトは変更しない。
+上の手順 0〜4 に沿って進め、次の点だけ読み替える。
+
+### 出発前
+
+- [ ] この PC 用のトークンを別に発行した（`--name "検査部門 PC"`。製造部門のトークンは使い回さない）
+
+  ```bash
+  cd backend
+  # --env-file を省くと scripts/.env（ローカル向け）を読み、本番に発行できない。issue より前に書く
+  python scripts/issue_agent_token.py --env-file scripts/.env.cloud issue --tenant-id <tenant_uuid> --name "検査部門 PC"
+  ```
+
+- [ ] `config.json` は `targets` を `daily_reports` だけにする（`shipment_files` は書かない）。`api_base_url` は製造部門の PC と同じ
+
+### 現地で最初に確認すること
+
+- [ ] 検査部門の日報の保存先。**日報だけが入ったフォルダ**を指定する（指定したフォルダの下の Excel はすべて送られる）
+- [ ] シート名に `YYMM製造`（例: `2612製造`）が**無い**こと。サーバーはこの名前のシートを製造の日報として読み、
+  同じ名前の月の製造の明細を**置き換える**。1つでもあればタスクを登録せずに持ち帰る
+
+  ```powershell
+  $folder = '<検査部門の日報フォルダ>'
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  Get-ChildItem -LiteralPath $folder -Recurse -File |
+    Where-Object { @('.xlsx', '.xlsm') -contains $_.Extension -and -not $_.Name.StartsWith('~$') } |
+    ForEach-Object {
+      $file = $_
+      try {
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($file.FullName)
+        try {
+          $reader = New-Object System.IO.StreamReader($zip.GetEntry('xl/workbook.xml').Open())
+          $xml = [xml]$reader.ReadToEnd()
+          $reader.Dispose()
+          '{0} : {1}' -f $file.Name, (@($xml.workbook.sheets.sheet | ForEach-Object { $_.name }) -join ', ')
+        } finally { $zip.Dispose() }
+      } catch { '{0} : 読めません（Excel で開いていれば閉じて再実行）' -f $file.Name }
+    }
+  ```
+
+### この時点の扱い
+
+- 検査部門の日報は**生ファイルを集めるだけ**。`YYMM製造` 以外のシートは解析されず、アプリの画面には出ない
+  （`parse_status` は `parsed`、明細は0件）。解析を足すときは該当ファイルを `pending` に戻す
+- サーバー側の確認は手順2のうち `agent_tokens`・`agent_heartbeats`・`daily_report_files` を見る。
+  2台分が同じテーブルに入るので、トークン名か `hostname` で区別する
+
+### 持ち帰ること（次回の訪問で直す材料）
+
+- [ ] 日報のファイル（書式の確認用。持ち出しの了承を得る。リポジトリ・Issue には載せない）
+- [ ] 保存のしかた（1ファイルに追記か、日・月ごとに別ファイルか）
+- [ ] PC の電源とログオンの時間帯（平日 9:00〜17:00 の実行で足りるか）
