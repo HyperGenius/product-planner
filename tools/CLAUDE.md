@@ -10,6 +10,9 @@
   バックエンドへは `host.docker.internal` で接続する（`mcr.microsoft.com/powershell` は arm64 が無く Apple Silicon ではクラッシュする）。
   トークンを含む `config.json`・状態・ログはコミットしない。詳細は
   [tools/daily-report-agent/README.md](../tools/daily-report-agent/README.md)
+  - `New-Object` のコンストラクタの例外は `catch [System.IO.IOException]` に当たっても `$_.Exception` は
+    `MethodInvocationException` なので、`HResult` は `GetBaseException()` で読む。日報は一日中開いたまま記入されるので、
+    開かれていても保存済みの内容を読む（`$TargetKinds` の `ReadWhileOpen`）
   - タスクスケジューラ登録（`Install-DailyReportAgentTask.ps1`、Issue #478）: 「管理者として実行」で別の管理者アカウントに
     昇格すると `$env:USERNAME` は管理者になるので、実行アカウントの既定は `Win32_ComputerSystem.UserName`（コンソールの
     ログオンユーザー）から取る。UNC を読むため `SYSTEM`・S4U は使わない。パスワードは `Get-Credential` 以外で受け取らない。

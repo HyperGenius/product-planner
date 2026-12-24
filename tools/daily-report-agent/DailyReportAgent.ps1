@@ -9,7 +9,8 @@
     - PowerShell 5.1 で動く（追加モジュールに依存しない）
     - サーバが stored / duplicate を返したファイルだけを送信済みとして状態ファイルに記録する。
       それ以外（4xx/5xx・通信エラー）は記録せず、次回の実行で再送する
-    - 記入中のファイル（他のプロセスが書き込み用に開いているファイル・~$ で始まる一時ファイル）はスキップする
+    - 日報は Excel で開かれたままでも、最後に保存された内容を読んで送る。送品ファイルは開かれている間はスキップする
+    - ~$ で始まる一時ファイルは対象外
     - トークンはスクリプトに書かず、設定ファイル（config.json）または環境変数 DAILY_REPORT_AGENT_TOKEN で渡す
 
     設置手順・設定項目は同じフォルダの README.md を参照。
@@ -35,13 +36,15 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
-$AgentVersion = '0.2.0'
+$AgentVersion = '0.3.0'
 
 # 送信先の種類（Issue #662）。設定で任意のエンドポイントを指定させず、既知の種類だけを許す。
 # 既定の拡張子は種類ごとの想定（日報も弥生販売の売上伝票も Excel。売上伝票は CSV/テキストも可）。
+# ReadWhileOpen: 日報は一日中開いたまま記入されるので、開かれていても保存済みの内容を読む。
+# 送品ファイルは書き出し途中の内容で明細が置き換わらないように、開かれている間は読まない。
 $TargetKinds = @{
-    'daily_reports' = [pscustomobject]@{ Endpoint = '/api/agent/daily-reports'; Extensions = @('.xlsx', '.xlsm', '.xls') }
-    'shipment_files' = [pscustomobject]@{ Endpoint = '/api/agent/shipment-files'; Extensions = @('.xlsx', '.csv', '.txt') }
+    'daily_reports' = [pscustomobject]@{ Endpoint = '/api/agent/daily-reports'; Extensions = @('.xlsx', '.xlsm', '.xls'); ReadWhileOpen = $true }
+    'shipment_files' = [pscustomobject]@{ Endpoint = '/api/agent/shipment-files'; Extensions = @('.xlsx', '.csv', '.txt'); ReadWhileOpen = $false }
 }
 
 # 終了コード（タスクスケジューラの「前回の実行結果」で確認できる）
@@ -119,6 +122,7 @@ function Read-AgentTargets {
                 Extensions = [string[]]$kind.Extensions
                 Folders    = [string[]]$folders
                 Recurse    = $Recurse
+                ReadWhileOpen = $kind.ReadWhileOpen
             }
     }
     foreach ($t in @($rawTargets)) {
@@ -136,6 +140,7 @@ function Read-AgentTargets {
             Extensions = [string[]]$extensions
             Folders    = [string[]]$folders
             Recurse    = [bool](Get-ConfigValue $t 'recurse' $Recurse)
+            ReadWhileOpen = $kind.ReadWhileOpen
         }
     }
     if ($result.Count -eq 0) { throw '設定 targets が空です' }
@@ -227,15 +232,35 @@ function Save-AgentState {
 # ファイル読み取り
 # ---------------------------------------------------------------------------
 
-function Read-FileIfNotLocked {
-    # 他のプロセスに書き込みを許さない共有モードで開く。Excel で記入中のファイルは
-    # Excel が書き込み用に開いているので IOException になる → 記入中としてスキップする。
-    # 読み取れた場合は同じバイト列からハッシュを計算して送るので、ヘッダの SHA-256 と
-    # ボディが食い違うことはない。
-    param([string]$Path)
+function Test-ZipReadable {
+    # xlsx / xlsm は ZIP。末尾の目次まで読めれば、書き込み途中の欠けた内容ではないとみなす。
+    param([byte[]]$Bytes)
+    $memory = New-Object System.IO.MemoryStream(, $Bytes)
+    try {
+        $zip = New-Object System.IO.Compression.ZipArchive($memory, [System.IO.Compression.ZipArchiveMode]::Read)
+        try { return $zip.Entries.Count -gt 0 } finally { $zip.Dispose() }
+    } catch {
+        return $false
+    } finally {
+        $memory.Dispose()
+    }
+}
+
+function Read-AgentFile {
+    # 読めたらバイト列を、今は送れない状態（次回に回す）なら $null を返す。
+    # 読み取った同じバイト列からハッシュを計算して送るので、ヘッダの SHA-256 とボディは食い違わない。
+    #   ReadWhileOpen = $false: 他のプロセスに書き込みを許さない共有モードで開く（開かれていれば読まない）
+    #   ReadWhileOpen = $true : Excel が開いたままでも読む。Excel の保存（ファイルの置き換え）を
+    #                           妨げないように Delete も許し、読み取り中に保存が重なった内容は捨てる
+    param([string]$Path, [bool]$ReadWhileOpen)
+    $share = [System.IO.FileShare]::Read
+    if ($ReadWhileOpen) {
+        $share = [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete
+    }
     $stream = $null
     try {
-        $stream = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        $before = Get-Item -LiteralPath $Path -Force
+        $stream = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, $share)
         $buffer = New-Object byte[] $stream.Length
         $offset = 0
         while ($offset -lt $buffer.Length) {
@@ -243,12 +268,23 @@ function Read-FileIfNotLocked {
             if ($read -le 0) { break }
             $offset += $read
         }
-        if ($offset -ne $buffer.Length) { throw 'ファイルの読み取り中にサイズが変わりました' }
+        if ($ReadWhileOpen) {
+            $after = Get-Item -LiteralPath $Path -Force
+            if ($offset -ne $buffer.Length -or $after.Length -ne $before.Length -or $after.LastWriteTimeUtc -ne $before.LastWriteTimeUtc) {
+                return $null
+            }
+            if (@('.xlsx', '.xlsm') -contains $before.Extension.ToLowerInvariant() -and -not (Test-ZipReadable -Bytes $buffer)) {
+                return $null
+            }
+        } elseif ($offset -ne $buffer.Length) {
+            throw 'ファイルの読み取り中にサイズが変わりました'
+        }
         return , $buffer
     } catch [System.IO.IOException] {
-        # 共有違反（ERROR_SHARING_VIOLATION=32）・ロック違反（ERROR_LOCK_VIOLATION=33）だけを記入中とみなす。
+        # 共有違反（ERROR_SHARING_VIOLATION=32）・ロック違反（ERROR_LOCK_VIOLATION=33）だけを「今は読めない」とする。
         # ファイル消失やネットワークエラー等は読み取り失敗として呼び出し側でエラーに数える。
-        $win32Error = $_.Exception.HResult -band 0xFFFF
+        # New-Object の例外は MethodInvocationException に包まれて届くので、元の IOException の HResult を見る。
+        $win32Error = $_.Exception.GetBaseException().HResult -band 0xFFFF
         if ($win32Error -eq 32 -or $win32Error -eq 33) { return $null }
         throw
     } finally {
@@ -390,6 +426,8 @@ function Invoke-Agent {
         Write-AgentLog -Level WARN -Message ('ログフォルダを準備できません（標準出力のみに出力します）: {0}' -f $_.Exception.Message)
     }
 
+    Add-Type -AssemblyName System.IO.Compression
+
     # TLS 1.2 を明示的に有効にする（.NET Framework の既定では無効な環境がある）
     [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
     # .NET Framework は POST で Expect: 100-continue を付けて応答を待つため、無効にして余計な待ち時間を避ける
@@ -432,7 +470,7 @@ function Invoke-AgentRun {
         duplicate = 0   # サーバが duplicate を返した
         error     = 0   # 送信失敗・読み取り失敗・フォルダ走査失敗・サイズ超過
         unchanged = 0   # 前回送信時から変わっていないので送らなかった
-        locked    = 0   # 記入中のためスキップした
+        locked    = 0   # 書き込み中などで読めず、次回に回した
         too_large = 0   # max_file_bytes を超えるため送らなかった（error にも数える）
         folder_error = 0
     }
@@ -472,7 +510,7 @@ function Invoke-AgentRun {
             }
 
             try {
-                $bytes = Read-FileIfNotLocked -Path $path
+                $bytes = Read-AgentFile -Path $path -ReadWhileOpen $target.ReadWhileOpen
             } catch {
                 $counts.error++
                 Write-AgentLog -Level ERROR -Message ('読み取りに失敗しました: {0}: {1}' -f $path, $_.Exception.Message)
@@ -480,7 +518,7 @@ function Invoke-AgentRun {
             }
             if ($null -eq $bytes) {
                 $counts.locked++
-                Write-AgentLog -Message ('記入中のためスキップします: {0}' -f $path)
+                Write-AgentLog -Message ('書き込み中のためスキップします（次回確認）: {0}' -f $path)
                 continue
             }
 
@@ -550,7 +588,7 @@ function Invoke-AgentRun {
     }
 
     $finishedAt = Get-Date
-    Write-AgentLog -Message ('走査={0} 送信={1} 重複={2} 変更なし={3} 記入中={4} エラー={5}' -f `
+    Write-AgentLog -Message ('走査={0} 送信={1} 重複={2} 変更なし={3} 書き込み中={4} エラー={5}' -f `
             $counts.scanned, $counts.sent, $counts.duplicate, $counts.unchanged, $counts.locked, $counts.error)
 
     if ($DryRun) {
