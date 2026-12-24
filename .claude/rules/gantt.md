@@ -45,7 +45,8 @@ paths:
     Backend `SCHEDULE_EDITOR_ROLES`（`services/schedule_shift_service.py`）を揃える）。表示の選択の保存は `useLocalStorageState()`（`useSyncExternalStore`。エフェクトで
     localStorage を読んで setState しない）で、保存値は外部入力として `parse` で検証する
   - 工程の前倒し・後ろ倒し（Issue #582）: 計算は純粋関数 `schedule_shift_service.plan_process_shift()`（元の開始から稼働日を数えた日の同じ時刻を起点に、
-    稼働時間ベースの所要時間で詰め直す。前工程の終了より前には置かない）、保存は RPC `shift_order_process_schedules`（計算に使った注文の全セグメントと
+    稼働時間ベースの所要時間で詰め直す。前工程の終了より前には置かない。
+    ただし日報で完了した前工程は予定の行が先の日付に残るので下限・完成見込みに数えず、前倒しは今日（JST）で止める、#815）、保存は RPC `shift_order_process_schedules`（計算に使った注文の全セグメントと
     突き合わせて違えば失敗）。**RPC で「やり直して」を表すエラーに `40001` を使わない**（PostgREST が再試行対象として 504 にする。`P0001` 等にする）。
     遅れの基準 `planned_end_datetime` は `order_process_progress` の列ではなく参照 API がスケジュールから都度求めるので、スケジュールを変えたら進捗の
     クエリを無効化するだけでよい。着手日は `scheduling_start_date` を優先するので、注文の最初の工程を動かす経路は作業開始日も合わせる

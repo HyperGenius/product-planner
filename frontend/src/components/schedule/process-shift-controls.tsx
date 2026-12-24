@@ -53,6 +53,7 @@ function ShiftWarnings({ preview }: { preview: ProcessShiftResult }) {
       {preview.stopped_at_previous && (
         <Warning>前の工程の終了で止まりました。これ以上は前倒しできません。</Warning>
       )}
+      {preview.stopped_at_today && <Warning>今日より前には前倒しできません。</Warning>}
       {preview.exceeds_desired_deadline && (
         <Warning>
           完成見込みが希望納期（{formatDateOnly(preview.desired_deadline)}）を超えます。
@@ -118,7 +119,7 @@ export function ProcessShiftControls({
   onCancel,
   onConfirm,
 }: ProcessShiftControlsProps) {
-  const stopped = preview?.stopped_at_previous === true
+  const stopped = preview?.stopped_at_previous === true || preview?.stopped_at_today === true
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2">

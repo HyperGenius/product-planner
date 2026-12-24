@@ -29,6 +29,7 @@ RESPONSE: dict[str, Any] = {
     "process_routing_id": 100002,
     "working_days": 1,
     "stopped_at_previous": False,
+    "stopped_at_today": False,
     "processes": [
         {
             "process_routing_id": 100002,

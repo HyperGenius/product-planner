@@ -68,6 +68,7 @@ class ProcessShiftResponse(BaseModel):
     process_routing_id: int
     working_days: int
     stopped_at_previous: bool = Field(..., description="前倒しが前工程の終了で止まった")
+    stopped_at_today: bool = Field(..., description="前倒しが今日で止まった")
     processes: list[ShiftedProcessItem] = Field(
         ..., description="動く工程（対象＋同じ注文の後工程、工程順）"
     )

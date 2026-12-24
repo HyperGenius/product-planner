@@ -13,7 +13,7 @@ Integration テスト: 工程の前倒し・後ろ倒し（Issue #582）
   cd backend && pytest __tests__/integration/test_schedule_shift.py -v --run-integration
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, cast
 
 import pytest
@@ -251,6 +251,58 @@ class TestShiftProcess:
         )
 
         assert result["overlaps"] == []
+
+    def test_advance_passes_completed_previous_process(
+        self, admin_db, real_supabase_client, seeded
+    ):
+        """早く終わった前の工程の予定では止まらず、完成見込みにも数えない（Issue #815）"""
+        r = seeded["routings"]
+        # 工程1は完了したが、予定は工程2・3より後の日付に残っている
+        admin_db.table("production_schedules").update(
+            {
+                "start_datetime": "2026-11-12T09:00:00+09:00",
+                "end_datetime": "2026-11-12T12:00:00+09:00",
+            }
+        ).eq("order_id", seeded["order_id"]).eq("process_routing_id", r[1]).execute()
+        _insert(
+            admin_db,
+            "order_process_progress",
+            {
+                "tenant_id": seeded["tenant_id"],
+                "order_id": seeded["order_id"],
+                "process_routing_id": r[1],
+                "good_qty": 100,
+                "status": "completed",
+                "completed_by": "quantity",
+                "computed_at": "2026-11-01T00:00:00+09:00",
+            },
+        )
+
+        def shift(working_days: int, *, dry_run: bool = True):
+            return shift_process(
+                real_supabase_client,
+                seeded["tenant_id"],
+                seeded["order_id"],
+                r[2],
+                working_days,
+                dry_run=dry_run,
+                today=date(2026, 10, 30),
+            )
+
+        advanced = shift(-1)
+        assert advanced["stopped_at_previous"] is False
+        assert advanced["processes"][0]["after"]["start_datetime"] == (
+            "2026-10-30T13:00:00+09:00"
+        )
+        assert advanced["confirmed_deadline_after"] == "2026-11-03"
+        assert shift(-2)["stopped_at_today"] is True
+        assert shift(1)["confirmed_deadline_after"] == "2026-11-05"
+
+        # 完了した工程1より前へ動いても、着手済みの受注の作業開始日は変えない
+        assert shift(-1, dry_run=False)["saved"] is True
+        order = _order(admin_db, seeded["order_id"])
+        assert order["confirmed_deadline"] == "2026-11-03"
+        assert order["scheduling_start_date"] == "2026-11-02"
 
     def test_shipped_other_order_does_not_overlap(
         self, admin_db, real_supabase_client, seeded
