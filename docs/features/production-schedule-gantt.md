@@ -239,6 +239,10 @@ Epic #577。以降のサブ Issue はこのページに追記する。列位置�
   単純な平行移動にしないのは、休日・夜間・休憩にかかるため。他の注文の隙間に詰めて飛び飛びだった工程は詰めて置き直す
 - どの工程も1つ前に置いた工程の終了より前には置かない。前倒しで前工程の終了より前に食い込むときは前工程の終了で止め、
   `stopped_at_previous` を返す（画面はそれ以上の前倒しを無効にする）
+- **日報で完了した前の工程の終了では止めない**（Issue #815）。予定より早く終わっても予定の行は先の日付のまま残るため。
+  完成見込みも、動かさない完了済みの工程を除いて求める。進捗の行が無い工程は未完了として扱う
+- **前倒しの下限は今日（JST）**。最初の工程も同じ。止まったら `stopped_at_today` を返す。もともと今日より前に始まる工程は、
+  前倒しで後ろへ動かないよう元の開始で止める。後ろ倒しには下限を掛けない
 - マイルストーン（所要時間 0、#379）は時刻だけずらす。設備は工程の最初のセグメントの設備のまま
 - 稼働日はテナントの稼働カレンダー（`work_calendars`）で判定する（`add_working_days()`）。**承認時のスケジューラ
   （`scheduler_logic.schedule_order()`）はまだテナントのカレンダーを使っていない**ので、祝日の扱いはずらしの方が正しい
@@ -250,7 +254,7 @@ Epic #577。以降のサブ Issue はこのページに追記する。列位置�
 - `POST /orders/{order_id}/processes/{process_routing_id}/shift`、ボディ `{ "working_days": -1, "dry_run": true }`
   （`routers/transaction/orders/schedule_shift.py`）。`dry_run=true` はプレビュー、`false` で保存。保存時もサーバーで計算し直す
 - レスポンス `ProcessShiftResponse`: 動く工程ごとの前後の期間と新しいセグメント・完了済みか、新旧の完成見込み・希望納期の超過、
-  重なり、`stopped_at_previous`
+  重なり、`stopped_at_previous`・`stopped_at_today`（後者は記録のテーブルには残さない）
 - 保存は RPC `shift_order_process_schedules`（`SECURITY INVOKER`）で、受注の行をロックして**計算に使った注文の全セグメントと現在を突き合わせ**、
   違えば `P0001`（409 `schedule_changed`）で何も変えない。そのうえで動く工程のセグメントの削除・作り直し、完成見込みの更新、記録の INSERT を
   1トランザクションで行う。`40001`（serialization_failure）は PostgREST が再試行対象として 504 にするので使わない
@@ -262,7 +266,7 @@ Epic #577。以降のサブ Issue はこのページに追記する。列位置�
 ### 画面
 
 - `components/schedule/process-shift-controls.tsx`: 「◀ 前倒し」「後ろ倒し ▶」を1回押すごとに1稼働日ずつ量を増減し、
-  量（例: `+2日`）・動く工程の前後の期間・完成見込みの新旧・警告（前工程で停止／希望納期の超過／完了済み／重なり）を出す。「確定」「取り消し」
+  量（例: `+2日`）・動く工程の前後の期間・完成見込みの新旧・警告（前工程で停止／今日で停止／希望納期の超過／完了済み／重なり）を出す。「確定」「取り消し」
 - 状態は `app/schedule/page.tsx` が持つ（`useProcessShiftPreview()` を押すたびに `mutate`。`variables` が今の量と一致するときだけ結果を使う）。
   別の工程・注文を開いたら破棄する。保存（`useShiftProcess()`）後はスケジュール・受注・進捗のクエリを無効化する
 - ガントには `src/gantt` の汎用機能で重ねる: `GanttTask.isGhost`（破線＋半透明、クリック・`wrapTaskBar` の対象外）と `dimmed`（元の位置を薄く）。

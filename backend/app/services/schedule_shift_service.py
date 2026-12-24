@@ -10,9 +10,9 @@
   1トランザクションで行う。計算に使った注文のセグメントが保存までに変わっていたら RPC が失敗する
 """
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any, cast
 
 from postgrest.exceptions import APIError
@@ -100,10 +100,11 @@ class ShiftedProcess:
 
 @dataclass(frozen=True)
 class ShiftPlan:
-    """ずらす工程（対象＋後工程、工程順）と、前倒しが前工程の終了で止まったか"""
+    """ずらす工程（対象＋後工程、工程順）と、前倒しが前工程の終了・今日で止まったか"""
 
     processes: tuple[ShiftedProcess, ...]
     stopped_at_previous: bool
+    stopped_at_today: bool = False
 
 
 @dataclass(frozen=True)
@@ -155,6 +156,9 @@ def plan_process_shift(
     target_routing_id: int,
     working_days: int,
     config: CalendarConfig | None = None,
+    *,
+    completed_routing_ids: Collection[int] = frozenset(),
+    today: date | None = None,
 ) -> ShiftPlan:
     """注文の工程 `target_routing_id` を稼働日 `working_days` 日ずらした計画を求める。
 
@@ -162,6 +166,10 @@ def plan_process_shift(
       起点に、所要時間（稼働時間ベース）を保ったまま稼働時間へ配置し直す（休日・夜間・休憩を跳ばす）
     - どの工程も、1つ前に配置した工程の終了より前には置かない。対象を前倒しして前工程の終了より
       前に食い込むときは前工程の終了で止め、`stopped_at_previous` を立てる
+    - 日報で完了した前の工程（`completed_routing_ids`）の終了では止めない。予定より早く終わると、
+      予定の行は先の日付のまま残るため（Issue #815）
+    - 前倒しでは `today`（JST の暦日）より前に置かず、対象が止まったら `stopped_at_today` を立てる。
+      もともと今日より前に始まる工程は、前倒しで後ろへ動かないよう元の開始で止める
     - 前の工程は動かさない
 
     Raises:
@@ -177,21 +185,44 @@ def plan_process_shift(
     if index is None:
         raise ValueError(f"process {target_routing_id} not found")
 
-    floor = max((p.end for p in ordered[:index]), default=None)
-    stopped = False
+    floor = max(
+        (
+            p.end
+            for p in ordered[:index]
+            if p.process_routing_id not in completed_routing_ids
+        ),
+        default=None,
+    )
+    today_start = (
+        datetime.combine(today, time.min, tzinfo=JST)
+        if today is not None and working_days < 0
+        else None
+    )
+    stopped_at_previous = False
+    stopped_at_today = False
     shifted: list[ShiftedProcess] = []
     for process in ordered[index:]:
         start = add_working_days(process.start, working_days, config)
+        if today_start is not None:
+            earliest = min(today_start, process.start)
+            if start < earliest:
+                stopped_at_today = stopped_at_today or not shifted
+                start = earliest
         if floor is not None and start < floor:
             if not shifted and working_days < 0:
-                stopped = True
+                stopped_at_previous = True
+                stopped_at_today = False
             start = floor
         after = _relayout(process, start, config)
         shifted.append(
             ShiftedProcess(process.process_routing_id, process.segments, after)
         )
         floor = max(s.end for s in after)
-    return ShiftPlan(processes=tuple(shifted), stopped_at_previous=stopped)
+    return ShiftPlan(
+        processes=tuple(shifted),
+        stopped_at_previous=stopped_at_previous,
+        stopped_at_today=stopped_at_today,
+    )
 
 
 def find_overlaps(plan: ShiftPlan, others: Iterable[OtherSegment]) -> list[Overlap]:
@@ -406,11 +437,12 @@ def shift_process(
     working_days: int,
     *,
     dry_run: bool,
+    today: date | None = None,
 ) -> dict[str, Any]:
     """工程をずらした計画を求め、`dry_run=False` なら保存する。
 
     戻り値は `ProcessShiftResponse` の形。保存しても戻り値の計画は計算した値そのもの
-    （呼び出し側はスケジュールを取り直す）。
+    （呼び出し側はスケジュールを取り直す）。`today` は前倒しの下限（省略時は JST の今日）。
 
     Raises:
         ShiftOrderNotFoundError / ShiftOrderNotAdjustableError / ShiftForbiddenError /
@@ -431,7 +463,15 @@ def shift_process(
         _to_jst_date(min(p.start for p in processes) - margin),
         _to_jst_date(max(p.end for p in processes) + margin),
     )
-    plan = plan_process_shift(processes, process_routing_id, working_days, config)
+    completed = _fetch_completed_routing_ids(db, tenant_id, order_id)
+    plan = plan_process_shift(
+        processes,
+        process_routing_id,
+        working_days,
+        config,
+        completed_routing_ids=completed,
+        today=today or datetime.now(JST).date(),
+    )
 
     other_rows = _fetch_other_segments(db, tenant_id, order_id, plan)
     other_by_id = {r["id"]: r for r in other_rows}
@@ -448,7 +488,6 @@ def shift_process(
             for r in other_rows
         ),
     )
-    completed = _fetch_completed_routing_ids(db, tenant_id, order_id)
     names = {
         r["process_routing_id"]: (r.get("process_routings") or {}).get("process_name")
         for r in rows
@@ -456,11 +495,13 @@ def shift_process(
     sequences = {p.process_routing_id: p.sequence_order for p in processes}
 
     moved_ids = {p.process_routing_id for p in plan.processes}
-    # 承認時の完成見込みと同じ規則（最終工程の終了日時 → 日付）。日付は JST の暦日で取る
+    # 承認時の完成見込みと同じ規則（最終工程の終了日時 → 日付）。日付は JST の暦日で取る。
+    # 完了した工程の予定は、早く終わっても先の日付のまま残るので数えない（Issue #815）
     after_segments = [
         {"end_datetime": s.end.astimezone(JST).isoformat()}
         for p in processes
         if p.process_routing_id not in moved_ids
+        and p.process_routing_id not in completed
         for s in p.segments
     ] + [
         {"end_datetime": s.end.astimezone(JST).isoformat()}
@@ -496,6 +537,7 @@ def shift_process(
         "process_routing_id": process_routing_id,
         "working_days": working_days,
         "stopped_at_previous": plan.stopped_at_previous,
+        "stopped_at_today": plan.stopped_at_today,
         "processes": shifted,
         "confirmed_deadline_before": order.get("confirmed_deadline"),
         "confirmed_deadline_after": new_deadline.isoformat(),
@@ -537,8 +579,13 @@ def shift_process(
         plan=plan,
         confirmed_deadline=new_deadline,
         # 着手日（受注ステータスの自動遷移 #400 の基準）は作業開始日を優先するので、注文の最初の
-        # 工程の日が変わったら作業開始日も合わせる（手動で決めた計画なので auto=false）
-        scheduling_start_date=new_first_day if new_first_day != old_first_day else None,
+        # 工程の日が変わったら作業開始日も合わせる（手動で決めた計画なので auto=false）。
+        # 完了した前の工程より前へ動かしただけのときは、着手済みなので変えない（Issue #815）
+        scheduling_start_date=(
+            new_first_day
+            if len(moved_ids) == len(processes) and new_first_day != old_first_day
+            else None
+        ),
         log_processes=[
             {
                 "process_routing_id": p["process_routing_id"],

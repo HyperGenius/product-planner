@@ -11,6 +11,7 @@ const PREVIEW: ProcessShiftResult = {
   process_routing_id: 12,
   working_days: 1,
   stopped_at_previous: false,
+  stopped_at_today: false,
   processes: [
     {
       process_routing_id: 12,
@@ -101,6 +102,14 @@ describe("ProcessShiftControls（Issue #582）", () => {
   it("前工程で止まったら警告を出し、それ以上前倒しさせない", () => {
     renderControls({ workingDays: -2, preview: { ...PREVIEW, working_days: -2, stopped_at_previous: true } })
     expect(screen.getByText(/前の工程の終了で止まりました/)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /前倒し/ })).toBeDisabled()
+    expect(screen.getByRole("button", { name: /後ろ倒し/ })).toBeEnabled()
+  })
+
+  it("今日で止まったら警告を出し、それ以上前倒しさせない（Issue #815）", () => {
+    renderControls({ workingDays: -2, preview: { ...PREVIEW, working_days: -2, stopped_at_today: true } })
+    expect(screen.getByText("今日より前には前倒しできません。")).toBeInTheDocument()
+    expect(screen.queryByText(/前の工程の終了で止まりました/)).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: /前倒し/ })).toBeDisabled()
     expect(screen.getByRole("button", { name: /後ろ倒し/ })).toBeEnabled()
   })

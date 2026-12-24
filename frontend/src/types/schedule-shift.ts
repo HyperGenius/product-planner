@@ -42,6 +42,8 @@ export interface ProcessShiftResult {
   working_days: number
   /** 前倒しが前工程の終了で止まった */
   stopped_at_previous: boolean
+  /** 前倒しが今日で止まった */
+  stopped_at_today: boolean
   /** 工程順 */
   processes: ShiftedProcess[]
   /** 日付のみ（YYYY-MM-DD。parseISO でパースする） */

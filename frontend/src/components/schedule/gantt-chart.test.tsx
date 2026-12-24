@@ -769,6 +769,7 @@ describe("GanttChart（スケジュール）の前倒し・後ろ倒しのプレ
     process_routing_id: 12,
     working_days: 1,
     stopped_at_previous: false,
+    stopped_at_today: false,
     processes: [
       {
         process_routing_id: 12,

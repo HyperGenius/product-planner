@@ -110,6 +110,71 @@ class TestPlanProcessShift:
         # 前工程の終了（昼休憩中）から稼働時間に乗せる
         assert _after(plan, 2) == [(_dt(2, 13), _dt(2, 17)), (_dt(3, 9), _dt(3, 12))]
 
+    def test_advance_passes_completed_previous_process(self):
+        # 工程1は予定（木）より早く終わった。工程2は金 → 3稼働日前の火へ動く（Issue #815）
+        processes = [
+            _process(1, 1, [(_dt(5, 9), _dt(5, 17))]),
+            _process(2, 2, [(_dt(6, 9), _dt(6, 17))], EQUIP_INSPECT),
+        ]
+
+        plan = plan_process_shift(
+            processes, 2, -3, completed_routing_ids={1}, today=date(2026, 11, 2)
+        )
+
+        assert plan.stopped_at_previous is False
+        assert plan.stopped_at_today is False
+        assert _after(plan, 2) == [(_dt(3, 9), _dt(3, 17))]
+
+    def test_unfinished_previous_process_still_stops(self):
+        # 完了した工程1は無視するが、未完了の工程2の終了では止まる
+        plan = plan_process_shift(
+            PROCESSES, 3, -2, completed_routing_ids={1}, today=date(2026, 11, 2)
+        )
+
+        assert plan.stopped_at_previous is True
+        assert plan.stopped_at_today is False
+        assert _after(plan, 3) == [(_dt(3, 13), _dt(3, 14))]
+
+    def test_postpone_ignores_completed_process_left_in_future(self):
+        # 完了した工程1の予定が先（木）に残っていても、工程2は1稼働日だけ動く
+        processes = [
+            _process(1, 1, [(_dt(5, 9), _dt(5, 17))]),
+            _process(2, 2, [(_dt(2, 9), _dt(2, 17))], EQUIP_INSPECT),
+        ]
+
+        plan = plan_process_shift(processes, 2, 1, completed_routing_ids={1})
+
+        assert _after(plan, 2) == [(_dt(3, 9), _dt(3, 17))]
+
+    @pytest.mark.parametrize("sequence", [1, 2])
+    def test_advance_stops_at_today(self, sequence):
+        # 前の工程が完了していても、最初の工程でも、今日（水）より前には置かない
+        processes = [
+            _process(1, 1, [(_dt(5, 13), _dt(5, 14))]),
+            _process(2, 2, [(_dt(6, 13), _dt(6, 14))]),
+        ]
+
+        plan = plan_process_shift(
+            processes, sequence, -4, completed_routing_ids={1}, today=date(2026, 11, 4)
+        )
+
+        assert plan.stopped_at_today is True
+        assert plan.stopped_at_previous is False
+        assert _after(plan, sequence) == [(_dt(4, 9), _dt(4, 10))]
+
+    def test_advance_never_moves_overdue_process_later(self):
+        # 今日より前に始まる工程は、前倒しで今日へ後ろ倒しにならず、元の位置で止まる
+        plan = plan_process_shift(PROCESSES, 1, -1, today=date(2026, 11, 10))
+
+        assert plan.stopped_at_today is True
+        assert _after(plan, 1) == [(_dt(2, 9), _dt(2, 12))]
+
+    def test_postpone_is_not_limited_by_today(self):
+        plan = plan_process_shift(PROCESSES, 3, 1, today=date(2026, 11, 10))
+
+        assert plan.stopped_at_today is False
+        assert _after(plan, 3) == [(_dt(5, 9), _dt(5, 10))]
+
     def test_advance_within_slack(self):
         processes = [
             _process(1, 1, [(_dt(2, 9), _dt(2, 12))]),
