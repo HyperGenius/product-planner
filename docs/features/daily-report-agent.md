@@ -259,6 +259,15 @@ Epic #485「日報進捗反映」で進めており、パースと明細の保�
 - `.ps1` の CRLF は `tools/daily-report-agent/.gitattributes`（#472 で追加済み）で固定しているため、リポジトリ直下の
   `.gitattributes` は追加していない
 
+### 検査部門の PC の追加（生ファイル収集のみ）
+
+製造部門と別の PC にも、同じエージェントを `daily_reports` として設置する（トークンは PC ごとに別）。手順は
+[SETUP_CHECKLIST.md の付録](../../tools/daily-report-agent/SETUP_CHECKLIST.md#付録-別の部門の-pc-を追加する検査部門)。
+
+- 検査部門の日報の解析は未実装。`YYMM製造` 以外のシートは読まないので、ファイルは保存されて明細は0件になる
+- **サーバーは送信元の PC や部門を区別しない**。シートの置き換えは (テナント, シート名) 単位なので、検査部門のブックに
+  `YYMM製造` シートがあると製造の明細を置き換える。設置時にシート名を確認する
+
 ## トークンの発行・失効
 
 `backend/scripts/issue_agent_token.py`（使い方は [backend/scripts/USAGE.md](../../backend/scripts/USAGE.md)）
