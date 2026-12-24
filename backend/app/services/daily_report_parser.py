@@ -13,8 +13,9 @@ Storage・DB から切り離した純粋関数。ブックのバイト列から�
 
 検査部門の書式（Issue #817。列の並びは製造と同じ考え方で、ヘッダ名だけが違う）:
 * `YY年M月検査部門用不良率管理`: 製品をまたぐ記録
-* `YYMM検査部門<品番>`: 1製品だけの記録。顧客先・商品名の列が空なので、`リスト` シートの1行目の
-  見出し「<顧客>向け <製品> <品番>のみ」から補う
+* `YYMM検査部門<品番>`: 1製品だけの記録。顧客先・商品名の列が空なので、商品名は品番（製造の
+  日報と同じ書き方）、顧客先は `リスト` シートの1行目の見出し「<顧客>向け <製品> <品番>のみ」から補う。
+  見出しの製品名は使わない（品名で照合すると、品番の無い重複製品に結び付き製造の実績と別の製品になる）
 * 工程の列は無い。すべて外観検査とみなす
 * 自動検査機の結果（`YYMM自動検査機結果`）は**読まない**。同じロットをこの後で外観検査しているので、
   足すと二重計上になる
@@ -43,9 +44,9 @@ _INSPECTION_PRODUCT_SHEET_PATTERN = re.compile(
 )
 # 検査の明細の工程名。日報に工程の列が無いので、工程マスタの呼び名に合わせて固定する
 INSPECTION_PROCESS_NAME = "外観検査"
-# 1製品だけのシートの顧客先・商品名を引くシートと、その1行目の見出し
+# 1製品だけのシートの顧客先を引くシートと、その1行目の見出し
 _LIST_SHEET_NAME = "リスト"
-_PRODUCT_TITLE_PATTERN = re.compile(r"^(?P<customer>\S+?)向け\s*(?P<product>.+)$")
+_LIST_TITLE_CUSTOMER_PATTERN = re.compile(r"^(\S+?)向け")
 # ヘッダ行（`加工日` のセル）を探す範囲。上部の注意書きの行数は今後ずれうるので余裕を持たせる。
 _HEADER_SEARCH_ROWS = 30
 # `2026.09.01`。連結（`2026.09.232026.09.18`）はこの繰り返しとして扱う。
@@ -385,21 +386,15 @@ def _parse_row(
 def _single_product_defaults(
     sheet_name: str, list_title: Any
 ) -> dict[str, str | None] | None:
-    """1製品だけの検査シートの顧客先・商品名。該当しないシートは None。
-
-    見出しが読めないときは品番だけを商品名にする（未照合として名寄せの画面に出る）。
-    """
+    """1製品だけの検査シートの顧客先・商品名（品番）。該当しないシートは None。"""
     m = _INSPECTION_PRODUCT_SHEET_PATTERN.fullmatch(sheet_name)
     if not m:
         return None
-    code = m.group(3)
-    title = _PRODUCT_TITLE_PATTERN.match(_to_text(list_title) or "")
-    if title is None:
-        return {"customer_raw": None, "product_raw": code}
-    # 見出しの末尾の「<品番>のみ」は製品名の一部ではないので落とす
-    product = title["product"].strip().removesuffix("のみ").strip()
-    product = product.removesuffix(code).strip()
-    return {"customer_raw": title["customer"], "product_raw": product or code}
+    title = _LIST_TITLE_CUSTOMER_PATTERN.match(_to_text(list_title) or "")
+    return {
+        "customer_raw": title.group(1) if title else None,
+        "product_raw": m.group(3),
+    }
 
 
 def _apply_inspection_defaults(
@@ -420,7 +415,7 @@ def parse_sheet_rows(
     """1シート分のセルの値（`iter_rows(values_only=True)` の結果）を明細にする。
 
     `sheet_name` は対象シートであること（呼び出し側で `sheet_period()` を確認する）。
-    `list_title` は `リスト` シートの1行目の見出し（1製品だけの検査シートの製品を補うのに使う）。
+    `list_title` は `リスト` シートの1行目の見出し（1製品だけの検査シートの顧客先を補うのに使う）。
     `row_no` は Excel の行番号（1始まり）。
     """
     period = sheet_period(sheet_name)

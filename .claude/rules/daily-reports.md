@@ -35,6 +35,7 @@ paths:
 - **検査部門の日報（Issue #817）**: 不良率管理のシートも同じ `daily_report_entries` に入れ、検査の明細かどうかは列を足さず
   `is_inspection_sheet(sheet_name)` で見分ける（明細を読んで `ActualEntry` を作る処理では `is_inspection` を渡す）。工程名は `外観検査` に固定。
   検査はロットごとに進むので、**検査の実績は受注数量に達するまで前の工程を完了にしない**（完了にすると設備の予定まで空きになる）。
+  1製品だけのシートの商品名は**シート名の品番**にする（見出しの品名だと、品番の無い重複製品に結び付き製造の実績と分かれる）。
   自動検査機の結果は同じロットをこの後で外観検査しているので、進捗の明細に足さない（二重計上になる）
 - **日報の名寄せ（Issue #488）**: 明細の設備・工程・顧客・製品の照合結果は `daily_report_entries` に**保存せず**、
   `daily_report_name_matching_service.load_matcher(db, tenant_id).match_entry(entry)` で都度解決する（辞書・マスタの変更を

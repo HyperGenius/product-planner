@@ -459,25 +459,25 @@ class TestInspectionSheets:
         assert parsed.entries == []
 
     @pytest.mark.parametrize(
-        ("title", "customer", "product"),
+        ("title", "customer"),
         [
-            ("顧客A向け\u3000製品A X100のみ", "顧客A", "製品A"),
-            ("顧客A向け 製品A", "顧客A", "製品A"),
-            ("顧客A向け X100のみ", "顧客A", "X100"),
-            ("見出しなし", None, "X100"),
-            (None, None, "X100"),
+            ("顧客A向け\u3000製品A X100のみ", "顧客A"),
+            ("顧客A向け 製品A", "顧客A"),
+            ("見出しなし", None),
+            (None, None),
         ],
     )
-    def test_single_product_sheet_takes_product_from_list_title(
-        self, title, customer, product
+    def test_single_product_sheet_uses_code_and_customer_from_list_title(
+        self, title, customer
     ):
+        # 商品名は見出しの品名ではなく品番（製造の日報と同じ製品に照合させる）
         parsed = _parse_inspection(
             _inspection_row(検査日="2026.9.1", 検査数=10),
             sheet_name=PRODUCT_SHEET,
             list_title=title,
         )
         [entry] = parsed.entries
-        assert (entry["customer_raw"], entry["product_raw"]) == (customer, product)
+        assert (entry["customer_raw"], entry["product_raw"]) == (customer, "X100")
 
     def test_product_written_in_row_wins_over_list_title(self):
         parsed = _parse_inspection(
@@ -500,5 +500,5 @@ class TestInspectionSheets:
 
         [sheet] = parse_daily_report_workbook(_workbook_bytes(build))
         assert sheet.sheet_name == PRODUCT_SHEET
-        assert sheet.entries[0]["product_raw"] == "製品A"
+        assert sheet.entries[0]["product_raw"] == "X100"
         assert sheet.entries[0]["customer_raw"] == "顧客A"
