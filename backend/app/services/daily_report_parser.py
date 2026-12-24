@@ -1,7 +1,7 @@
 # backend/app/services/daily_report_parser.py
 """日報Excelのパーサー (Issue #487, 親Issue #485)。
 
-Storage・DB から切り離した純粋関数。ブックのバイト列から `YYMM製造` シートの各行を
+Storage・DB から切り離した純粋関数。ブックのバイト列から製造（`YYMM製造`）と検査（下記）のシートの各行を
 `daily_report_entries` に保存する形の dict にする。名寄せ（マスタとの照合）は行わず、
 日報の値をそのまま（前後の空白除去・数値セルの文字列化のみ）持つ。
 
@@ -10,6 +10,14 @@ Storage・DB から切り離した純粋関数。ブックのバイト列から 
 * シート上部に集計値・注意書きの行があり、その下に `加工日` から始まるヘッダ行がある
 * 不適合は「不適合内容／不適合数」の組が複数列あり、`不適合合計数` はその合計の数式セル
 * 加工日は `YYYY.MM.DD` の文字列。年の誤記・日付の連結・前月の行・シート下部のメモ行が混在する
+
+検査部門の書式（Issue #817。列の並びは製造と同じ考え方で、ヘッダ名だけが違う）:
+* `YY年M月検査部門用不良率管理`: 製品をまたぐ記録
+* `YYMM検査部門<品番>`: 1製品だけの記録。顧客先・商品名の列が空なので、`リスト` シートの1行目の
+  見出し「<顧客>向け <製品> <品番>のみ」から補う
+* 工程の列は無い。すべて外観検査とみなす
+* 自動検査機の結果（`YYMM自動検査機結果`）は**読まない**。同じロットをこの後で外観検査しているので、
+  足すと二重計上になる
 """
 
 import calendar
@@ -28,6 +36,16 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 # 対象シート名。`原紙`（テンプレート）・`リスト`・`設備台帳目次` 等は読まない。
 _TARGET_SHEET_PATTERN = re.compile(r"^(\d{2})(\d{2})製造$")
+# 検査部門のシート（Issue #817）。1製品だけのシートは末尾に品番が付く
+_INSPECTION_SHEET_PATTERN = re.compile(r"^(\d{2})年(\d{1,2})月検査部門用不良率管理$")
+_INSPECTION_PRODUCT_SHEET_PATTERN = re.compile(
+    r"^(\d{2})(\d{2})検査部門([A-Za-z0-9-]+)$"
+)
+# 検査の明細の工程名。日報に工程の列が無いので、工程マスタの呼び名に合わせて固定する
+INSPECTION_PROCESS_NAME = "外観検査"
+# 1製品だけのシートの顧客先・商品名を引くシートと、その1行目の見出し
+_LIST_SHEET_NAME = "リスト"
+_PRODUCT_TITLE_PATTERN = re.compile(r"^(?P<customer>\S+?)向け\s*(?P<product>.+)$")
 # ヘッダ行（`加工日` のセル）を探す範囲。上部の注意書きの行数は今後ずれうるので余裕を持たせる。
 _HEADER_SEARCH_ROWS = 30
 # `2026.09.01`。連結（`2026.09.232026.09.18`）はこの繰り返しとして扱う。
@@ -50,10 +68,22 @@ _HEADER_NAMES: dict[str, str] = {
     "setup_qty": "段取り数",
     "lot_no": "ロットNo",
 }
+# 検査部門のシートの列（工程・使用設備・段取り数の列は無い）
+_INSPECTION_HEADER_NAMES: dict[str, str] = {
+    "work_date": "検査日",
+    "worker": "検査担当者",
+    "customer": "顧客先",
+    "homeworker": "内職者",
+    "product": "商品名",
+    "processed_qty": "検査数",
+    "defect_total": "不適合合計数",
+    "lot_no": "ロットNo",
+}
 # 備考欄のヘッダは説明文（`4M変更+3H金型に…備考欄`）なので部分一致で引く
 _NOTE_HEADER_KEYWORD = "備考"
 # 個別の不適合数（複数列）。不適合合計数のキャッシュ値が無いときの代替に使う
-_DEFECT_ITEM_HEADER = "不適合数"
+# （検査部門のシートは Excel のテーブルなので `不適合数3` のように番号が付く）
+_DEFECT_ITEM_HEADER = re.compile(r"^不適合数\d*$")
 
 
 class DailyReportParseError(Exception):
@@ -97,9 +127,21 @@ class _SheetPeriod:
         )
 
 
+def is_inspection_sheet(sheet_name: str) -> bool:
+    """検査部門のシートか（Issue #817）。明細の `sheet_name` から検査の実績を見分けるのにも使う。"""
+    return (
+        _INSPECTION_SHEET_PATTERN.fullmatch(sheet_name) is not None
+        or _INSPECTION_PRODUCT_SHEET_PATTERN.fullmatch(sheet_name) is not None
+    )
+
+
 def sheet_period(sheet_name: str) -> tuple[int, int] | None:
     """`2609製造` → (2026, 9)。対象シートでなければ None。"""
-    m = _TARGET_SHEET_PATTERN.fullmatch(sheet_name)
+    m = (
+        _TARGET_SHEET_PATTERN.fullmatch(sheet_name)
+        or _INSPECTION_SHEET_PATTERN.fullmatch(sheet_name)
+        or _INSPECTION_PRODUCT_SHEET_PATTERN.fullmatch(sheet_name)
+    )
     if not m:
         return None
     month = int(m.group(2))
@@ -223,15 +265,15 @@ def _fit_to_sheet_period(
 
 
 def _find_header(
-    rows: Sequence[Sequence[Any]],
+    rows: Sequence[Sequence[Any]], header_names: dict[str, str]
 ) -> tuple[int, dict[str, int], list[int]] | None:
     """(ヘッダ行の index, 列名→列 index, 個別の不適合数の列 index 一覧)。"""
     for row_index, row in enumerate(rows[:_HEADER_SEARCH_ROWS]):
         headers = [_normalize_header(v) for v in row]
-        if _HEADER_NAMES["work_date"] not in headers:
+        if header_names["work_date"] not in headers:
             continue
         columns: dict[str, int] = {}
-        for key, name in _HEADER_NAMES.items():
+        for key, name in header_names.items():
             if name in headers:
                 columns[key] = headers.index(name)
         for col, header in enumerate(headers):
@@ -239,7 +281,9 @@ def _find_header(
                 columns["note"] = col
                 break
         defect_items = [
-            col for col, header in enumerate(headers) if header == _DEFECT_ITEM_HEADER
+            col
+            for col, header in enumerate(headers)
+            if _DEFECT_ITEM_HEADER.fullmatch(header)
         ]
         return row_index, columns, defect_items
     return None
@@ -338,10 +382,45 @@ def _parse_row(
     }
 
 
-def parse_sheet_rows(sheet_name: str, rows: Iterable[Sequence[Any]]) -> ParsedSheet:
+def _single_product_defaults(
+    sheet_name: str, list_title: Any
+) -> dict[str, str | None] | None:
+    """1製品だけの検査シートの顧客先・商品名。該当しないシートは None。
+
+    見出しが読めないときは品番だけを商品名にする（未照合として名寄せの画面に出る）。
+    """
+    m = _INSPECTION_PRODUCT_SHEET_PATTERN.fullmatch(sheet_name)
+    if not m:
+        return None
+    code = m.group(3)
+    title = _PRODUCT_TITLE_PATTERN.match(_to_text(list_title) or "")
+    if title is None:
+        return {"customer_raw": None, "product_raw": code}
+    # 見出しの末尾の「<品番>のみ」は製品名の一部ではないので落とす
+    product = title["product"].strip().removesuffix("のみ").strip()
+    product = product.removesuffix(code).strip()
+    return {"customer_raw": title["customer"], "product_raw": product or code}
+
+
+def _apply_inspection_defaults(
+    entry: dict[str, Any], product_defaults: dict[str, str | None] | None
+) -> None:
+    """検査のシートに無い・空の列を補う（日報に書いてある値を優先する）。"""
+    entry["process_raw"] = INSPECTION_PROCESS_NAME
+    if product_defaults is not None and entry["product_raw"] is None:
+        entry["product_raw"] = product_defaults["product_raw"]
+        entry["customer_raw"] = (
+            entry["customer_raw"] or product_defaults["customer_raw"]
+        )
+
+
+def parse_sheet_rows(
+    sheet_name: str, rows: Iterable[Sequence[Any]], list_title: Any = None
+) -> ParsedSheet:
     """1シート分のセルの値（`iter_rows(values_only=True)` の結果）を明細にする。
 
-    `sheet_name` は `YYMM製造` であること（呼び出し側で `sheet_period()` を確認する）。
+    `sheet_name` は対象シートであること（呼び出し側で `sheet_period()` を確認する）。
+    `list_title` は `リスト` シートの1行目の見出し（1製品だけの検査シートの製品を補うのに使う）。
     `row_no` は Excel の行番号（1始まり）。
     """
     period = sheet_period(sheet_name)
@@ -349,23 +428,42 @@ def parse_sheet_rows(sheet_name: str, rows: Iterable[Sequence[Any]]) -> ParsedSh
         raise ValueError(f"not a daily report sheet: {sheet_name}")
 
     all_rows = [tuple(r) for r in rows]
-    header = _find_header(all_rows)
+    inspection = is_inspection_sheet(sheet_name)
+    header = _find_header(
+        all_rows, _INSPECTION_HEADER_NAMES if inspection else _HEADER_NAMES
+    )
     if header is None:
         return ParsedSheet(sheet_name=sheet_name, header_found=False)
     header_index, columns, defect_items = header
 
+    product_defaults = _single_product_defaults(sheet_name, list_title)
     parsed = ParsedSheet(sheet_name=sheet_name)
     for row_index in range(header_index + 1, len(all_rows)):
         entry = _parse_row(
             all_rows[row_index], row_index + 1, columns, defect_items, period
         )
         if entry is not None:
+            if inspection:
+                _apply_inspection_defaults(entry, product_defaults)
             parsed.entries.append(entry)
     return parsed
 
 
+def _read_list_title(workbook: Any) -> Any:
+    """`リスト` シートの A1。1製品だけの検査シートがあるブックでだけ読む。"""
+    if _LIST_SHEET_NAME not in workbook.sheetnames or not any(
+        _INSPECTION_PRODUCT_SHEET_PATTERN.fullmatch(name)
+        for name in workbook.sheetnames
+    ):
+        return None
+    worksheet = workbook[_LIST_SHEET_NAME]
+    worksheet.reset_dimensions()
+    first_row = next(worksheet.iter_rows(max_row=1, values_only=True), ())
+    return first_row[0] if first_row else None
+
+
 def parse_daily_report_workbook(content: bytes) -> list[ParsedSheet]:
-    """ブック中の `YYMM製造` シートをすべてパースする。
+    """ブック中の対象シート（製造・検査）をすべてパースする。
 
     数式セル（不適合合計数）はキャッシュ値を読む（`data_only=True`）。
     読み込めないファイルは `DailyReportParseError`。
@@ -380,6 +478,7 @@ def parse_daily_report_workbook(content: bytes) -> list[ParsedSheet]:
 
     try:
         sheets: list[ParsedSheet] = []
+        list_title = _read_list_title(workbook)
         for worksheet in workbook.worksheets:
             if sheet_period(worksheet.title) is None:
                 continue
@@ -389,7 +488,7 @@ def parse_daily_report_workbook(content: bytes) -> list[ParsedSheet]:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", UserWarning)
                 rows = list(worksheet.iter_rows(values_only=True))
-            sheets.append(parse_sheet_rows(worksheet.title, rows))
+            sheets.append(parse_sheet_rows(worksheet.title, rows, list_title))
         return sheets
     finally:
         workbook.close()

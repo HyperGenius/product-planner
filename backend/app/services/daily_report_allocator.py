@@ -29,7 +29,9 @@ DB の読み書きは `daily_report_allocation_service`。
 進捗の状態（受注×工程）:
 * completed: 割り付けた良品数が受注数量以上、または後の工程（`sequence_order` が大きい工程）に
   実績がある。日報に出てこない工程（洗浄・内職・検査など）も同じ規則で完了になる。日報で追わない工程の
-  手前の工程は、後の工程（日報で追わない工程）に実績が無いので、良品数が受注数量に達したときだけ完了になる
+  手前の工程は、後の工程（日報で追わない工程）に実績が無いので、良品数が受注数量に達したときだけ完了になる。
+  検査部門の日報の実績（`ActualEntry.is_inspection`、Issue #817）は、その工程が受注数量に達するまで手前の
+  工程を完了にしない（検査はロットごとに進むので、一部を検査しただけの受注の手前の工程はまだ終わっていない）
 * in_progress: 実績があり、完了でない
 * not_started: それ以外
 """
@@ -64,6 +66,8 @@ class ActualEntry:
     good_qty: int
     # 加工数（不良を含む）。作り置きの推定で、次の工程が前の工程の作り置きを使った数に使う（Issue #591）
     processed_qty: int | None = None
+    # 検査部門の日報の明細（Issue #817）。受注数量に達するまで手前の工程を完了にしない
+    is_inspection: bool = False
 
 
 @dataclass(frozen=True)
@@ -157,9 +161,12 @@ class _Allocated:
     qty: int = 0
     first: date | None = None
     last: date | None = None
+    # 検査部門の日報以外の実績があるか（手前の工程を完了にする根拠になる。Issue #817）
+    has_production: bool = False
 
-    def add(self, qty: int, work_date: date) -> None:
+    def add(self, qty: int, work_date: date, *, is_inspection: bool = False) -> None:
         self.qty += qty
+        self.has_production = self.has_production or not is_inspection
         self.first = work_date if self.first is None else min(self.first, work_date)
         self.last = work_date if self.last is None else max(self.last, work_date)
 
@@ -203,9 +210,10 @@ def allocate_actuals(
 
     allocated: dict[tuple[int, int], _Allocated] = {}
     result = AllocationResult()
+    entry_list = list(entries)
 
     for entry in sorted(
-        entries,
+        entry_list,
         key=lambda e: (e.work_date is None, e.work_date or date.min, e.entry_id),
     ):
         if entry.good_qty <= 0:
@@ -244,6 +252,7 @@ def allocate_actuals(
         allocated,
         result.allocations,
         result.stock_sources,
+        frozenset(e.entry_id for e in entry_list if e.is_inspection),
     )
     result.progress = _progress_rows(sorted_orders, tracked_routings, allocated)
     return result
@@ -262,6 +271,7 @@ def _apply_stock_assignments(
     allocated: dict[tuple[int, int], _Allocated],
     allocations: list[Allocation],
     stock_sources: list[StockAssignmentSource],
+    inspection_entry_ids: frozenset[int],
 ) -> list[UnallocatedActual]:
     """作り置きの引き当てを未割当の実績から充当し、残った未割当を返す。
 
@@ -300,7 +310,11 @@ def _apply_stock_assignments(
             if take <= 0 or work_date is None:
                 continue
             remaining_qty[i] -= take
-            slot.add(take, work_date)
+            slot.add(
+                take,
+                work_date,
+                is_inspection=unallocated[i].entry_id in inspection_entry_ids,
+            )
             allocations.append(
                 Allocation(
                     order_id=order.id,
@@ -366,7 +380,7 @@ def _allocate_one(
         if capacity <= 0:
             continue
         take = min(capacity, remaining)
-        slot.add(take, work_date)
+        slot.add(take, work_date, is_inspection=entry.is_inspection)
         allocations.append(
             Allocation(
                 order_id=order.id,
@@ -421,7 +435,8 @@ def _progress_rows(
                     completed_by=completed_by,
                 )
             )
-            if slot.qty > 0:
+            # 検査の実績だけなら、受注数量を検査し終えるまで手前の工程を完了にしない（Issue #817）
+            if slot.qty > 0 and (slot.has_production or slot.qty >= order.quantity):
                 has_later_actual = True
         rows.extend(reversed(order_rows))
     return rows

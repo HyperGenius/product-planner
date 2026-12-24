@@ -289,6 +289,22 @@ class TestRecomputeTenantAllocation:
         # 受注に割り付いた仕掛かりは作り置きにしない（120 のうち 100 が受注1、20 が受注2）
         assert params["p_stock"] == []
 
+    def test_inspection_sheet_entries_are_marked_as_inspection(self):
+        # シート名で検査部門の明細を見分ける（一部検査で前の工程を完了にしないため。Issue #817）
+        tables = _tables(
+            daily_report_entries=[
+                _entry(1, 5, "プレス", sheet_name="2609製造"),
+                _entry(2, 5, "プレス", sheet_name="26年9月検査部門用不良率管理"),
+            ]
+        )
+        db = _fake_db(tables)
+
+        entries, _ = service.load_actual_entries(
+            db, TENANT, service.load_matcher(db, TENANT)
+        )
+
+        assert [e.is_inspection for e in entries] == [False, True]
+
     def test_alias_change_is_reflected_by_recomputation(self):
         tables = _tables()
         before = _fake_db(tables)
