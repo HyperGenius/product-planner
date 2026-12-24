@@ -222,6 +222,54 @@ class TestShiftProcess:
         ] == [(seeded["other_order_id"], "ORD-OTHER", "検査機")]
         assert _segments(admin_db, seeded["order_id"])[r[2]] == _expected(SEGMENTS[2])
 
+    def test_completed_process_of_other_order_does_not_overlap(
+        self, admin_db, real_supabase_client, seeded
+    ):
+        """他の受注の終わった工程は設備を使わないので、重なりに数えない（Issue #811）"""
+        r = seeded["routings"]
+        _insert(
+            admin_db,
+            "order_process_progress",
+            {
+                "tenant_id": seeded["tenant_id"],
+                "order_id": seeded["other_order_id"],
+                "process_routing_id": r[2],
+                "good_qty": 100,
+                "status": "completed",
+                "completed_by": "quantity",
+                "computed_at": "2026-11-01T00:00:00+09:00",
+            },
+        )
+
+        result = shift_process(
+            real_supabase_client,
+            seeded["tenant_id"],
+            seeded["order_id"],
+            r[2],
+            1,
+            dry_run=True,
+        )
+
+        assert result["overlaps"] == []
+
+    def test_shipped_other_order_does_not_overlap(
+        self, admin_db, real_supabase_client, seeded
+    ):
+        admin_db.table("orders").update({"status": "shipped"}).eq(
+            "id", seeded["other_order_id"]
+        ).execute()
+
+        result = shift_process(
+            real_supabase_client,
+            seeded["tenant_id"],
+            seeded["order_id"],
+            seeded["routings"][2],
+            1,
+            dry_run=True,
+        )
+
+        assert result["overlaps"] == []
+
     def test_save_replaces_target_and_later_processes(
         self, admin_db, real_supabase_client, auth_user_id, seeded
     ):

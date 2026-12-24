@@ -22,6 +22,10 @@ from app.repositories.supa_infra.master.equipment_repo import (
     EQUIPMENT_DISPLAY_COLUMNS,
     equipment_display_name,
 )
+from app.repositories.supa_infra.transaction.schedule_repo import (
+    NON_OCCUPYING_ORDER_STATUSES,
+    fetch_completed_processes,
+)
 from app.services.daily_report_name_matching_service import fetch_all_rows
 from app.services.order_simulation_service import deadline_from_schedules
 from app.utils.calendar import (
@@ -341,7 +345,10 @@ def _fetch_completed_routing_ids(db: Client, tenant_id: str, order_id: int) -> s
 def _fetch_other_segments(
     db: Client, tenant_id: str, order_id: int, plan: ShiftPlan
 ) -> list[dict[str, Any]]:
-    """ずらした後のセグメントと同じ設備・期間にかかる、他の注文のセグメント"""
+    """ずらした後のセグメントと同じ設備・期間にかかる、他の注文のセグメント。
+
+    スケジューラの空きの計算と同じく、送品済み等の受注と完了した工程の予定は除く（Issue #811）
+    """
     segments = [
         s for p in plan.processes for s in p.after if s.equipment_id is not None
     ]
@@ -355,19 +362,25 @@ def _fetch_other_segments(
         return (
             db.table(SupabaseTableName.PRODUCTION_SCHEDULES.value)
             .select(
-                "id, order_id, equipment_id, start_datetime, end_datetime,"
-                " orders(order_number), process_routings(process_name),"
+                "id, order_id, process_routing_id, equipment_id,"
+                " start_datetime, end_datetime,"
+                " orders!inner(order_number, status), process_routings(process_name),"
                 f" equipments({EQUIPMENT_DISPLAY_COLUMNS})"
             )
             .eq("tenant_id", tenant_id)
             .in_("equipment_id", equipment_ids)
             .neq("order_id", order_id)
+            .not_.in_("orders.status", NON_OCCUPYING_ORDER_STATUSES)
             .lt("start_datetime", end.isoformat())
             .gt("end_datetime", start.isoformat())
             .order("id")
         )
 
-    return fetch_all_rows(build_query)
+    rows = fetch_all_rows(build_query)
+    completed = fetch_completed_processes(db, {r["order_id"] for r in rows})
+    return [
+        r for r in rows if (r["order_id"], r["process_routing_id"]) not in completed
+    ]
 
 
 def _segment_dict(segment: Segment) -> dict[str, Any]:

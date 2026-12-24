@@ -1,4 +1,5 @@
 # backend/app/repositories/supa_infra/transaction/schedule_repo.py
+from collections.abc import Collection
 from datetime import datetime
 from typing import Any, cast
 
@@ -9,6 +10,35 @@ from app.repositories.supa_infra.master.equipment_repo import (
 )
 from app.services.daily_report_name_matching_service import fetch_all_rows
 from supabase import Client  # type: ignore
+
+# 予定が残っていても設備を使わない受注のステータス（Issue #811）
+NON_OCCUPYING_ORDER_STATUSES = ("shipped", "completed", "canceled")
+
+# 末尾の予定を探すときに1回で読む行数。たいてい最初の数行で未完了の工程に当たる
+_LAST_END_PAGE_SIZE = 50
+
+
+def fetch_completed_processes(
+    db: Client, order_ids: Collection[int]
+) -> set[tuple[int, int]]:
+    """受注のうち日報の進捗で完了した工程を (order_id, process_routing_id) で返す（Issue #811）。
+
+    進捗は `production_schedules` と直接の外部キーが無く埋め込めないので、別に読んで突き合わせる。
+    進捗の行が無い工程（日報を使っていないテナント等）は完了に含めない。
+    """
+    if not order_ids:
+        return set()
+    rows = fetch_all_rows(
+        lambda: (
+            db.table(SupabaseTableName.ORDER_PROCESS_PROGRESS.value)
+            .select("order_id, process_routing_id")
+            .in_("order_id", sorted(order_ids))
+            .eq("status", "completed")
+            .order("order_id")
+            .order("process_routing_id")
+        )
+    )
+    return {(r["order_id"], r["process_routing_id"]) for r in rows}
 
 
 def _parse_datetime(value: str) -> datetime:
@@ -36,11 +66,32 @@ class ScheduleRepository(BaseRepository):
     def __init__(self, client: Client):
         super().__init__(client, SupabaseTableName.PRODUCTION_SCHEDULES.value)
         self.client = client
+        # 進捗を読んだ受注と、そのうち完了した工程。リポジトリはリクエスト（cron は受注）ごとに
+        # 作るので、同じ計算の中で設備ごとに読み直さないためだけに持つ
+        self._progress_loaded_order_ids: set[int] = set()
+        self._completed_processes: set[tuple[int, int]] = set()
+
+    def _exclude_completed_processes(
+        self, rows: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """日報の進捗で完了した工程の予定を除く。進捗は、まだ読んでいない受注の分だけ読む"""
+        missing = {r["order_id"] for r in rows} - self._progress_loaded_order_ids
+        if missing:
+            self._completed_processes |= fetch_completed_processes(self.client, missing)
+            self._progress_loaded_order_ids |= missing
+        return [
+            r
+            for r in rows
+            if (r["order_id"], r["process_routing_id"]) not in self._completed_processes
+        ]
 
     def get_schedules_by_equipment(
         self, equipment_id: int, start: datetime, end: datetime
     ) -> list[dict[str, Any]]:
         """ギャップ計算用: 指定期間の設備スケジュールを start_datetime 昇順で取得する。
+
+        送品済み・完了・取り消しの受注と、日報の進捗で完了した工程の予定は、行が残っていても
+        設備を使わないので除く（Issue #811）。
 
         Args:
             equipment_id: 設備ID
@@ -52,16 +103,25 @@ class ScheduleRepository(BaseRepository):
         """
         res = (
             self.client.table(self.table_name)
-            .select("id, start_datetime, end_datetime")
+            .select(
+                "id, order_id, process_routing_id, start_datetime, end_datetime,"
+                " orders!inner(status)"
+            )
             .eq("equipment_id", equipment_id)
+            .not_.in_("orders.status", NON_OCCUPYING_ORDER_STATUSES)
             .lt("start_datetime", end.isoformat())
             .gt("end_datetime", start.isoformat())
             .order("start_datetime", desc=False)
             .execute()
         )
-        if not res.data:
-            return []
-        return cast(list[dict[str, Any]], res.data)
+        rows = self._exclude_completed_processes(
+            cast(list[dict[str, Any]], res.data or [])
+        )
+        # 受注 ID 等は計算サービスへ送る事実に混ざらないよう、ここで落とす（Issue #779）
+        return [
+            {key: r[key] for key in ("id", "start_datetime", "end_datetime")}
+            for r in rows
+        ]
 
     def get_start_datetimes_by_order_ids(
         self, order_ids: list[int]
@@ -82,7 +142,9 @@ class ScheduleRepository(BaseRepository):
         return cast(list[dict[str, Any]], res.data or [])
 
     def get_last_end_time(self, equipment_id: int) -> datetime | None:
-        """指定された設備IDに関連する最後のスケジュールの終了日時を取得する。
+        """指定された設備IDの、設備を使う最後のスケジュールの終了日時を取得する。
+
+        除く予定は `get_schedules_by_equipment()` と同じ（Issue #811）。
 
         Args:
             equipment_id (int): 設備の一意の識別子。
@@ -90,21 +152,28 @@ class ScheduleRepository(BaseRepository):
         Returns:
             Optional[datetime]: 最後のスケジュールの終了日時。存在しない場合はNone。
         """
-        res = (
-            self.client.table(self.table_name)
-            .select("end_datetime")
-            .eq("equipment_id", equipment_id)
-            .order("end_datetime", desc=True)
-            .limit(1)
-            .execute()
-        )
-
-        if res.data:
-            # ISO文字列をdatetimeオブジェクトに変換して返す
-            return datetime.fromisoformat(
-                res.data[0]["end_datetime"].replace("Z", "+00:00")  # type: ignore
+        offset = 0
+        while True:
+            res = (
+                self.client.table(self.table_name)
+                .select(
+                    "id, order_id, process_routing_id, end_datetime,"
+                    " orders!inner(status)"
+                )
+                .eq("equipment_id", equipment_id)
+                .not_.in_("orders.status", NON_OCCUPYING_ORDER_STATUSES)
+                .order("end_datetime", desc=True)
+                .order("id", desc=True)
+                .range(offset, offset + _LAST_END_PAGE_SIZE - 1)
+                .execute()
             )
-        return None
+            page = cast(list[dict[str, Any]], res.data or [])
+            occupying = self._exclude_completed_processes(page)
+            if occupying:
+                return _parse_datetime(occupying[0]["end_datetime"])
+            if len(page) < _LAST_END_PAGE_SIZE:
+                return None
+            offset += _LAST_END_PAGE_SIZE
 
     def create(self, schedule_data: dict[str, Any]) -> None:
         """指定されたスケジュールデータをデータベースに挿入する。

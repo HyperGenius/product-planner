@@ -128,6 +128,24 @@ if not dry_run and not routings_are_confirmed(routings):
 3. 全工程分のスケジュールセグメントを返す
 ```
 
+### 設備を使用中とみなす予定（Issue #811）
+
+空きの計算（`ScheduleRepository.get_schedules_by_equipment()`）と末尾への追加（`get_last_end_time()`）は、
+次の予定を除いて読む。予定の行は、ガントで計画と実績を比べるために残っているだけで、設備はもう使わない。
+
+- `orders.status` が `shipped` / `completed` / `canceled` の受注（`NON_OCCUPYING_ORDER_STATUSES`）
+- 日報の進捗（`order_process_progress.status`）が `completed` の工程
+
+進捗の行が無い工程（日報を使っていないテナント、日報で追わない工程）は、これまでどおり使用中とみなす。
+完了していない工程は、計画の日を過ぎていても扱いを変えない。
+
+- `order_process_progress` は `production_schedules` と直接の外部キーが無く埋め込めないので、`fetch_completed_processes()` で
+  別に読む。読むのは予定に出てきた受注の分だけで、同じリポジトリ（リクエスト、cron は受注ごとに作る）の中では同じ受注を読み直さない。
+  進捗は再計算で `completed` から戻ることがあるので、リクエストをまたいで持たない
+- 工程のずらしの重なりの判定（`schedule_shift_service._fetch_other_segments()`）も同じ条件で除く
+- Go 計算サービスのシャドー比較には、除いた後の予定が渡る（受注 ID は渡さない）
+- ガントの表示（`get_by_period()`）は除かない
+
 ### スケジューリングパラメータ設定
 
 | パラメータ | デフォルト | 説明 |
