@@ -19,6 +19,7 @@
 | `/master/daily-reports/unordered` | ③ 日報の実績を受注に引き当てる | 製品（(製品, 日報の顧客先, 行き先) のまとまり。参考の行き先・「受注を起票する」は数えない。#741 / #794） |
 | `/master/daily-reports/stock` | ④ 受注を起票するか作り置きにするか決める（＋作り置き（推定）） | 製品（「受注を起票する」の行の (製品, 日報の顧客先) のまとまり。#794） |
 | `/master/daily-reports/stock` | 参考: 作り置き（推定） | 製品（推定は (製品, 工程) ごとに出るので製品の数） |
+| `/master/daily-reports/inspections` | 検査の数が合わないロット（自動検査機と外観検査。あるときだけハブに出す。#820） | ロット |
 | `/master/daily-reports/aliases` | 参考: 登録済みの対応付け・対象外・日報の設備（管理のためのページ） | － |
 
 - ページの外枠は `DailyReportPageLayout`（`components/daily-reports/daily-report-page-layout.tsx`。ハブへ戻るリンク・件数付きの見出し・
@@ -605,6 +606,10 @@ UI文言ガイドライン（[docs/ui-writing-guidelines.md](../ui-writing-guide
   `__tests__/api/routers/daily_reports/test_daily_report_unordered_review_router.py`、integration `test_daily_report_unordered_reviews.py`
   （書き換え・NULL の顧客先・取り消し）。Frontend `components/daily-report-unordered/unordered-group-list.test.tsx`（記録・元に戻す・取り消す・
   増えた行の補足・ロール・日報の行）。MSW の既定ハンドラに `GET /daily-reports/unallocated-actuals`（空）がある
+- 検査の数が合わないロット（#820）: Backend `__tests__/unit/services/test_daily_report_inspection_lots.py`（ロットの見分け方・1%）・
+  `__tests__/api/routers/daily_reports/test_daily_report_inspection_lot_router.py`、integration `test_daily_report_entries.py` の `TestAutoInspections`。
+  Frontend `components/daily-reports/inspection-lot-list.test.tsx`・`pages.test.tsx`。判定は
+  [daily-report-agent.md](daily-report-agent.md#自動検査機と外観検査の数の突き合わせissue-820)
 - 見た目: `e2e/daily-report-hub.spec.ts`（API は `page.route()` の固定応答。スクリーンショットは `frontend/test-results/daily-report-hub/`）
 
 

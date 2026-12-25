@@ -152,6 +152,30 @@ class TestParsePendingDailyReports:
         assert summary["parsed"] == 1
         db.rpc.assert_not_called()
 
+    def test_auto_inspections_go_to_their_own_table(self, monkeypatch):
+        rows = [{"row_no": 5, "lot_raw": "A-6"}]
+        monkeypatch.setattr(
+            service,
+            "parse_daily_report_workbook",
+            lambda _content: [
+                ParsedSheet(sheet_name="2609自動検査機結果", auto_inspections=rows)
+            ],
+        )
+        db = _db([_file_row()])
+
+        summary = service.parse_pending_daily_reports(db)
+
+        assert (summary["sheets_replaced"], summary["entries_saved"]) == (1, 1)
+        db.rpc.assert_called_once_with(
+            "replace_daily_report_auto_inspections",
+            {
+                "p_tenant_id": TENANT_ID,
+                "p_source_file_id": "file-1",
+                "p_sheet_name": "2609自動検査機結果",
+                "p_rows": rows,
+            },
+        )
+
     def test_no_pending_files(self):
         db = _db([])
 

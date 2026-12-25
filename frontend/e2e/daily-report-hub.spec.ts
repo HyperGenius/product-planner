@@ -25,6 +25,22 @@ const PRODUCTS = [
   { id: 104, name: "ピンD", code: "DW-104", is_active: true, has_process: true },
 ]
 
+/** 自動検査機と外観検査の数が合わないロット（Issue #820） */
+const INSPECTION_LOTS = [
+  {
+    lot: "C-9",
+    product: "DW-101",
+    homeworker: "内職A",
+    auto_date: "2026-11-20",
+    visual_date: "2026-11-24",
+    auto_good_qty: 6060,
+    visual_qty: 5900,
+    difference: -160,
+    auto_rows: [{ sheet_name: "2611自動検査機結果", row_no: 65 }],
+    visual_rows: [{ sheet_name: "2611検査部門DW-101", row_no: 67 }],
+  },
+]
+
 function unmatched(kind: string, raw_text: string, fields: Record<string, unknown> = {}) {
   return {
     kind,
@@ -235,6 +251,7 @@ async function mockApi(
     if (path === "/daily-reports/product-processes") return json(overrides.productProcesses ?? PRODUCT_PROCESSES)
     if (path === "/daily-reports/product-processes/103") return json(COMPARISON)
     if (path === "/daily-reports/process-names") return json(["プレス", "曲げ", "溶接", "検査", "研磨"])
+    if (path === "/daily-reports/inspection-lot-differences") return json(INSPECTION_LOTS)
     return json([])
   })
 }
@@ -466,6 +483,17 @@ test.describe("日報の実績のハブと各ページ（Issue #707）", () => {
       "/orders/forecasts/22",
     )
     await screenshot(page, "stock-1920")
+  })
+
+  test("検査の数が合わないロット（ハブから開く、#820）", async ({ page }) => {
+    await open(page, "/master/daily-reports")
+    const banner = page.getByRole("region", { name: "検査の数が合わないロット" })
+    await banner.getByRole("link", { name: "確かめる" }).click({ timeout: 30000 })
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("1ロット", { timeout: 30000 })
+    await expect(page.getByText("2611自動検査機結果 65行目")).toBeVisible()
+    await screenshot(page, "inspections-1920")
+    await page.setViewportSize({ width: 1180, height: 820 })
+    await screenshot(page, "inspections-1180")
   })
 
   test("登録済みの対応付け・対象外（日報の設備）", async ({ page }) => {

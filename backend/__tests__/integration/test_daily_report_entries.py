@@ -7,6 +7,7 @@ Integration テスト: 日報明細の置き換え RPC と RLS (Issue #487)
 - パーサーの出力（日付の文字列・parse_issues の配列）が RPC 経由でそのまま保存されること
 - daily_report_entries / daily_report_sheets の RLS（所属テナントの行のみ SELECT 可・書き込み不可）
 - ユーザー JWT から RPC を実行できないこと
+- 自動検査機の結果（Issue #820）も同じ規則で、明細とは別のテーブルに置き換わること
 
 実行:
   supabase start
@@ -15,11 +16,16 @@ Integration テスト: 日報明細の置き換え RPC と RLS (Issue #487)
 
 import hashlib
 import uuid
+from datetime import date
 from typing import Any, cast
 
 import pytest
 from app.services.agent_token_service import hash_agent_token
-from app.services.daily_report_parser import parse_sheet_rows
+from app.services.daily_report_inspection_lot_service import load_lot_differences
+from app.services.daily_report_parser import (
+    parse_auto_inspection_rows,
+    parse_sheet_rows,
+)
 from postgrest.exceptions import APIError
 
 SHEET = "2609製造"
@@ -395,3 +401,116 @@ class TestDailyReportEntriesRls:
                 _entries(["2026.09.01", "A", "P-1", "工程", 1, 0]),
             )
         assert _stored(admin_db, own["id"]) == []
+
+
+# ---------------------------------------------------------------------------
+# 自動検査機の結果（Issue #820）。受注の進捗の入力とは別のテーブルに置き換える
+# ---------------------------------------------------------------------------
+AUTO_SHEET = "2612自動検査機結果"
+VISUAL_SHEET = "2612検査部門X100"
+AUTO_HEADER = ["自動検査日", "内職者", "抜き絞り日", "アミの種類", "投入数", "不良数"]
+
+
+def _auto_rows(qty: int) -> list[dict[str, Any]]:
+    parsed = parse_auto_inspection_rows(
+        AUTO_SHEET, [AUTO_HEADER, ["2026.12.01", "内職A", "2026.10.1", "A-6", qty, 0]]
+    )
+    assert parsed.auto_inspections is not None
+    return parsed.auto_inspections
+
+
+def _replace_auto(db, tenant_id: str, file_id: str, rows: list[dict[str, Any]]) -> str:
+    return (
+        db.rpc(
+            "replace_daily_report_auto_inspections",
+            {
+                "p_tenant_id": tenant_id,
+                "p_source_file_id": file_id,
+                "p_sheet_name": AUTO_SHEET,
+                "p_rows": rows,
+            },
+        )
+        .execute()
+        .data
+    )
+
+
+def _stored_auto(db, tenant_ids: list[str]) -> list[tuple[str, int]]:
+    rows = (
+        db.table("daily_report_auto_inspections")
+        .select("tenant_id, good_qty")
+        .in_("tenant_id", tenant_ids)
+        .execute()
+        .data
+    )
+    return [(r["tenant_id"], r["good_qty"]) for r in rows]
+
+
+@pytest.mark.integration
+class TestAutoInspections:
+    def test_replaced_by_newer_file_only(self, admin_db, tenants):
+        own = tenants["own"]
+        old, new = (
+            _insert_file(admin_db, own["id"], own["token_id"], at)
+            for at in ("2026-12-01T18:00:00+09:00", "2026-12-02T18:00:00+09:00")
+        )
+        assert _replace_auto(admin_db, own["id"], old, _auto_rows(100)) == "replaced"
+        assert _replace_auto(admin_db, own["id"], new, _auto_rows(200)) == "replaced"
+        assert _replace_auto(admin_db, own["id"], old, _auto_rows(100)) == "stale"
+
+        assert _stored_auto(admin_db, [own["id"]]) == [(own["id"], 200)]
+        entries = (
+            admin_db.table("daily_report_entries")
+            .select("id")
+            .eq("tenant_id", own["id"])
+            .execute()
+            .data
+        )
+        assert entries == []
+
+    def test_rejects_file_of_another_tenant(self, admin_db, tenants):
+        own, other = tenants["own"], tenants["other"]
+        file_id = _insert_file(admin_db, other["id"], other["token_id"], None)
+        with pytest.raises(APIError):
+            _replace_auto(admin_db, own["id"], file_id, _auto_rows(1))
+
+    def test_loads_differences(self, admin_db, tenants):
+        own = tenants["own"]
+        file_id = _insert_file(admin_db, own["id"], own["token_id"], None)
+        _replace_auto(admin_db, own["id"], file_id, _auto_rows(6000))
+        visual = parse_sheet_rows(
+            VISUAL_SHEET,
+            [
+                ["検査日", "内職者", "検査数", "不適合合計数", "備考"],
+                ["2026.12.02", "内職A", 5000, 0, "9/30~10/5 A-6"],
+            ],
+        )
+        admin_db.rpc(
+            "replace_daily_report_sheet_entries",
+            {
+                "p_tenant_id": own["id"],
+                "p_source_file_id": file_id,
+                "p_sheet_name": VISUAL_SHEET,
+                "p_entries": visual.entries,
+            },
+        ).execute()
+
+        [item] = load_lot_differences(admin_db, own["id"], date(2026, 12, 25))
+        assert (item.lot, item.product, item.difference) == ("A-6", "X100", -1000)
+
+    def test_user_jwt_can_only_read_own_tenant(
+        self, real_supabase_client, admin_db, tenants
+    ):
+        for tenant in tenants.values():
+            file_id = _insert_file(admin_db, tenant["id"], tenant["token_id"], None)
+            _replace_auto(admin_db, tenant["id"], file_id, _auto_rows(100))
+        own = tenants["own"]
+
+        ids = [t["id"] for t in tenants.values()]
+        assert _stored_auto(real_supabase_client, ids) == [(own["id"], 100)]
+        real_supabase_client.table("daily_report_auto_inspections").delete().eq(
+            "tenant_id", own["id"]
+        ).execute()
+        assert _stored_auto(admin_db, [own["id"]]) == [(own["id"], 100)]
+        with pytest.raises(APIError):
+            _replace_auto(real_supabase_client, own["id"], file_id, _auto_rows(1))
