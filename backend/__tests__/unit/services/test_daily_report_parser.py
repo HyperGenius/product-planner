@@ -12,7 +12,9 @@ import pytest
 from app.services.daily_report_parser import (
     INSPECTION_PROCESS_NAME,
     DailyReportParseError,
+    is_auto_inspection_sheet,
     is_inspection_sheet,
+    parse_auto_inspection_rows,
     parse_daily_report_workbook,
     parse_sheet_rows,
     parse_work_date,
@@ -490,7 +492,7 @@ class TestInspectionSheets:
         [entry] = parsed.entries
         assert (entry["customer_raw"], entry["product_raw"]) == ("顧客B", "製品B")
 
-    def test_workbook_reads_list_title_and_skips_auto_inspection(self):
+    def test_workbook_reads_list_title_and_keeps_auto_inspection_out_of_entries(self):
         def build(wb):
             wb.create_sheet("リスト").append(["顧客A向け 製品A X100のみ"])
             for name in (PRODUCT_SHEET, "2609自動検査機結果"):
@@ -498,7 +500,79 @@ class TestInspectionSheets:
                 ws.append(INSPECTION_HEADER)
                 ws.append(_inspection_row(検査日="2026.9.1", 検査数=10))
 
-        [sheet] = parse_daily_report_workbook(_workbook_bytes(build))
+        [sheet, auto] = parse_daily_report_workbook(_workbook_bytes(build))
+        # 同じロットを二重に数えないよう、自動検査機のシートからは明細を作らない
+        assert (auto.sheet_name, auto.entries) == ("2609自動検査機結果", [])
         assert sheet.sheet_name == PRODUCT_SHEET
+        assert sheet.auto_inspections is None
         assert sheet.entries[0]["product_raw"] == "X100"
         assert sheet.entries[0]["customer_raw"] == "顧客A"
+
+
+AUTO_HEADER = [
+    "自動検査日",
+    "担当者",
+    "金型番号",
+    "内職者",
+    "抜き絞り日",
+    "アミの種類",
+    "投入数",
+    "不良数",
+    "不適合内容",
+    "不良個数",
+    "不適合内容2",
+    "不良個数3",
+]
+
+
+class TestAutoInspectionSheet:
+    """自動検査機の結果 (Issue #820)。"""
+
+    def _parse(self, *rows):
+        return parse_auto_inspection_rows(
+            "2612自動検査機結果", [["説明"], AUTO_HEADER, *rows]
+        )
+
+    def test_row_is_parsed_apart_from_entries(self):
+        parsed = self._parse(
+            ["2026.12.01", "担当A", "2D", "内職A", "2026.9.30", "A-6", 6000, 10]
+        )
+        assert parsed.entries == []
+        assert parsed.auto_inspections == [
+            {
+                "row_no": 3,
+                "work_date": "2026-12-01",
+                "homeworker_raw": "内職A",
+                "drawing_date": "2026-09-30",
+                "lot_raw": "A-6",
+                "input_qty": 6000,
+                "defect_qty": 10,
+                "good_qty": 5990,
+            }
+        ]
+
+    def test_defect_falls_back_to_items_and_blank_rows_are_skipped(self):
+        parsed = self._parse(
+            ["2026.12.01", None, None, None, None, "A-6", 100, None, "x", 1, "y", 2],
+            ["2026.12.02", None, None, None, None, None, None, 0],
+        )
+        assert parsed.auto_inspections is not None
+        [row] = parsed.auto_inspections
+        assert (row["defect_qty"], row["good_qty"], row["drawing_date"]) == (
+            3,
+            97,
+            None,
+        )
+
+    def test_missing_input_quantity_has_no_good_qty(self):
+        parsed = self._parse(["2026.12.01", None, None, None, "不明", "A-6", None, 0])
+        assert parsed.auto_inspections is not None
+        assert parsed.auto_inspections[0]["good_qty"] is None
+
+    def test_no_header(self):
+        parsed = parse_auto_inspection_rows("2612自動検査機結果", [["x"]])
+        assert not parsed.header_found
+
+    @pytest.mark.parametrize("name", ["自動検査機結果 原紙", "2613自動検査機結果"])
+    def test_other_sheets_are_skipped(self, name):
+        assert not is_auto_inspection_sheet(name)

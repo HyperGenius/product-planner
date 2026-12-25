@@ -6,6 +6,7 @@ import { STOCK_LABEL } from "@/lib/daily-report-stock-utils"
 import {
   DAILY_REPORT_ALIASES_LABEL,
   DAILY_REPORT_HUB_TITLE,
+  DAILY_REPORT_INSPECTION_META,
   UNORDERED_SPARE_PERCENT,
 } from "@/lib/daily-report-worklist-utils"
 
@@ -156,6 +157,17 @@ export function DailyReportHelp() {
           ②③は加工日が直近{DEFAULT_PERIOD_MONTHS}か月（今月を含む）の実績で数えます。②③のページで期間を変えると、そのページの件数も変わります。
           加工日が空欄の実績は期間にかかわらず含めます。①・前提は期間で絞りません。③の次にやることは、すべての期間の実績で決めてから期間で絞ります。
         </p>
+      </PageHelpSection>
+      <PageHelpSection title={DAILY_REPORT_INSPECTION_META.label}>
+        <p>
+          同じロットの、自動検査機の良品数（投入数−不良数）と外観検査の検査数の差が、自動検査機の良品数の1%を超えたロットです。
+          数の書き間違いや、ロットの取り違えを見つけるためのものです。
+        </p>
+        <p>
+          直近60日に外観検査したロットを、外観検査の新しい順に並べています。ロットは、ロット番号・内職者・抜き絞りの期間で見分けます。
+          両方の日報がそろっていないロットと、相手が1つに決まらないロットは出ません。
+        </p>
+        <p>日報の Excel を直すと、次の取り込みの後に一覧から消えます。受注の進捗には外観検査の数だけを使っています。</p>
       </PageHelpSection>
       <PageHelpSection title={`${STOCK_LABEL}（参考）`}>
         <p>

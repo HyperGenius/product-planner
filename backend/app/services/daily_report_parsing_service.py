@@ -103,18 +103,25 @@ def _parse_one(db: Client, file_row: dict[str, Any], summary: dict[str, int]) ->
             )
             summary["sheets_without_header"] += 1
             continue
+        # 自動検査機の結果は進捗の明細に入れず、専用のテーブルに置き換える（Issue #820）
+        if sheet.auto_inspections is not None:
+            rpc_name, rows_param = "replace_daily_report_auto_inspections", "p_rows"
+            rows = sheet.auto_inspections
+        else:
+            rpc_name, rows_param = "replace_daily_report_sheet_entries", "p_entries"
+            rows = sheet.entries
         rpc_result = db.rpc(
-            "replace_daily_report_sheet_entries",
+            rpc_name,
             {
                 "p_tenant_id": tenant_id,
                 "p_source_file_id": file_id,
                 "p_sheet_name": sheet.sheet_name,
-                "p_entries": sheet.entries,
+                rows_param: rows,
             },
         ).execute()
         if rpc_result.data == "replaced":
             summary["sheets_replaced"] += 1
-            summary["entries_saved"] += len(sheet.entries)
+            summary["entries_saved"] += len(rows)
         else:
             summary["sheets_stale"] += 1
 

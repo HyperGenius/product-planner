@@ -22,6 +22,7 @@ from app.routers.cron import (
     parse_shipment_files_router,
 )
 from app.routers.daily_reports import (
+    daily_report_inspection_lot_router,
     daily_report_names_router,
     daily_report_product_process_router,
     daily_report_progress_router,
@@ -89,6 +90,7 @@ app.include_router(customer_router)
 app.include_router(customer_contact_router)
 app.include_router(customer_trade_flow_router)
 app.include_router(customer_extraction_prompt_router)
+app.include_router(daily_report_inspection_lot_router)
 app.include_router(daily_report_names_router)
 app.include_router(daily_report_product_process_router)
 app.include_router(daily_report_progress_router)

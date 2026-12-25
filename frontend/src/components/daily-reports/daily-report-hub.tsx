@@ -8,6 +8,7 @@ import type { DailyReportWorkCounts } from "@/hooks/use-daily-report-worklist"
 import { allocatedRatio, formatPercent, ratio } from "@/lib/daily-report-coverage-utils"
 import {
   DAILY_REPORT_ALIASES_LABEL,
+  DAILY_REPORT_INSPECTION_META,
   DAILY_REPORT_PREREQUISITE_META,
   DAILY_REPORT_STOCK_META,
   DAILY_REPORT_WORK_META,
@@ -120,6 +121,35 @@ function BannerLine({ text, children }: { text: string; children: ReactNode }) {
       </p>
       {children}
     </div>
+  )
+}
+
+/**
+ * 検査の数が合わないロット（Issue #820）。あるとき・取得に失敗したときだけ出す。
+ * ①〜④を片付ける前提ではないので、前提バナーとは分けて作業のキューの下に置く
+ */
+export function DailyReportInspectionBanner({ count }: { count: WorkCount }) {
+  const { label, unit } = DAILY_REPORT_INSPECTION_META
+  if (!count.isError && !count.value) return null
+  return (
+    <section
+      aria-label={label}
+      className="rounded-lg border border-amber-300 bg-amber-50 text-sm text-amber-950"
+    >
+      <BannerLine
+        text={
+          count.isError
+            ? `${label}を取得できませんでした`
+            : `${label}が${formatWorkCount(count, unit)}あります`
+        }
+      >
+        {!count.isError && (
+          <Button asChild size="sm" variant="outline" className="bg-white">
+            <Link href={dailyReportPageHref("inspections")}>確かめる</Link>
+          </Button>
+        )}
+      </BannerLine>
+    </section>
   )
 }
 

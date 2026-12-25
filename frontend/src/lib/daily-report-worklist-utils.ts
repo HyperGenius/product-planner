@@ -43,6 +43,7 @@ export const DAILY_REPORT_PAGES = [
   "processes",
   "unordered",
   "stock",
+  "inspections",
   "aliases",
 ] as const
 export type DailyReportPage = (typeof DAILY_REPORT_PAGES)[number]
@@ -139,6 +140,12 @@ export const DAILY_REPORT_PREREQUISITE_PRODUCT_UNIT = "品名"
 export const DAILY_REPORT_STOCK_META: DailyReportWorkMeta = {
   label: `${STOCK_LABEL}（推定）`,
   unit: "製品",
+}
+
+/** 自動検査機と外観検査の数が合わないロット（Issue #820）。①〜④の順とは関係なく、あるときだけハブに出す */
+export const DAILY_REPORT_INSPECTION_META: DailyReportWorkMeta = {
+  label: "検査の数が合わないロット",
+  unit: "ロット",
 }
 
 /**

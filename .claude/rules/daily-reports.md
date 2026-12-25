@@ -2,6 +2,7 @@
 paths:
   - "backend/app/**/*daily_report*"
   - "backend/app/routers/daily_reports/**"
+  - "frontend/src/**/*inspection-lot*"
   - "backend/app/routers/agent/**"
   - "backend/app/routers/cron/*daily_report*"
   - "backend/app/routers/master/untracked_process_names.py"
@@ -36,7 +37,9 @@ paths:
   `is_inspection_sheet(sheet_name)` で見分ける（明細を読んで `ActualEntry` を作る処理では `is_inspection` を渡す）。工程名は `外観検査` に固定。
   検査はロットごとに進むので、**検査の実績は受注数量に達するまで前の工程を完了にしない**（完了にすると設備の予定まで空きになる）。
   1製品だけのシートの商品名は**シート名の品番**にする（見出しの品名だと、品番の無い重複製品に結び付き製造の実績と分かれる）。
-  自動検査機の結果は同じロットをこの後で外観検査しているので、進捗の明細に足さない（二重計上になる）
+  自動検査機の結果は同じロットをこの後で外観検査しているので、進捗の明細に足さない（二重計上になる）。
+  別のテーブル `daily_report_auto_inspections` に置き、外観検査との数の突き合わせ（Issue #820、`daily_report_inspection_lots`）にだけ使う。
+  **ロット番号は抜き絞りの期間が変わると使い回される**ので、ロットを扱う処理は内職者・期間も合わせて見分け、決まらないロットは要確認に出さない
 - **日報の名寄せ（Issue #488）**: 明細の設備・工程・顧客・製品の照合結果は `daily_report_entries` に**保存せず**、
   `daily_report_name_matching_service.load_matcher(db, tenant_id).match_entry(entry)` で都度解決する（辞書・マスタの変更を
   再照合なしで過去の明細へ反映するため）。照合は表記単位で決まるので、表記の一覧は RPC `daily_report_name_stats` で集計して

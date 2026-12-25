@@ -17,8 +17,8 @@ Storage・DB から切り離した純粋関数。ブックのバイト列から�
   日報と同じ書き方）、顧客先は `リスト` シートの1行目の見出し「<顧客>向け <製品> <品番>のみ」から補う。
   見出しの製品名は使わない（品名で照合すると、品番の無い重複製品に結び付き製造の実績と別の製品になる）
 * 工程の列は無い。すべて外観検査とみなす
-* 自動検査機の結果（`YYMM自動検査機結果`）は**読まない**。同じロットをこの後で外観検査しているので、
-  足すと二重計上になる
+* 自動検査機の結果（`YYMM自動検査機結果`）は**明細にしない**。同じロットをこの後で外観検査しているので、
+  足すと二重計上になる。外観検査の数との突き合わせ用に `ParsedSheet.auto_inspections` で別に返す（Issue #820）
 """
 
 import calendar
@@ -42,6 +42,8 @@ _INSPECTION_SHEET_PATTERN = re.compile(r"^(\d{2})年(\d{1,2})月検査部門用�
 _INSPECTION_PRODUCT_SHEET_PATTERN = re.compile(
     r"^(\d{2})(\d{2})検査部門([A-Za-z0-9-]+)$"
 )
+# 自動検査機の結果のシート（Issue #820）。明細にしないので `sheet_period()` の対象に含めない
+_AUTO_INSPECTION_SHEET_PATTERN = re.compile(r"^(\d{2})(\d{2})自動検査機結果$")
 # 検査の明細の工程名。日報に工程の列が無いので、工程マスタの呼び名に合わせて固定する
 INSPECTION_PROCESS_NAME = "外観検査"
 # 1製品だけのシートの顧客先を引くシートと、その1行目の見出し
@@ -80,11 +82,20 @@ _INSPECTION_HEADER_NAMES: dict[str, str] = {
     "defect_total": "不適合合計数",
     "lot_no": "ロットNo",
 }
+# 自動検査機のシートの列。ロットは `アミの種類` の列に書かれている
+_AUTO_INSPECTION_HEADER_NAMES: dict[str, str] = {
+    "work_date": "自動検査日",
+    "homeworker": "内職者",
+    "drawing_date": "抜き絞り日",
+    "lot": "アミの種類",
+    "processed_qty": "投入数",
+    "defect_total": "不良数",
+}
 # 備考欄のヘッダは説明文（`4M変更+3H金型に…備考欄`）なので部分一致で引く
 _NOTE_HEADER_KEYWORD = "備考"
 # 個別の不適合数（複数列）。不適合合計数のキャッシュ値が無いときの代替に使う
-# （検査部門のシートは Excel のテーブルなので `不適合数3` のように番号が付く）
-_DEFECT_ITEM_HEADER = re.compile(r"^不適合数\d*$")
+# （検査部門のシートは Excel のテーブルなので `不適合数3` のように番号が付く。自動検査機のシートは `不良個数`）
+_DEFECT_ITEM_HEADER = re.compile(r"^(?:不適合数|不良個数)\d*$")
 
 
 class DailyReportParseError(Exception):
@@ -95,6 +106,8 @@ class DailyReportParseError(Exception):
 class ParsedSheet:
     sheet_name: str
     entries: list[dict[str, Any]] = field(default_factory=list)
+    # 自動検査機のシートの行（Issue #820）。自動検査機のシートでなければ None（明細と混ぜない）
+    auto_inspections: list[dict[str, Any]] | None = None
     # ヘッダ行（`加工日`）が見つからなかった。この場合は明細を置き換えない
     header_found: bool = True
 
@@ -136,6 +149,17 @@ def is_inspection_sheet(sheet_name: str) -> bool:
     )
 
 
+def is_auto_inspection_sheet(sheet_name: str) -> bool:
+    """自動検査機の結果のシートか（Issue #820）。"""
+    m = _AUTO_INSPECTION_SHEET_PATTERN.fullmatch(sheet_name)
+    return _period_from_match(m) is not None
+
+
+def is_single_product_inspection_sheet(sheet_name: str) -> bool:
+    """1製品だけの検査シートか。備考にロットを書くのはこのシートだけ（Issue #820）。"""
+    return _INSPECTION_PRODUCT_SHEET_PATTERN.fullmatch(sheet_name) is not None
+
+
 def sheet_period(sheet_name: str) -> tuple[int, int] | None:
     """`2609製造` → (2026, 9)。対象シートでなければ None。"""
     m = (
@@ -143,6 +167,10 @@ def sheet_period(sheet_name: str) -> tuple[int, int] | None:
         or _INSPECTION_SHEET_PATTERN.fullmatch(sheet_name)
         or _INSPECTION_PRODUCT_SHEET_PATTERN.fullmatch(sheet_name)
     )
+    return _period_from_match(m)
+
+
+def _period_from_match(m: re.Match[str] | None) -> tuple[int, int] | None:
     if not m:
         return None
     month = int(m.group(2))
@@ -444,6 +472,58 @@ def parse_sheet_rows(
     return parsed
 
 
+def parse_auto_inspection_rows(
+    sheet_name: str, rows: Iterable[Sequence[Any]]
+) -> ParsedSheet:
+    """自動検査機のシートの行（Issue #820）。投入数もロットも無い行は飛ばす。"""
+    period = _period_from_match(_AUTO_INSPECTION_SHEET_PATTERN.fullmatch(sheet_name))
+    if period is None:
+        raise ValueError(f"not an auto inspection sheet: {sheet_name}")
+
+    all_rows = [tuple(r) for r in rows]
+    header = _find_header(all_rows, _AUTO_INSPECTION_HEADER_NAMES)
+    if header is None:
+        return ParsedSheet(
+            sheet_name=sheet_name, auto_inspections=[], header_found=False
+        )
+    header_index, columns, defect_items = header
+
+    parsed: list[dict[str, Any]] = []
+    for row_index in range(header_index + 1, len(all_rows)):
+        row = all_rows[row_index]
+        lot = _to_text(_cell(row, columns, "lot"))
+        raw_input = _cell(row, columns, "processed_qty")
+        if lot is None and raw_input is None:
+            continue
+        work_date, _ = parse_work_date(_cell(row, columns, "work_date"), period)
+        input_qty, _ = _to_int(raw_input)
+        defect_qty, _ = _defect_qty(row, columns, defect_items)
+        parsed.append(
+            {
+                "row_no": row_index + 1,
+                "work_date": work_date.isoformat() if work_date else None,
+                "homeworker_raw": _to_text(_cell(row, columns, "homeworker")),
+                "drawing_date": _plain_date(_cell(row, columns, "drawing_date")),
+                "lot_raw": lot,
+                "input_qty": input_qty,
+                "defect_qty": defect_qty,
+                "good_qty": None
+                if input_qty is None
+                else max(input_qty - (defect_qty or 0), 0),
+            }
+        )
+    return ParsedSheet(sheet_name=sheet_name, auto_inspections=parsed)
+
+
+def _plain_date(value: Any) -> str | None:
+    """日付のセルをそのまま読む（抜き絞り日は数か月前のことがあり、シートの年月で補正できない）。"""
+    if value is None:
+        return None
+    parts, _ = _date_parts(value)
+    parsed = _safe_date(*parts) if parts else None
+    return parsed.isoformat() if parsed else None
+
+
 def _read_list_title(workbook: Any) -> Any:
     """`リスト` シートの A1。1製品だけの検査シートがあるブックでだけ読む。"""
     if _LIST_SHEET_NAME not in workbook.sheetnames or not any(
@@ -458,7 +538,7 @@ def _read_list_title(workbook: Any) -> Any:
 
 
 def parse_daily_report_workbook(content: bytes) -> list[ParsedSheet]:
-    """ブック中の対象シート（製造・検査）をすべてパースする。
+    """ブック中の対象シート（製造・検査・自動検査機）をすべてパースする。
 
     数式セル（不適合合計数）はキャッシュ値を読む（`data_only=True`）。
     読み込めないファイルは `DailyReportParseError`。
@@ -475,7 +555,8 @@ def parse_daily_report_workbook(content: bytes) -> list[ParsedSheet]:
         sheets: list[ParsedSheet] = []
         list_title = _read_list_title(workbook)
         for worksheet in workbook.worksheets:
-            if sheet_period(worksheet.title) is None:
+            is_auto = is_auto_inspection_sheet(worksheet.title)
+            if not is_auto and sheet_period(worksheet.title) is None:
                 continue
             # read_only モードはファイルに記録された使用範囲（dimensions）だけを読むため、
             # 作成元によって範囲が実データより狭いことがある。範囲を捨てて全行を読む。
@@ -483,7 +564,11 @@ def parse_daily_report_workbook(content: bytes) -> list[ParsedSheet]:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", UserWarning)
                 rows = list(worksheet.iter_rows(values_only=True))
-            sheets.append(parse_sheet_rows(worksheet.title, rows, list_title))
+            sheets.append(
+                parse_auto_inspection_rows(worksheet.title, rows)
+                if is_auto
+                else parse_sheet_rows(worksheet.title, rows, list_title)
+            )
         return sheets
     finally:
         workbook.close()

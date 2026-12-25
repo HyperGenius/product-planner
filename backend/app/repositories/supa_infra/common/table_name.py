@@ -38,6 +38,8 @@ class SupabaseTableName(Enum):
     UNTRACKED_PROCESS_NAMES = "untracked_process_names"
     CUSTOMER_NAME_ALIASES = "customer_name_aliases"
     DAILY_REPORT_ENTRIES = "daily_report_entries"
+    # 自動検査機の結果（進捗には使わない。Issue #820）
+    DAILY_REPORT_AUTO_INSPECTIONS = "daily_report_auto_inspections"
     DAILY_REPORT_IGNORED_NAMES = "daily_report_ignored_names"
     TENANT_INTERNAL_SENDERS = "tenant_internal_senders"
     DAILY_REPORT_SHEETS = "daily_report_sheets"

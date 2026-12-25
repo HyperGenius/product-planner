@@ -19,6 +19,7 @@ import LegacyCoveragePage from "../daily-report-coverage/page"
 import LegacyNamesPage from "../daily-report-names/page"
 import DailyReportAliasesPage from "./aliases/page"
 import DailyReportCustomersPage from "./customers/page"
+import DailyReportInspectionsPage from "./inspections/page"
 import DailyReportHubPage from "./page"
 import DailyReportProcessesPage from "./processes/page"
 import DailyReportProductsPage from "./products/page"
@@ -369,6 +370,53 @@ describe("日報の実績のハブ（Issue #707）", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("日報の表記を取得できませんでした")
   })
 
+  it("検査の数が合わないロットは、あるときだけ件数を出して一覧へ移る（Issue #820）", async () => {
+    mockSources()
+    const { unmount } = render(<DailyReportHubPage />)
+    await screen.findByRole("link", { name: /^① 日報の製品をつなぐ 2品名/ })
+    expect(screen.queryByRole("region", { name: "検査の数が合わないロット" })).toBeNull()
+    unmount()
+
+    server.use(
+      http.get(`${API_BASE}/daily-reports/inspection-lot-differences`, () =>
+        HttpResponse.json([
+          {
+            lot: "C-9",
+            product: "X100",
+            homeworker: "内職A",
+            auto_date: "2026-09-10",
+            visual_date: "2026-09-11",
+            auto_good_qty: 6000,
+            visual_qty: 5800,
+            difference: -200,
+            auto_rows: [{ sheet_name: "2609自動検査機結果", row_no: 12 }],
+            visual_rows: [{ sheet_name: "2609検査部門X100", row_no: 20 }],
+          },
+        ]),
+      ),
+    )
+    render(<DailyReportHubPage />)
+    const banner = await screen.findByRole("region", { name: "検査の数が合わないロット" })
+    expect(banner).toHaveTextContent("検査の数が合わないロットが1ロットあります")
+    expect(within(banner).getByRole("link", { name: "確かめる" })).toHaveAttribute(
+      "href",
+      "/master/daily-reports/inspections",
+    )
+  })
+
+  it("検査の数の取得に失敗したら、失敗したことを出す（Issue #820）", async () => {
+    mockSources()
+    server.use(
+      http.get(`${API_BASE}/daily-reports/inspection-lot-differences`, () =>
+        HttpResponse.json({ detail: "error" }, { status: 500 }),
+      ),
+    )
+    render(<DailyReportHubPage />)
+    expect(
+      await screen.findByText("検査の数が合わないロットを取得できませんでした"),
+    ).toBeInTheDocument()
+  })
+
   it("画面に内部の言葉・仕組みの説明を出さず、ヘルプに置く", async () => {
     mockSources()
     render(<DailyReportHubPage />)
@@ -396,6 +444,7 @@ describe("日報の実績の各ページ（Issue #707）", () => {
     ["② 製品の工程を日報に合わせる", DailyReportProcessesPage],
     ["③ 日報の実績を受注に引き当てる", DailyReportUnorderedPage],
     ["④ 受注を起票するか作り置きにするか決める", DailyReportStockPage],
+    ["検査の数が合わないロット", DailyReportInspectionsPage],
     ["登録済みの対応付け・対象外", DailyReportAliasesPage],
   ]
 
