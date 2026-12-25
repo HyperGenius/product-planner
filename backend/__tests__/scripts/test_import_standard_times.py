@@ -21,6 +21,7 @@ from scripts.import_standard_times import (
     load_process_map,
     load_restore_changes,
     load_table,
+    norm_product,
     write_backup,
 )
 
@@ -74,7 +75,7 @@ class TestBuildPlan:
         products = [_product(1, "A-1")]
         routings = [_routing(11, 1, "切 断"), _routing(12, 1, "研磨")]
 
-        plan = build_plan(rows, products, routings, apply_setup=True)
+        plan = build_plan(rows, products, routings)
 
         assert [(c.routing_id, c.new_unit, c.new_setup) for c in plan.changes] == [
             (11, "3.2727", 2400)
@@ -82,25 +83,15 @@ class TestBuildPlan:
         assert plan.blank == 1
         after = _after(routings, plan.changes)
         assert find_differences(routings, after, plan.changes) == []
-        again = build_plan(rows, products, after, apply_setup=True)
+        again = build_plan(rows, products, after)
         assert again.changes == []
         assert again.unchanged == 1
-
-    def test_setup_is_held_without_flag(self) -> None:
-        plan = build_plan(
-            [_row(5, "A-1", ("切断", 1200), setup=40)],
-            [_product(1, "A-1")],
-            [_routing(11, 1, "切断")],
-        )
-        assert plan.changes[0].new_setup == 0
-        assert _reasons(plan) == ["段取り時間（--apply-setup の指定なし）"]
 
     def test_blank_rate_keeps_setup_too(self) -> None:
         plan = build_plan(
             [_row(5, "A-1", ("切断", None), setup=40)],
             [_product(1, "A-1")],
             [_routing(11, 1, "切断")],
-            apply_setup=True,
         )
         assert plan.changes == []
         assert _reasons(plan) == ["標準工数が空欄なので段取り時間も反映しない"]
@@ -189,6 +180,15 @@ class TestBuildPlan:
         assert [c.routing_id for c in plan.changes] == [11, 12, 13]
         assert _reasons(plan) == ["標準工数の桁が同じ工程名の他の行と大きく違う"]
 
+        accepted = build_plan(
+            rows,
+            [_product(i, f"P{i}") for i in range(4)],
+            [_routing(10 + i, i, "洗浄") for i in range(4)],
+            accepted_rows=frozenset({5}),
+        )
+        assert [c.routing_id for c in accepted.changes] == [10, 11, 12, 13]
+        assert accepted.held == []
+
     @pytest.mark.parametrize("rate", [0, -1, "要確認", True])
     def test_invalid_rate_is_held(self, rate: Any) -> None:
         plan = build_plan(
@@ -258,3 +258,27 @@ def test_load_process_map(tmp_path: Path) -> None:
     path.write_text("a,b\n", encoding="utf-8")
     with pytest.raises(StandardTimeError):
         load_process_map(str(path))
+
+
+@pytest.mark.parametrize(
+    ("table", "master"),
+    [
+        ("φ99.5×77L ABC 50", "99.5φ X 77L ＡＢＣ50"),
+        ("Φ99.5x77L", "φ99.5×77L"),
+        ("ﾏﾄﾒ　99Z x A", "99Z×A"),
+    ],
+)
+def test_norm_product_absorbs_notation(table: str, master: str) -> None:
+    assert norm_product(table) == norm_product(master)
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        ("φ99.5×77L", "φ99.2×77L"),
+        ("φ90×88L", "Zφ90×88L"),
+        ("φ91xφ88x66L", "φ91x88x66L"),
+    ],
+)
+def test_norm_product_keeps_different_products(one: str, other: str) -> None:
+    assert norm_product(one) != norm_product(other)

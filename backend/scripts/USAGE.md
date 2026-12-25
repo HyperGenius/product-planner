@@ -330,7 +330,7 @@ python scripts/import_standard_times.py --xlsx <表.xlsx> --tenant-id <tenant_uu
 python scripts/import_standard_times.py --xlsx <表.xlsx> --process-map <対応表.csv> \
     --tenant-id <tenant_uuid> --db-url "<接続URL>"
 
-# 3. 承認を得てから適用（段取り時間も反映するなら、2 と 3 の両方に --apply-setup を付ける）
+# 3. 承認を得てから適用（桁違いでも正しいと確かめた行は、2 と 3 の両方に --accept-row <行番号> を付ける）
 python scripts/import_standard_times.py --xlsx <表.xlsx> --process-map <対応表.csv> \
     --tenant-id <tenant_uuid> --db-url "<接続URL>" --backup <控え.json> --execute
 

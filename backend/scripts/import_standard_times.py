@@ -6,8 +6,7 @@
 
   - 標準工数 = 1人・1台が1時間に作る個数 → unit_time_seconds = 3600 ÷ 標準工数
   - 段取り時間 = 分                       → setup_time_seconds = 分 × 60
-  - 段取り時間の列は1つだけで、1番目の工程の隣にある。1番目の工程の段取りとして扱ってよいかは
-    未確認なので、`--apply-setup` を付けたときだけ反映する
+  - 段取り時間の列は1つだけで、1番目の工程の隣にある。1番目の工程の段取りとして扱う
 
 ## このスクリプトがやること / やらないこと
 
@@ -17,7 +16,7 @@
              標準工数が空欄の工程と内職・外注の工程の変更、曖昧一致の適用
 
 製品は `import_zumen_products.py` と同じ正規化（NFKC → 空白除去 → 大文字化）で、表の商品名と
-products の code / name を突き合わせる。工程名も同じ正規化で突き合わせ、名前が違う工程は対応表
+products の code / name を突き合わせる（製品名だけ × と x、径の記号の位置等も揃える。`norm_product()`）。工程名も同じ正規化で突き合わせ、名前が違う工程は対応表
 （`--process-map`、列は `table_name,master_name`）にあるものだけを寄せる。
 
 次のものは反映せず、理由を付けて一覧に出す（正しいと確かめたものは製品マスタの画面で直す）:
@@ -25,7 +24,8 @@ products の code / name を突き合わせる。工程名も同じ正規化で�
   - 製品が見つからない / 候補が複数ある行
   - 同じ製品の行が複数あり、値が違うもの
   - 工程が見つからない / 1:1 に決まらないもの
-  - 同じ工程名の中央値と 10 倍以上違う値（個数でなく分を書いた可能性がある）
+  - 同じ工程名の中央値と 10 倍以上違う値（個数でなく分を書いた可能性がある）。正しいと確かめた行は
+    `--accept-row <行番号>` で反映できる
 
 ## DB 接続
 
@@ -153,6 +153,16 @@ def norm(value: str | None) -> str:
     return re.sub(r"\s", "", unicodedata.normalize("NFKC", value or "")).upper()
 
 
+def norm_product(value: str | None) -> str:
+    """norm() に加え、製品名の書き方の違いのうち、意味が変わらないものを揃える。
+
+    × と x、径の記号の位置（99.5φ と φ99.5）、表だけに付く先頭の「マトメ」。
+    寸法・材質・顧客名の接頭辞は別の製品を表すことがあるので、残して不一致のままにする。
+    """
+    text = norm(value).replace("×", "X").removeprefix("マトメ")
+    return re.sub(r"(?<![Φ\d.])(\d+(?:\.\d+)?)Φ", r"Φ\1", text)
+
+
 def unit_seconds(rate: Any) -> Decimal:
     return (Decimal(3600) / Decimal(str(rate))).quantize(_UNIT_QUANTUM)
 
@@ -251,13 +261,13 @@ def _match_products(
     """表の行を製品に 1:1 で対応させる。対応しない行は plan.held に積む。"""
     by_key: dict[str, dict[int, dict[str, Any]]] = defaultdict(dict)
     for product in products:
-        for key in (norm(product["code"]), norm(product["name"])):
+        for key in (norm_product(product["code"]), norm_product(product["name"])):
             if key:
                 by_key[key][product["id"]] = product
 
     rows_by_product: dict[int, list[TableRow]] = defaultdict(list)
     for row in rows:
-        found = by_key.get(norm(row.product_name), {})
+        found = by_key.get(norm_product(row.product_name), {})
         if len(found) == 1:
             rows_by_product[next(iter(found))].append(row)
         elif not found:
@@ -298,16 +308,17 @@ class Typical:
 
     rates: dict[str, float]  # 正規化した工程名ごとの標準工数の中央値
     setup: float | None  # 段取り時間の中央値
+    accepted_rows: frozenset[int] = frozenset()  # 桁違いでも正しいと確かめた表の行
 
 
-def _typical_values(rows: list[TableRow]) -> Typical:
+def _typical_values(rows: list[TableRow], accepted_rows: frozenset[int]) -> Typical:
     rates: dict[str, list[float]] = defaultdict(list)
     setups = [r.setup_minutes for r in rows if _is_positive_number(r.setup_minutes)]
     for row in rows:
         for p in row.processes:
             if _is_positive_number(p.rate):
                 rates[norm(p.name)].append(p.rate)
-    return Typical(_medians(rates), _medians({"": setups}).get(""))
+    return Typical(_medians(rates), _medians({"": setups}).get(""), accepted_rows)
 
 
 def _hold(plan: Plan, row: TableRow, reason: str, detail: str) -> None:
@@ -366,7 +377,7 @@ def _new_unit(
     rate_median = typical.rates.get(norm(p.name))
     if not _is_positive_number(p.rate):
         _hold(plan, row, "標準工数が正の数でない", value)
-    elif _is_outlier(p.rate, rate_median):
+    elif row.row_no not in typical.accepted_rows and _is_outlier(p.rate, rate_median):
         _hold(
             plan,
             row,
@@ -378,9 +389,7 @@ def _new_unit(
     return None
 
 
-def _new_setup(
-    row: TableRow, typical: Typical, apply_setup: bool, plan: Plan
-) -> int | None:
+def _new_setup(row: TableRow, typical: Typical, plan: Plan) -> int | None:
     """1番目の工程に反映する段取り時間（秒）。反映しないときは None を返す。"""
     minutes = row.setup_minutes
     if minutes is None:
@@ -388,15 +397,15 @@ def _new_setup(
     value = f"{row.processes[0].name} 段取り={minutes}分"
     if not _is_positive_number(minutes):
         _hold(plan, row, "段取り時間が正の数でない", value)
-    elif _is_outlier(minutes, typical.setup):
+    elif row.row_no not in typical.accepted_rows and _is_outlier(
+        minutes, typical.setup
+    ):
         _hold(
             plan,
             row,
             "段取り時間の桁が他の行と大きく違う",
             f"{value} 中央値={typical.setup:g}分",
         )
-    elif not apply_setup:
-        _hold(plan, row, "段取り時間（--apply-setup の指定なし）", value)
     else:
         return round(minutes * 60)
     return None
@@ -407,11 +416,11 @@ def build_plan(
     products: list[dict[str, Any]],
     routings: list[dict[str, Any]],
     process_map: dict[str, set[str]] | None = None,
-    apply_setup: bool = False,
+    accepted_rows: frozenset[int] = frozenset(),
 ) -> Plan:
     """表と DB の現在の値から、変更する工程と反映しない行を決める。"""
     plan = Plan()
-    typical = _typical_values(rows)
+    typical = _typical_values(rows, accepted_rows)
     routings_by_product: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for routing in routings:
         routings_by_product[routing["product_id"]].append(routing)
@@ -430,7 +439,7 @@ def build_plan(
             )
             old_setup = routing["setup_time_seconds"]
             unit = _new_unit(row, row.processes[index], typical, plan)
-            setup = _new_setup(row, typical, apply_setup, plan) if index == 0 else None
+            setup = _new_setup(row, typical, plan) if index == 0 else None
             change = Change(
                 routing_id=routing["id"],
                 old_setup=old_setup,
@@ -629,9 +638,9 @@ def print_changes(changes: list[Change]) -> None:
     for c in changes:
         parts = []
         if c.old_unit != c.new_unit:
-            # 0 の工程は倍率を出せない
-            new = Decimal(c.new_unit)
-            ratio = f"（今の値は {Decimal(c.old_unit) / new:.1f} 倍）" if new else ""
+            old, new = Decimal(c.old_unit), Decimal(c.new_unit)
+            # どちらかが 0 だと倍率を出せない
+            ratio = f"（{float(new / old):.2g} 倍）" if old and new else ""
             parts.append(f"標準時間 {c.old_unit} → {c.new_unit} 秒{ratio}")
         if c.old_setup != c.new_setup:
             parts.append(f"段取り {c.old_setup} → {c.new_setup} 秒")
@@ -691,7 +700,13 @@ def run(args: argparse.Namespace) -> None:
         print(
             f"標準工数表: {len(rows)} 行 / 製品: {len(products)} 件 / 工程: {len(routings)} 件"
         )
-        plan = build_plan(rows, products, routings, process_map, args.apply_setup)
+        plan = build_plan(
+            rows,
+            products,
+            routings,
+            process_map,
+            frozenset(args.accept_row),
+        )
         print_plan(plan)
         changes = plan.changes
 
@@ -718,9 +733,11 @@ def main() -> None:
     source.add_argument("--restore", help="控えのファイル。更新前の値に戻す")
     parser.add_argument("--process-map", help="工程名の対応表（CSV）")
     parser.add_argument(
-        "--apply-setup",
-        action="store_true",
-        help="段取り時間を1番目の工程に反映する（既定は反映しない）",
+        "--accept-row",
+        type=int,
+        action="append",
+        default=[],
+        help="桁が大きく違っても正しいと確かめた表の行番号（複数回指定できる）",
     )
     parser.add_argument("--tenant-id", required=True, type=uuid.UUID)
     parser.add_argument("--db-url", required=True, help="接続 URL（CLAUDE.md 参照）")
