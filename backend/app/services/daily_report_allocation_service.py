@@ -21,6 +21,7 @@ from app.services.daily_report_allocator import (
     OrderRef,
     RoutingRef,
     StockAssignment,
+    TradeFlow,
     allocate_actuals,
     is_untracked,
 )
@@ -267,6 +268,26 @@ def load_untracked_process_names(db: Client, tenant_id: str) -> frozenset[str]:
     )
 
 
+def load_trade_flows(db: Client, tenant_id: str) -> frozenset[TradeFlow]:
+    """商流（日報の顧客先と受注の顧客が違う製品。Issue #744）。"""
+    rows = fetch_all_rows(
+        lambda: (
+            db.table(SupabaseTableName.CUSTOMER_TRADE_FLOWS.value)
+            .select("id, product_id, report_customer_id, order_customer_id")
+            .eq("tenant_id", tenant_id)
+            .order("id")
+        )
+    )
+    return frozenset(
+        TradeFlow(
+            product_id=int(row["product_id"]),
+            report_customer_id=int(row["report_customer_id"]),
+            order_customer_id=int(row["order_customer_id"]),
+        )
+        for row in rows
+    )
+
+
 def _iso(value: date | None) -> str | None:
     return value.isoformat() if value else None
 
@@ -345,6 +366,7 @@ def recompute_tenant_allocation(
         routings,
         load_stock_assignments(db, tenant_id),
         untracked_process_names=untracked,
+        trade_flows=load_trade_flows(db, tenant_id),
     )
     progress, unallocated = _rpc_payload(result)
     # 照合状況の画面（#542）用に、照合済み・未照合の数量を加工月ごとに残す

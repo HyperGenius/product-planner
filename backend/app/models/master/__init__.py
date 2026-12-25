@@ -4,6 +4,10 @@ from .customer_contact_schemas import (
     CustomerContactResponse,
 )
 from .customer_schemas import CustomerCreateSchema, CustomerUpdateSchema
+from .customer_trade_flow_schemas import (
+    CustomerTradeFlowCreateSchema,
+    CustomerTradeFlowResponse,
+)
 from .process_routings import (
     RoutingBulkItem,
     RoutingCreate,
@@ -34,6 +38,8 @@ __all__ = [
     "CustomerContactResponse",
     "CustomerCreateSchema",
     "CustomerUpdateSchema",
+    "CustomerTradeFlowCreateSchema",
+    "CustomerTradeFlowResponse",
     "UntrackedProcessNameCreateSchema",
     "UntrackedProcessNameResponse",
 ]

@@ -2,6 +2,7 @@
 
 from datetime import date
 
+import pytest
 from app.services.daily_report_allocator import (
     ActualEntry,
     Allocation,
@@ -9,6 +10,7 @@ from app.services.daily_report_allocator import (
     ProcessProgress,
     RoutingRef,
     StockAssignment,
+    TradeFlow,
     UnallocatedActual,
     allocate_actuals,
 )
@@ -794,3 +796,68 @@ class TestInspectionActuals:
 
         assert progress["検査"].good_qty == 40
         assert progress["プレス"].status == "not_started"
+
+
+class TestTradeFlows:
+    """商流 (Issue #744)。日報の顧客先 1 の実績を、顧客 2 の受注にも割り付ける。"""
+
+    FLOW = TradeFlow(PRODUCT, report_customer_id=1, order_customer_id=2)
+
+    @staticmethod
+    def _filled(result) -> dict[int, int]:
+        return {a.order_id: a.qty for a in result.allocations}
+
+    def test_registered_customer_order_receives_actuals(self):
+        orders = [_order(1, 100, None, customer_id=2)]
+        entries = [_entry(1, 60, "プレス", customer_id=1)]
+        without = allocate_actuals(entries, orders, ROUTINGS)
+        assert [u.reason for u in without.unallocated] == ["no_candidate_order"]
+
+        result = allocate_actuals(entries, orders, ROUTINGS, trade_flows=[self.FLOW])
+        assert self._filled(result) == {1: 60}
+        assert result.unallocated == []
+
+    def test_same_customer_orders_are_filled_first(self):
+        # 商流の顧客の受注の納期が早くても、同じ顧客の受注が先
+        orders = [
+            _order(1, 100, date(2026, 10, 1), customer_id=2),
+            _order(2, 100, date(2026, 12, 1), customer_id=1),
+        ]
+        result = allocate_actuals(
+            [_entry(1, 130, "プレス", customer_id=1)],
+            orders,
+            ROUTINGS,
+            trade_flows=[self.FLOW],
+        )
+        assert self._filled(result) == {2: 100, 1: 30}
+
+    @pytest.mark.parametrize(
+        "flow",
+        [
+            TradeFlow(PRODUCT + 1, 1, 2),  # 別の製品
+            TradeFlow(PRODUCT, 2, 1),  # 逆向き
+            TradeFlow(PRODUCT, 1, 3),  # 別の受注の顧客
+        ],
+    )
+    def test_other_combinations_are_not_used(self, flow):
+        result = allocate_actuals(
+            [_entry(1, 60, "プレス", customer_id=1)],
+            [_order(1, 100, None, customer_id=2)],
+            ROUTINGS,
+            trade_flows=[flow],
+        )
+        assert result.allocations == []
+        assert [u.reason for u in result.unallocated] == ["no_candidate_order"]
+
+    def test_unmatched_customer_does_not_use_order_twice(self):
+        # 顧客先が照合できない実績はもともと全顧客の受注が候補なので、商流で候補が重ならない
+        result = allocate_actuals(
+            [_entry(1, 150, "プレス")],
+            [_order(1, 100, None, customer_id=2)],
+            ROUTINGS,
+            trade_flows=[self.FLOW],
+        )
+        assert self._filled(result) == {1: 100}
+        assert [(u.reason, u.qty) for u in result.unallocated] == [
+            ("exceeds_order_qty", 50)
+        ]

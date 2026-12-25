@@ -19,7 +19,7 @@
   古いマイグレーションの本文をコピーすると廃止済みの引数少ないオーバーロードが復活し、アプリが実際に
   呼ぶ関数に変更が入らない。旧シグネチャは冒頭で `DROP FUNCTION IF EXISTS upsert_order_by_dedupe_key(...)`
   してから作り直す。ローカルで `supabase db reset` 後に `pg_proc` のオーバーロードが1つだけか確認すること
-- **`merge_products` の最新の定義は `20261029000000_add_daily_report_stock_estimates.sql`**（作り置きの指摘の付け替えを追加）。
+- **`merge_products` / `merge_customers` の最新の定義は `20261225000000_add_customer_trade_flows.sql`**（商流の付け替えを追加）。
   作り直すときはこの本文をベースにする
 - `set_updated_at()` は `updated_at` を無条件に `now()` にするので、統合などで付け替えても「最後に書いた日時」を残したいテーブル
   （`daily_report_stock_feedback`）には付けず、API で `updated_at` を書く
