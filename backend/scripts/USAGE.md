@@ -42,6 +42,7 @@ supabase start
 | `seed_split_demo.py` | 手動分割機能（Issue #280）確認用の下書き注文投入 | `python scripts/seed_split_demo.py` |
 | `issue_agent_token.py` | 日報取り込みエージェント用トークンの発行・一覧・失効（Issue #469） | `python scripts/issue_agent_token.py <issue\|list\|revoke> ...` |
 | `equipment_ledger/apply_equipment_ledger.py` | 設備台帳 CSV を設備マスタに反映（Issue #486） | `python scripts/equipment_ledger/apply_equipment_ledger.py --tenant-id ... --csv ... [--mapping ...] [--dry-run]` |
+| `import_standard_times.py` | 標準工数表の時間を工程マスタに反映（Issue #813） | `python scripts/import_standard_times.py --xlsx ... --tenant-id ... --db-url ... [--execute]` |
 
 ---
 
@@ -309,3 +310,30 @@ python scripts/equipment_ledger/apply_equipment_ledger.py --tenant-id <tenant_uu
 - PostgREST 経由のためトランザクションにはならない。途中で失敗した場合はそのまま再実行すれば続きから反映される
   （台帳番号を先に書き込み、再実行時は台帳番号で同じ設備に当たる）。反映済みの状態で再実行しても変更は出ない
 - 対応表・台帳の不整合（対応表の設備が無い、反映後に設備名が重複する等）があると、何も書き込まずにエラーで終了する
+
+---
+
+## import_standard_times.py — 標準工数表の反映（Issue #813）
+
+標準工数表（Excel）の時間を工程マスタに反映する。反映の条件は
+[docs/features/standard-time-import.md](../../docs/features/standard-time-import.md) を参照。
+
+**標準工数表・対応表・控え・dry-run の出力は実データなので、リポジトリの外に置く。**
+
+```bash
+cd backend
+
+# 1. dry-run（SELECT だけ）。変更の前後の値と、反映しない行の理由を確かめる
+python scripts/import_standard_times.py --xlsx <表.xlsx> --tenant-id <tenant_uuid> --db-url "<接続URL>"
+
+# 2. 出力の最後の一覧を見て対応表（table_name,master_name）を作り、もう一度 dry-run
+python scripts/import_standard_times.py --xlsx <表.xlsx> --process-map <対応表.csv> \
+    --tenant-id <tenant_uuid> --db-url "<接続URL>"
+
+# 3. 承認を得てから適用（段取り時間も反映するなら、2 と 3 の両方に --apply-setup を付ける）
+python scripts/import_standard_times.py --xlsx <表.xlsx> --process-map <対応表.csv> \
+    --tenant-id <tenant_uuid> --db-url "<接続URL>" --backup <控え.json> --execute
+
+# 元に戻す（--execute を付けるまでは dry-run）
+python scripts/import_standard_times.py --restore <控え.json> --tenant-id <tenant_uuid> --db-url "<接続URL>"
+```

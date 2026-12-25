@@ -7,6 +7,7 @@ paths:
   - "frontend/src/components/product-merge/**"
   - "frontend/src/components/products/**"
   - "supabase/migrations/*product*"
+  - "backend/scripts/import_*.py"
 ---
 
 # 製品マスタ（重複製品の統合・類似製品の警告）
@@ -27,3 +28,8 @@ paths:
   `parse_product_spec()` を #515 と共有）で、警告は登録・保存を妨げない。入力に応じて呼ぶクエリは、**問い合わせの可否・クエリキーを
   デバウンス後の値で決める**（入力中の値で `enabled` を決めると、デバウンス待ちの間に前の値で問い合わせる。`SimilarProductsWarning`）。
   `/{product_id}` と衝突する静的パスは先に登録する
+- **工程の時間をまとめて直すとき（Issue #813）**: 工程の行を削除して入れ直さない。日報の進捗 `order_process_progress` が
+  `ON DELETE CASCADE` で工程の行に紐づくので、進捗が消える。`UPDATE` だけで行い、前後で行の ID と進捗の件数を比べる
+  （前例は `backend/scripts/import_standard_times.py`）。スクリプトから `supabase db query` の結果を読むときは
+  `--agent no --output json` を付ける（付けないと、エージェントから実行したときだけ結果が `rows` に包まれて形が変わる）。
+  詳細は [docs/features/standard-time-import.md](../../docs/features/standard-time-import.md)
