@@ -34,6 +34,7 @@ from app.services.daily_report_name_matching_service import (
     fetch_all_rows,
     load_matcher,
 )
+from app.services.daily_report_parser import is_inspection_sheet
 from app.services.daily_report_stock_estimator import (
     ShippedOrderRef,
     StockEstimate,
@@ -88,7 +89,7 @@ def load_actual_entries(
         lambda: (
             db.table(SupabaseTableName.DAILY_REPORT_ENTRIES.value)
             .select(
-                "id, work_date, customer_raw, product_raw, process_raw, "
+                "id, sheet_name, work_date, customer_raw, product_raw, process_raw, "
                 "processed_qty, good_qty"
             )
             .eq("tenant_id", tenant_id)
@@ -120,6 +121,7 @@ def load_actual_entries(
                 process_names=tuple(match.process_names),
                 good_qty=good_qty,
                 processed_qty=int(row["processed_qty"]),
+                is_inspection=is_inspection_sheet(row.get("sheet_name") or ""),
             )
         )
     return entries, unmatched

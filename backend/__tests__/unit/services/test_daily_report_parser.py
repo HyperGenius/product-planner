@@ -10,7 +10,9 @@ from typing import Any
 
 import pytest
 from app.services.daily_report_parser import (
+    INSPECTION_PROCESS_NAME,
     DailyReportParseError,
+    is_inspection_sheet,
     parse_daily_report_workbook,
     parse_sheet_rows,
     parse_work_date,
@@ -357,3 +359,146 @@ class TestParseDailyReportWorkbook:
     def test_unreadable_content(self, content):
         with pytest.raises(DailyReportParseError):
             parse_daily_report_workbook(content)
+
+
+INSPECTION_HEADER = [
+    "検査日",
+    "検査担当者",
+    "顧客先",
+    "内職者",
+    "商品名",
+    "検査数",
+    "不適合合計数",
+    "不良率",
+    "不適合内容",
+    "不適合数",
+    "不適合内容2",
+    "不適合数3",
+    "ロットNo",
+    "備考",
+]
+INSPECTION_SHEET = "26年9月検査部門用不良率管理"
+PRODUCT_SHEET = "2609検査部門X100"
+
+
+def _inspection_row(**values) -> list:
+    row: list = [None] * len(INSPECTION_HEADER)
+    for name, value in values.items():
+        row[INSPECTION_HEADER.index(name)] = value
+    return row
+
+
+def _parse_inspection(*data_rows, sheet_name=INSPECTION_SHEET, list_title=None):
+    rows = [[None], ["注意書き"], ["列1"], INSPECTION_HEADER, *data_rows]
+    return parse_sheet_rows(sheet_name, rows, list_title)
+
+
+class TestInspectionSheets:
+    """検査部門のシート (Issue #817)。"""
+
+    @pytest.mark.parametrize(
+        ("name", "period"),
+        [
+            (INSPECTION_SHEET, (2026, 9)),
+            ("26年12月検査部門用不良率管理", (2026, 12)),
+            (PRODUCT_SHEET, (2026, 9)),
+        ],
+    )
+    def test_target_sheets(self, name, period):
+        assert sheet_period(name) == period
+        assert is_inspection_sheet(name)
+
+    @pytest.mark.parametrize(
+        "name",
+        ["2609自動検査機結果", "検査部門X100 原紙", "2609検査部門X100 原紙", "原本"],
+    )
+    def test_other_sheets_are_not_read(self, name):
+        assert sheet_period(name) is None
+        assert not is_inspection_sheet(name)
+
+    def test_manufacturing_sheet_is_not_inspection(self):
+        assert not is_inspection_sheet("2609製造")
+
+    def test_row_becomes_visual_inspection_entry(self):
+        parsed = _parse_inspection(
+            _inspection_row(
+                検査日="2026.9.1",
+                検査担当者="担当A",
+                顧客先="顧客A",
+                内職者="内職A",
+                商品名="製品A",
+                検査数=100,
+                不適合合計数=3,
+                備考="メモ",
+            )
+        )
+        [entry] = parsed.entries
+        assert entry["work_date"] == "2026-09-01"
+        assert entry["process_raw"] == INSPECTION_PROCESS_NAME
+        assert (entry["customer_raw"], entry["product_raw"]) == ("顧客A", "製品A")
+        assert (entry["worker_raw"], entry["homeworker_raw"]) == ("担当A", "内職A")
+        assert (entry["processed_qty"], entry["defect_qty"], entry["good_qty"]) == (
+            100,
+            3,
+            97,
+        )
+        assert entry["note"] == "メモ"
+        assert entry["parse_issues"] == []
+
+    def test_numbered_defect_columns_are_summed_without_cached_total(self):
+        parsed = _parse_inspection(
+            _inspection_row(
+                検査日="2026.9.1", 商品名="製品A", 検査数=100, 不適合数=1, 不適合数3=4
+            )
+        )
+        assert parsed.entries[0]["defect_qty"] == 5
+
+    def test_rows_with_only_defect_labels_are_skipped(self):
+        # 不適合内容だけが先に入っている入力前の行
+        parsed = _parse_inspection(_inspection_row(不適合内容="キズ"))
+        assert parsed.entries == []
+
+    @pytest.mark.parametrize(
+        ("title", "customer"),
+        [
+            ("顧客A向け\u3000製品A X100のみ", "顧客A"),
+            ("顧客A向け 製品A", "顧客A"),
+            ("見出しなし", None),
+            (None, None),
+        ],
+    )
+    def test_single_product_sheet_uses_code_and_customer_from_list_title(
+        self, title, customer
+    ):
+        # 商品名は見出しの品名ではなく品番（製造の日報と同じ製品に照合させる）
+        parsed = _parse_inspection(
+            _inspection_row(検査日="2026.9.1", 検査数=10),
+            sheet_name=PRODUCT_SHEET,
+            list_title=title,
+        )
+        [entry] = parsed.entries
+        assert (entry["customer_raw"], entry["product_raw"]) == (customer, "X100")
+
+    def test_product_written_in_row_wins_over_list_title(self):
+        parsed = _parse_inspection(
+            _inspection_row(
+                検査日="2026.9.1", 顧客先="顧客B", 商品名="製品B", 検査数=1
+            ),
+            sheet_name=PRODUCT_SHEET,
+            list_title="顧客A向け 製品A",
+        )
+        [entry] = parsed.entries
+        assert (entry["customer_raw"], entry["product_raw"]) == ("顧客B", "製品B")
+
+    def test_workbook_reads_list_title_and_skips_auto_inspection(self):
+        def build(wb):
+            wb.create_sheet("リスト").append(["顧客A向け 製品A X100のみ"])
+            for name in (PRODUCT_SHEET, "2609自動検査機結果"):
+                ws = wb.create_sheet(name)
+                ws.append(INSPECTION_HEADER)
+                ws.append(_inspection_row(検査日="2026.9.1", 検査数=10))
+
+        [sheet] = parse_daily_report_workbook(_workbook_bytes(build))
+        assert sheet.sheet_name == PRODUCT_SHEET
+        assert sheet.entries[0]["product_raw"] == "X100"
+        assert sheet.entries[0]["customer_raw"] == "顧客A"

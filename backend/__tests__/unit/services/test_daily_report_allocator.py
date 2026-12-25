@@ -53,6 +53,7 @@ def _entry(
     *,
     customer_id: int | None = None,
     product_id: int = PRODUCT,
+    is_inspection: bool = False,
 ) -> ActualEntry:
     return ActualEntry(
         entry_id=entry_id,
@@ -61,6 +62,7 @@ def _entry(
         customer_id=customer_id,
         process_names=(process,) if isinstance(process, str) else process,
         good_qty=qty,
+        is_inspection=is_inspection,
     )
 
 
@@ -731,3 +733,64 @@ class TestUntrackedProcesses:
         assert allocate_actuals(entries, orders, ROUTINGS) == allocate_actuals(
             entries, orders, ROUTINGS, untracked_process_names=[]
         )
+
+
+class TestInspectionActuals:
+    """検査部門の日報の実績 (Issue #817)。"""
+
+    ORDERS = [_order(1, 100, date(2026, 10, 10))]
+
+    def test_partial_inspection_does_not_complete_earlier_processes(self):
+        entries = [
+            _entry(1, 60, "プレス"),
+            _entry(2, 40, "検査", is_inspection=True),
+        ]
+
+        progress = _progress(allocate_actuals(entries, self.ORDERS, ROUTINGS), 1)
+
+        assert (progress["検査"].status, progress["検査"].good_qty) == (
+            "in_progress",
+            40,
+        )
+        assert progress["プレス"].status == "in_progress"
+        assert progress["洗浄"].status == "not_started"
+
+    def test_full_inspection_completes_earlier_processes(self):
+        entries = [
+            _entry(1, 40, "検査", is_inspection=True),
+            _entry(2, 60, "検査", is_inspection=True),
+        ]
+
+        progress = _progress(allocate_actuals(entries, self.ORDERS, ROUTINGS), 1)
+
+        assert progress["検査"].completed_by == "quantity"
+        assert {progress[n].completed_by for n in ("プレス", "洗浄", "カシメ")} == {
+            "later_process"
+        }
+
+    def test_production_actual_still_completes_earlier_processes(self):
+        # 検査の実績があっても、製造の後の工程の実績による完了は変わらない
+        entries = [
+            _entry(1, 20, "カシメ"),
+            _entry(2, 10, "検査", is_inspection=True),
+        ]
+
+        progress = _progress(allocate_actuals(entries, self.ORDERS, ROUTINGS), 1)
+
+        assert progress["プレス"].completed_by == "later_process"
+        assert progress["カシメ"].status == "in_progress"
+        assert progress["クグシ"].status == "not_started"
+
+    def test_assigned_partial_inspection_does_not_complete_earlier_processes(self):
+        # 受注日より前の検査を手で引き当てた場合も同じ
+        entries = [_entry(1, 40, "検査", date(2026, 8, 1), is_inspection=True)]
+        assignment = StockAssignment(
+            order_id=1, process_name="検査", qty=40, assigned_on=date(2026, 9, 10)
+        )
+
+        progress = _progress(
+            allocate_actuals(entries, self.ORDERS, ROUTINGS, [assignment]), 1
+        )
+
+        assert progress["検査"].good_qty == 40
+        assert progress["プレス"].status == "not_started"
