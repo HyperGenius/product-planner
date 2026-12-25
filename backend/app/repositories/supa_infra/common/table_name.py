@@ -11,6 +11,7 @@ class SupabaseTableName(Enum):
     ORDERS = "orders"
     CUSTOMERS = "customers"
     CUSTOMER_CONTACTS = "customer_contacts"
+    CUSTOMER_TRADE_FLOWS = "customer_trade_flows"
     PROCESS_ROUTINGS = "process_routings"
     EQUIPMENTS = "equipments"
     EQUIPMENT_GROUPS = "equipment_groups"

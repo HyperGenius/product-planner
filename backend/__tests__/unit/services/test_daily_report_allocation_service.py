@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from app.services import daily_report_allocation_service as service
+from app.services.daily_report_allocator import TradeFlow
 from app.services.daily_report_stock_estimator import ShippedOrderRef
 
 TENANT = "tenant-1"
@@ -352,6 +353,19 @@ class TestRecomputeTenantAllocation:
         ]
         # 作り置きの推定の工程の並びにも入れない
         assert all(s["process_name"] != "クグシ" for s in params["p_stock"])
+
+    def test_trade_flows_of_the_tenant_are_loaded(self):
+        # 商流（#744）。他テナントの行は読まない
+        row = {"product_id": 100, "report_customer_id": 1, "order_customer_id": 2}
+        db = _fake_db(
+            _tables(
+                customer_trade_flows=[
+                    {"id": "a", "tenant_id": TENANT, **row},
+                    {"id": "b", "tenant_id": OTHER_TENANT, **row, "product_id": 200},
+                ]
+            )
+        )
+        assert service.load_trade_flows(db, TENANT) == {TradeFlow(100, 1, 2)}
 
     def test_unallocated_actuals_are_sent_with_reason(self):
         tables = _tables()

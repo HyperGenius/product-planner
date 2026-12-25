@@ -2,6 +2,7 @@
 
 from datetime import date
 
+from app.services.daily_report_allocator import TradeFlow
 from app.services.daily_report_unordered import (
     SPARE_RATIO,
     OrderInfo,
@@ -586,3 +587,43 @@ class TestReviewStates:
             == {}
         )
         assert review_states([], [review]) == {}
+
+
+class TestTradeFlowDestinations:
+    """商流 (Issue #744) の顧客の受注も、割り付けと同じく日報の顧客先の受注として扱う。"""
+
+    FLOWS = [TradeFlow(PRODUCT, CUSTOMER, OTHER_CUSTOMER)]
+
+    def _decide(self, rows, orders, progress=()):
+        return decide_destinations(rows, orders, progress, trade_flows=self.FLOWS)
+
+    def test_later_order_of_trade_flow_customer_is_allocate_later(self):
+        order = _order(1, customer_id=OTHER_CUSTOMER, order_date=date(2026, 9, 20))
+        row = _row(1, "before_order_date", date(2026, 9, 10))
+        assert self._decide([row], [order], [_progress(1, 0)])[1] == (
+            "allocate_later",
+            [1],
+        )
+
+    def test_before_recompute_stays_allocate_other(self):
+        # 商流を登録した直後（再計算の前）に「受注を起票する」にならない
+        order = _order(1, customer_id=OTHER_CUSTOMER)
+        row = _row(1, "no_candidate_order", date(2026, 9, 10))
+        assert self._decide([row], [order], [_progress(1, 0)])[1] == (
+            "allocate_other",
+            [1],
+        )
+
+    def test_spare_counts_trade_flow_orders(self):
+        order = _order(1, customer_id=OTHER_CUSTOMER)
+        row = _row(1, "exceeds_order_qty", date(2026, 9, 10), qty=5)
+        assert self._decide([row], [order], [_progress(1, 100)])[1][0] == "ref_spare"
+
+    def test_group_counts_trade_flow_orders(self):
+        order = _order(1, customer_id=OTHER_CUSTOMER)
+        row = _row(1, "exceeds_order_qty", date(2026, 9, 10), qty=50)
+        [group] = group_unordered(
+            [row], [order], [_progress(1, 100)], trade_flows=self.FLOWS
+        )
+        assert group.destination == "register"
+        assert (group.open_order_count, group.open_order_quantity) == (1, 100)

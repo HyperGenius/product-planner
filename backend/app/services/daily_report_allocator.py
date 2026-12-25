@@ -8,7 +8,8 @@ DB の読み書きは `daily_report_allocation_service`。
 * 単位は (製品, マスタの工程名)。明細を加工日の古い順に、同じ製品でその工程を持つ受注へ
   **納期の早い順**に充当する（受注数量を満たしたら、あふれた分を次の受注へ）。納期は
   `deadline_date`（顧客希望納期）、無ければ `confirmed_deadline`。どちらも無い受注は最後
-* 顧客が照合できている明細は、同じ顧客の受注にだけ充当する
+* 顧客が照合できている明細は、同じ顧客の受注にだけ充当する。商流（`TradeFlow`、Issue #744）を登録した製品は、
+  同じ顧客の受注の後に、商流の顧客の受注にも納期の早い順に充当する
 * 1つの日報の工程名が複数の工程に対応する場合（「カシメ、仕上げ加工」）は、各工程に同じ数量を計上する
 * 加工日が受注日（`order_date` の JST 暦日）より前の実績はその受注に充当しない。在庫の先行生産や、
   出荷済みで候補から外れた過去の受注の実績が、後から入った受注を完了に見せるのを避けるため
@@ -94,6 +95,17 @@ class StockAssignment:
     qty: int
     # 引き当てた日（JST 暦日）。この日以前の加工日の明細だけを充てる
     assigned_on: date
+
+
+@dataclass(frozen=True)
+class TradeFlow:
+    """商流: この製品で、日報の顧客先の実績を別の顧客の受注にも割り付ける（Issue #744）。"""
+
+    product_id: int
+    # 日報の顧客先
+    report_customer_id: int
+    # 受注の顧客
+    order_customer_id: int
 
 
 @dataclass(frozen=True)
@@ -197,9 +209,11 @@ def allocate_actuals(
     routings: Iterable[RoutingRef],
     assignments: Iterable[StockAssignment] = (),
     untracked_process_names: Iterable[str] = (),
+    trade_flows: Iterable[TradeFlow] = (),
 ) -> AllocationResult:
     """`untracked_process_names` は日報で追わない工程名（前後の空白を除いて比べる。Issue #681）。"""
     untracked = frozenset(n.strip() for n in untracked_process_names if n.strip())
+    flows = frozenset(trade_flows)
     routing_list = list(routings)
     tracked_routings = [r for r in routing_list if not is_untracked(r, untracked)]
     routing_index = _routing_by_process(tracked_routings)
@@ -230,6 +244,7 @@ def allocate_actuals(
                     orders_by_product,
                     allocated,
                     result.allocations,
+                    flows,
                 )
             if reason is not None:
                 result.unallocated.append(
@@ -261,6 +276,18 @@ def allocate_actuals(
 def is_untracked(routing: RoutingRef, untracked_process_names: frozenset[str]) -> bool:
     """日報で追わない工程か（工程名の前後の空白を除いて比べる。Issue #681）。"""
     return (routing.process_name or "").strip() in untracked_process_names
+
+
+def is_trade_flow(
+    trade_flows: frozenset[TradeFlow],
+    product_id: int,
+    report_customer_id: int | None,
+    order_customer_id: int | None,
+) -> bool:
+    """日報の顧客先と受注の顧客が、その製品の商流に登録された組み合わせか（Issue #744）。"""
+    if report_customer_id is None or order_customer_id is None:
+        return False
+    return TradeFlow(product_id, report_customer_id, order_customer_id) in trade_flows
 
 
 def _apply_stock_assignments(
@@ -348,15 +375,25 @@ def _allocate_one(
     orders_by_product: dict[int, list[OrderRef]],
     allocated: dict[tuple[int, int], _Allocated],
     allocations: list[Allocation],
+    trade_flows: frozenset[TradeFlow],
 ) -> tuple[UnallocatedReason | None, int]:
     """明細1行の1工程分を充当する。充当しきれなければ (理由, 残数) を返す。"""
     routing = routing_index.get((entry.product_id, process_name))
     if routing is None:
         return "no_routing_process", entry.good_qty
+    product_orders = orders_by_product.get(entry.product_id, [])
     candidates = [
         order
-        for order in orders_by_product.get(entry.product_id, [])
+        for order in product_orders
         if entry.customer_id is None or order.customer_id == entry.customer_id
+    ]
+    # 同じ顧客の受注を満たしてから、商流の顧客の受注に充当する（Issue #744）
+    candidates += [
+        order
+        for order in product_orders
+        if is_trade_flow(
+            trade_flows, entry.product_id, entry.customer_id, order.customer_id
+        )
     ]
     if not candidates:
         return "no_candidate_order", entry.good_qty

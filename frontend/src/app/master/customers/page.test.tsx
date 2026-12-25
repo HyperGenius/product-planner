@@ -119,4 +119,22 @@ describe("CustomersPage", () => {
     server.events.removeAllListeners()
     expect(screen.queryByRole("link", { name: "テスト顧客Aの取り込み設定" })).toBeNull()
   })
+
+  it("商流の入口は事務担当者だけに出す", async () => {
+    mockCustomers("order_handler")
+    const { unmount } = render(<CustomersPage />)
+    expect(await screen.findByRole("button", { name: "商流" })).toBeInTheDocument()
+    unmount()
+
+    mockCustomers("iso_officer")
+    let memberAnswered = false
+    server.events.on("response:mocked", ({ request }) => {
+      if (request.url.endsWith("/tenant/members/me")) memberAnswered = true
+    })
+    render(<CustomersPage />)
+    await screen.findByRole("button", { name: "テスト顧客Aを編集" })
+    await waitFor(() => expect(memberAnswered).toBe(true))
+    server.events.removeAllListeners()
+    expect(screen.queryByRole("button", { name: "商流" })).toBeNull()
+  })
 })

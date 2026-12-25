@@ -28,6 +28,10 @@ interface CustomerSelectorProps {
   disabled?: boolean
   /** 先頭に「候補」として出す顧客 ID（例: 差出人と同じドメインの顧客。Issue #609）。選択は自動で確定しない */
   priorityIds?: number[]
+  /** 欄の名前。1画面で複数の役割の顧客を選ぶときに変える（既定は「顧客」） */
+  label?: string
+  /** 未選択のときの表示。必須の欄では「（任意）」を外す */
+  placeholder?: string
 }
 
 const CLEAR_SELECTION_VALUE = "__clear__"
@@ -41,6 +45,8 @@ export function CustomerSelector({
   onValueChange,
   disabled = false,
   priorityIds,
+  label = "顧客",
+  placeholder = "顧客を選択（任意）",
 }: CustomerSelectorProps) {
   const { data: customers, isLoading } = useCustomers()
   const [open, setOpen] = React.useState(false)
@@ -62,7 +68,7 @@ export function CustomerSelector({
 
   return (
     <div className="space-y-2">
-      <Label htmlFor={triggerId}>顧客</Label>
+      <Label htmlFor={triggerId}>{label}</Label>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
@@ -80,7 +86,7 @@ export function CustomerSelector({
                   ? "読み込み中..."
                   : selectedCustomer
                     ? selectedCustomer.name
-                    : "顧客を選択（任意）"}
+                    : placeholder}
               </span>
               {selectedCustomer?.status === "draft" && (
                 <Badge variant="secondary">下書き</Badge>

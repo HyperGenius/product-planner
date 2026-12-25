@@ -102,7 +102,7 @@ president / platform_admin のみ）から1つにまとめる。製品の統合�
   製品の統合と違い、出荷済みでも自動では削除しない。
 - **実行**: RPC `merge_customers`（`SECURITY INVOKER`、1トランザクション）。付け替え対象は `orders` / `order_attachments`（ステージング行を含む）/
   `product_name_aliases` / `product_name_alias_history` / `customer_name_aliases` / `daily_report_unallocated_actuals` /
-  `customer_extraction_prompt_history` / `customer_contacts`。統合される側の `customers.email` で担当者に無いものは担当者として足す。
+  `customer_extraction_prompt_history` / `customer_contacts` / `customer_trade_flows`（#744。同じ組・同じ顧客どうしになる行は消す）。統合される側の `customers.email` で担当者に無いものは担当者として足す。
   `product_name_aliases` の `(顧客, 表記)` の UNIQUE が衝突する分は**統合先を優先して統合される側を捨てる**（`aliases_dropped`）。
   プレビュー後に受注が変わった場合は 23505、顧客が消えていれば P0002、削除件数の不一致は P0001 で全体を失敗させる。
 - **権限**: UPDATE ポリシーの無かった `daily_report_unallocated_actuals` / `customer_extraction_prompt_history` は `customer_id` 列だけの

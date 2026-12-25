@@ -35,6 +35,7 @@ from app.routers.master import (
     customer_contact_router,
     customer_extraction_prompt_router,
     customer_router,
+    customer_trade_flow_router,
     equipment_group_router,
     equipment_router,
     process_routing_router,
@@ -86,6 +87,7 @@ app.include_router(untracked_process_name_router)
 app.include_router(calendar_router)
 app.include_router(customer_router)
 app.include_router(customer_contact_router)
+app.include_router(customer_trade_flow_router)
 app.include_router(customer_extraction_prompt_router)
 app.include_router(daily_report_names_router)
 app.include_router(daily_report_product_process_router)

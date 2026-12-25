@@ -121,3 +121,22 @@ export interface CustomerMergeLogEntry {
   merged_by: string | null
   merged_at: string
 }
+
+/** 商流: この製品で、日報の顧客先の実績を受注の顧客の受注にも割り付ける（Issue #744） */
+export interface CustomerTradeFlow {
+  id: string
+  product_id: number
+  product_name: string
+  product_code: string | null
+  report_customer_id: number
+  report_customer_name: string
+  order_customer_id: number
+  order_customer_name: string
+  created_at: string
+}
+
+export interface CustomerTradeFlowCreate {
+  product_id: number
+  report_customer_id: number
+  order_customer_id: number
+}

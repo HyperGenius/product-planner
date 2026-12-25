@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import Link from "next/link"
-import { FileCog, History, Merge, Plus, Pencil, Trash2, Users } from "lucide-react"
+import { ArrowRightLeft, FileCog, History, Merge, Plus, Pencil, Trash2, Users } from "lucide-react"
 import { toast } from "sonner"
 import { ApiError } from "@/lib/api-client"
 import {
@@ -12,11 +12,16 @@ import {
   useDeleteCustomer,
 } from "@/hooks/use-customers"
 import { useCurrentMember } from "@/hooks/use-tenant-members"
-import { CUSTOMER_MERGE_ROLES, EXTRACTION_PROMPT_EDITOR_ROLES } from "@/types/member"
+import {
+  CUSTOMER_MERGE_ROLES,
+  CUSTOMER_TRADE_FLOW_EDITOR_ROLES,
+  EXTRACTION_PROMPT_EDITOR_ROLES,
+} from "@/types/member"
 import { CustomerMergeDialog } from "@/components/customer-merge/customer-merge-dialog"
 import { CustomerMergeLogDialog } from "@/components/customer-merge/customer-merge-log-dialog"
 import type { Customer } from "@/types/customer"
 import { CustomerContactsDialog } from "@/components/customer-contacts/customer-contacts-dialog"
+import { CustomerTradeFlowsDialog } from "@/components/customer-trade-flows/customer-trade-flows-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -48,6 +53,7 @@ export default function CustomersPage() {
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
   const [isMergeDialogOpen, setIsMergeDialogOpen] = useState(false)
   const [isMergeLogOpen, setIsMergeLogOpen] = useState(false)
+  const [isTradeFlowsOpen, setIsTradeFlowsOpen] = useState(false)
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null)
   const [contactsCustomer, setContactsCustomer] = useState<Customer | null>(null)
   const [customerName, setCustomerName] = useState("")
@@ -70,6 +76,10 @@ export default function CustomersPage() {
   // 重複顧客の統合は社長・プラットフォーム管理者だけに入口を出す（Issue #610）
   const canMergeCustomers =
     currentMember != null && CUSTOMER_MERGE_ROLES.includes(currentMember.role)
+
+  // 商流（日報の顧客先と受注の顧客が違う製品）は事務担当者だけに入口を出す（Issue #744）
+  const canEditTradeFlows =
+    currentMember != null && CUSTOMER_TRADE_FLOW_EDITOR_ROLES.includes(currentMember.role)
 
   // 作成ダイアログを開く
   const handleOpenCreateDialog = () => {
@@ -219,6 +229,12 @@ export default function CustomersPage() {
               </Button>
             </>
           )}
+          {canEditTradeFlows && (
+            <Button variant="outline" onClick={() => setIsTradeFlowsOpen(true)}>
+              <ArrowRightLeft className="mr-2 h-4 w-4" />
+              商流
+            </Button>
+          )}
           <Button onClick={handleOpenCreateDialog}>
             <Plus className="mr-2 h-4 w-4" />
             新規作成
@@ -326,6 +342,10 @@ export default function CustomersPage() {
           <CustomerMergeDialog open={isMergeDialogOpen} onOpenChange={setIsMergeDialogOpen} />
           <CustomerMergeLogDialog open={isMergeLogOpen} onOpenChange={setIsMergeLogOpen} />
         </>
+      )}
+
+      {canEditTradeFlows && (
+        <CustomerTradeFlowsDialog open={isTradeFlowsOpen} onOpenChange={setIsTradeFlowsOpen} />
       )}
 
       {/* 作成ダイアログ */}

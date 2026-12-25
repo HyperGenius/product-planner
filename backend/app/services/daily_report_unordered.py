@@ -19,6 +19,8 @@ DB から切り離した純粋なロジック。DB の入出力は `daily_report
 
 「同じ顧客」は割り付けと同じく、日報の顧客先が照合できていない（`customer_id` が NULL）実績ではどの顧客の受注も
 同じ顧客とみなす（割り付けは顧客の照合できない明細をどの顧客の受注にも充当する）。そのため NULL の実績は 5 にならない。
+商流（Issue #744）を登録した製品の、商流の顧客の受注も 4・7 では同じ顧客とみなす。5 では別の顧客のままにする
+（商流を登録してから次の再計算までの間に、受注があるのに 8 の「受注を起票する」にならないように）。
 
 受注の工程の残り ＝ 受注数 − その (受注, 工程) に割り付いた良品数（`order_process_progress`。作り置きの引き当て #624 の分を含む）。
 進捗の行が無い工程（日報で追わない工程）は残りが分からないので、引き当ての候補にしない。
@@ -42,7 +44,11 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Literal
 
-from app.services.daily_report_allocator import UnallocatedReason
+from app.services.daily_report_allocator import (
+    TradeFlow,
+    UnallocatedReason,
+    is_trade_flow,
+)
 from app.services.daily_report_coverage import (
     CLOSED_ORDER_STATUSES,
     OPEN_ORDER_STATUSES,
@@ -217,7 +223,9 @@ class _Context:
         progress: Iterable[OrderProcessProgress],
         stocked_product_ids: Iterable[int],
         non_order_product_ids: Iterable[int] = (),
+        trade_flows: Iterable[TradeFlow] = (),
     ):
+        self.trade_flows = frozenset(trade_flows)
         self.stocked = set(stocked_product_ids)
         # ①の「受注以外の生産」で登録した製品（Issue #794）
         self.non_order = set(non_order_product_ids)
@@ -256,16 +264,25 @@ class _Context:
     def same_customer_open_orders(
         self, product_id: int, customer_id: int | None
     ) -> list[OrderInfo]:
-        """日報の顧客先と同じ顧客の確定済み・生産中の受注（顧客先が NULL ならすべての顧客）。"""
+        """日報の顧客先と同じ顧客（商流の顧客を含む）の確定済み・生産中の受注。
+
+        顧客先が NULL ならすべての顧客。
+        """
         return [
             o
             for o in self.open_orders.get(product_id, [])
-            if customer_id is None or o.customer_id == customer_id
+            if self.can_allocate(customer_id, o)
         ]
 
+    def can_allocate(self, customer_id: int | None, order: OrderInfo) -> bool:
+        """日報の顧客先の実績を、割り付けがこの受注の候補にするか。"""
+        return _same_customer(customer_id, order) or is_trade_flow(
+            self.trade_flows, order.product_id, customer_id, order.customer_id
+        )
 
-def _same_customer(row: UnorderedActual, order: OrderInfo) -> bool:
-    return row.customer_id is None or order.customer_id == row.customer_id
+
+def _same_customer(customer_id: int | None, order: OrderInfo) -> bool:
+    return customer_id is None or order.customer_id == customer_id
 
 
 def _decide(
@@ -291,7 +308,7 @@ def _decide(
     later = [
         o.id
         for o in open_orders
-        if _same_customer(row, o)
+        if ctx.can_allocate(row.customer_id, o)
         and o.order_date is not None
         and o.order_date > work_date
         and ctx.has_remaining(o, row.process_name)
@@ -302,7 +319,8 @@ def _decide(
     other = [
         o.id
         for o in open_orders
-        if not _same_customer(row, o) and ctx.has_remaining(o, row.process_name)
+        if not _same_customer(row.customer_id, o)
+        and ctx.has_remaining(o, row.process_name)
     ]
     if other:
         return "allocate_other", other
@@ -345,10 +363,14 @@ def decide_destinations(
     progress: Iterable[OrderProcessProgress],
     stocked_product_ids: Iterable[int] = (),
     non_order_product_ids: Iterable[int] = (),
+    trade_flows: Iterable[TradeFlow] = (),
 ) -> dict[int, tuple[UnorderedDestination, list[int]]]:
     """未割当の実績の行 ID → (行き先, 引き当てられる受注の ID)。③で扱わない理由の行は含めない。"""
     return _decide_all(
-        rows, _Context(orders, progress, stocked_product_ids, non_order_product_ids)
+        rows,
+        _Context(
+            orders, progress, stocked_product_ids, non_order_product_ids, trade_flows
+        ),
     )
 
 
@@ -383,6 +405,7 @@ def group_unordered(
     since: date | None = None,
     process_sequence: dict[tuple[int, str], int] | None = None,
     non_order_product_ids: Iterable[int] = (),
+    trade_flows: Iterable[TradeFlow] = (),
 ) -> list[UnorderedGroup]:
     """未割当の実績を (製品, 日報の顧客先, 行き先) にまとめ、数量の多い順に返す。
 
@@ -392,7 +415,9 @@ def group_unordered(
     orders = list(orders)
     order_by_id = {o.id: o for o in orders}
     all_rows = sorted(rows, key=lambda r: r.id)
-    ctx = _Context(orders, progress, stocked_product_ids, non_order_product_ids)
+    ctx = _Context(
+        orders, progress, stocked_product_ids, non_order_product_ids, trade_flows
+    )
     destinations = _decide_all(all_rows, ctx)
     sequence = process_sequence or {}
 

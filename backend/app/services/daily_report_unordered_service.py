@@ -21,8 +21,10 @@ from app.services.daily_report_allocation_service import (
     _parse_date,
     _to_jst_date,
     fetch_last_computed_at,
+    load_trade_flows,
     load_untracked_process_names,
 )
+from app.services.daily_report_allocator import TradeFlow
 from app.services.daily_report_coverage import (
     CLOSED_ORDER_STATUSES,
     OPEN_ORDER_STATUSES,
@@ -285,6 +287,8 @@ class UnorderedState:
     sequence: dict[tuple[int, str], int]
     # ①の「受注以外の生産」で登録した製品（Issue #794）
     non_order_product_ids: set[int] = field(default_factory=set)
+    # 商流（日報の顧客先と受注の顧客が違う製品。Issue #744）
+    trade_flows: frozenset[TradeFlow] = frozenset()
 
     def groups(self, since: date | None = None) -> list[UnorderedGroup]:
         return group_unordered(
@@ -295,6 +299,7 @@ class UnorderedState:
             since=since,
             process_sequence=self.sequence,
             non_order_product_ids=self.non_order_product_ids,
+            trade_flows=self.trade_flows,
         )
 
     @property
@@ -340,6 +345,7 @@ def load_state(db: Client, tenant_id: str) -> UnorderedState:
         non_order_product_ids={
             int(r["product_id"]) for r in _fetch_non_order_marks(db, tenant_id)
         },
+        trade_flows=load_trade_flows(db, tenant_id),
     )
 
 

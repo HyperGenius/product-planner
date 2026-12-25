@@ -60,6 +60,16 @@ export const CUSTOMER_CONTACT_EDITOR_ROLES: MemberRole[] = [
 ]
 
 /**
+ * 商流（日報の顧客先と受注の顧客が違う製品）を登録・削除できるロール。
+ * Backend `routers/master/customer_trade_flows.py` の `_EDITOR_ROLES`・RLS と揃える（Issue #744）
+ */
+export const CUSTOMER_TRADE_FLOW_EDITOR_ROLES: MemberRole[] = [
+  "order_handler",
+  "president",
+  "platform_admin",
+]
+
+/**
  * 重複製品の統合（/master/products/merge）を操作できるロール。
  * Backend `services/product_merge_service.py` の `MERGE_EDITOR_ROLES` と揃える（Issue #515）。
  */
