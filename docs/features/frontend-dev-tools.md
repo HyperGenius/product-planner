@@ -12,11 +12,11 @@
 - 両方とも npm のエイリアス（`npm:`）で入れている。`@typescript/typescript6` は `tsc` という名前のコマンドを持たないので、`npx tsc` は 7 になる
 - 手元の `tsc --noEmit`（キャッシュなし）は約7.5秒（5.9.3）から約1秒になった
 
-### 7 への一本化
+### 7 への一本化（Issue #842）
 
-`next build` の標準の型チェックは TypeScript の JavaScript API を使い、7 では動かない。一本化するときは `typescript` を 7 系にして
-`@typescript/native` を外し、`experimental.useTypeScriptCli` を有効にする。
-併用のままこの設定を有効にしても、Next.js は `typescript` という名前のパッケージのコマンド（`tsc6`）を使うので速くならない。
+ESLint が無くなったので併用の理由は残っていない。Next.js 16.5 は `experimental.useTypeScriptCli` が既定で有効で、`next build` は
+`typescript` という名前のパッケージのコマンド（いまは `tsc6`）で型チェックする。`typescript` を 7 系にして `@typescript/native` を外せば、
+設定を足さずに `next build` も 7 で動く。
 
 ## Oxlint
 

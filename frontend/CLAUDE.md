@@ -5,8 +5,8 @@ Next.js + TanStack Query + shadcn/ui のフロントエンド全体に効く規�
 ## 開発ツール
 
 - **TypeScript は 6 と 7 を併用している（Issue #834）**: `npx tsc` は 7（`@typescript/native`）、`next build` は 6
-  （`typescript` という名前で入れた `@typescript/typescript6`）。`typescript` だけを 7 に上げると `next build` が止まる。
-  一本化のしかたは [docs/features/frontend-dev-tools.md](../docs/features/frontend-dev-tools.md)
+  （`typescript` という名前で入れた `@typescript/typescript6`）。ESLint が無くなったので
+  7 に一本化できる（Issue #842、[docs/features/frontend-dev-tools.md](../docs/features/frontend-dev-tools.md)）
 - **lint は Oxlint（Issue #837）**: 抑制は `// oxlint-disable-next-line <ルール> -- <理由>` と書く。ただし既存の
   `eslint-disable-next-line react-hooks/exhaustive-deps` は `oxlint-disable` に書き換えない（React Compiler がこの文字列を読んで
   そのコンポーネントを最適化から外しているため、書き換えるとビルド結果が変わる）
