@@ -6,6 +6,7 @@ import { server } from "@/test-utils/msw/server"
 import { API_BASE } from "@/test-utils/msw/handlers"
 import { DAILY_REPORT_FORBIDDEN_UI_TEXT, unorderedGroup } from "@/test-utils/daily-report"
 import { useDailyReportWorklist } from "@/hooks/use-daily-report-worklist"
+import type { DailyReportCoverage } from "@/types/daily-report-progress"
 import type {
   DailyReportUnordered,
   NonOrderMark,
@@ -21,6 +22,20 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
  * 作り置きのページの「受注を起票するか作り置きにするか決める」（④、Issue #794）。
  * 製品・顧客はダミー値（実データを含めない）
  */
+
+const EMPTY_COVERAGE: DailyReportCoverage = {
+  computed_at: null,
+  since: null,
+  summary: {
+    total_qty: 0,
+    allocated_qty: 0,
+    unallocated_qty: 0,
+    unmatched_rows: 0,
+    unmatched_qty: 0,
+    unallocated: [],
+  },
+  groups: [],
+}
 
 function Harness({ canEdit = true }: { canEdit?: boolean }) {
   const { worklist, unordered } = useDailyReportWorklist(3)
@@ -51,6 +66,12 @@ function mockReviewApi(items: UnorderedGroup[], marks: NonOrderMark[] = []) {
   const markDeletes: string[] = []
   server.use(
     http.get(`${API_BASE}/daily-reports/unordered`, () => HttpResponse.json(state)),
+    // useDailyReportWorklist() がまとめて引く、④では使わないもの
+    http.get(`${API_BASE}/daily-reports/unmatched-names`, () => HttpResponse.json([])),
+    http.get(`${API_BASE}/daily-reports/coverage`, () => HttpResponse.json(EMPTY_COVERAGE)),
+    http.get(`${API_BASE}/daily-reports/stock-estimates`, () =>
+      HttpResponse.json({ computed_at: null, items: [], feedback: [] }),
+    ),
     http.post(`${API_BASE}/daily-reports/unordered/reviews`, async ({ request }) => {
       const body = (await request.json()) as UnorderedReviewInput
       posts.push(body)

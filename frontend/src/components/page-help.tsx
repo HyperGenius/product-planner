@@ -33,7 +33,7 @@ export function PageHelp({ title, children }: PageHelpProps) {
           <CircleHelp className="h-5 w-5" />
         </button>
       </DialogTrigger>
-      <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-2xl">
+      <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-2xl" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>

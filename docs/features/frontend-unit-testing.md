@@ -56,7 +56,8 @@ frontend/
   `apiClient` は `createClient().auth.getSession()` の `access_token` を `Authorization`
   ヘッダに載せるだけなので、`src/test-utils/supabase.ts` の状態を返す最小スタブに差し替える。
   セッション内容を変えたいテストは `setSupabaseSession(null)` 等を呼ぶ（`afterEach` で自動リセット）。
-- MSW サーバーを `onUnhandledRequest: "error"` で起動。宣言していない fetch はテスト失敗になる。
+- 応答を宣言していない fetch は、テストの終わりに失敗させる（Issue #857）。MSW の `onUnhandledRequest: "error"` だけだと、
+  TanStack Query がエラーを「取得失敗」として受け取り、テストが通ってしまうため、`vitest.setup.ts` でリクエストを記録している。
 - jsdom 未実装の DOM API（`matchMedia` / `ResizeObserver` / `scrollIntoView` /
   `*PointerCapture`）をスタブ。Radix UI コンポーネントの描画・操作に必要。
 

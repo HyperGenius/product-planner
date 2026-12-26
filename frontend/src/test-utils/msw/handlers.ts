@@ -65,6 +65,12 @@ export const handlers = [
   // 受注一覧の行が引く「未対応の督促」の件数（Issue #619）。既定は督促なし
   http.get(`${API_BASE}/orders/delivery-requests`, () => HttpResponse.json([])),
   http.get(`${API_BASE}/orders/delivery-requests/open-counts`, () => HttpResponse.json([])),
+  // 受注詳細の督促・分納の依頼。既定は依頼なし
+  http.get(`${API_BASE}/orders/:orderId/delivery-requests`, () => HttpResponse.json([])),
+  // 製品マスタの工程管理ダイアログの設備グループ。既定はなし
+  http.get(`${API_BASE}/equipment-groups`, () => HttpResponse.json([])),
+  // 日報の実績の①の「受注待ち」の一覧（Issue #792）。既定はなし
+  http.get(`${API_BASE}/daily-reports/ignored-names`, () => HttpResponse.json([])),
   // 送品の消し込みが引く弥生の売上伝票の最終取り込み日時（Issue #662）。既定は未取り込み
   http.get(`${API_BASE}/shipment-files`, () => HttpResponse.json({ last_received_at: null, files: [] })),
   // 送品の消し込み・サイドバーの件数が引く弥生の売上明細の送品（Issue #667）。既定は明細なし

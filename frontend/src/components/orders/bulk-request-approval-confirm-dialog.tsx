@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -42,9 +43,9 @@ export function BulkRequestApprovalConfirmDialog({
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>一括承認依頼の確認</DialogTitle>
-          <p className="text-sm text-muted-foreground mt-1">
+          <DialogDescription className="mt-1">
             以下の注文について承認依頼を送信します（{orders.length}件）。承認者（president）に通知が送信されます。
-          </p>
+          </DialogDescription>
         </DialogHeader>
 
         <div className="max-h-80 overflow-y-auto">

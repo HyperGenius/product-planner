@@ -41,7 +41,7 @@ export function ForecastEditDialog({
 }: ForecastEditDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>数量・希望納期を直す</DialogTitle>
         </DialogHeader>

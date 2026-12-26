@@ -31,14 +31,37 @@ vi.mock("@/utils/supabase/client", async () => {
 })
 
 // MSW: 宣言していないリクエストはテスト失敗にする（意図しない fetch の検知）。
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }))
+// リクエストをエラーにするだけだと、TanStack Query が「取得失敗」として受け取りテストが通ってしまうので、
+// 記録しておいてテストの終わりに失敗させる（Issue #857）。
+let unhandledRequests: string[] = []
+function failOnUnhandledRequests() {
+  if (unhandledRequests.length === 0) return
+  const list = [...new Set(unhandledRequests)].join("\n  ")
+  unhandledRequests = []
+  throw new Error(
+    `MSW の応答を宣言していないリクエストがありました。server.use() か src/test-utils/msw/handlers.ts に足してください。\n  ${list}`,
+  )
+}
+beforeAll(() =>
+  server.listen({
+    onUnhandledRequest: (request, print) => {
+      unhandledRequests.push(`${request.method} ${request.url}`)
+      print.error()
+    },
+  }),
+)
 afterEach(() => {
   cleanup()
   server.resetHandlers()
   resetSupabaseSession()
   vi.clearAllMocks()
+  failOnUnhandledRequests()
 })
-afterAll(() => server.close())
+afterAll(() => {
+  server.close()
+  // 最後のテストが終わった後に届いた分
+  failOnUnhandledRequests()
+})
 
 // jsdom に無い API のスタブ。
 window.matchMedia ??= ((query: string) => ({
