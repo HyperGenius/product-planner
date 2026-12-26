@@ -7,6 +7,8 @@ Next.js + TanStack Query + shadcn/ui のフロントエンド全体に効く規�
 - **TypeScript は 7（Issue #842）**: 6 までの JavaScript API が無いので、`typescript` を `import` して使うツールは対応を確かめてから足す
   （[docs/features/frontend-dev-tools.md](../docs/features/frontend-dev-tools.md)）
 - **Node.js・Next.js・React・TypeScript の版を上げるとき**: [docs/infra/frontend-versions.md](../docs/infra/frontend-versions.md) の制約と順番を見て、同じ PR で表を更新する
+- **リクエストの入口は `src/proxy.ts`（Issue #850）**: Next.js 16 で `middleware.ts` から改名された。`middleware.ts` を作り直さない。
+  実行環境は Node.js 固定で、`runtime` を指定するとビルドが失敗する
 - **lint は Oxlint（Issue #837）**: 抑制は `// oxlint-disable-next-line <ルール> -- <理由>` と書く。ただし既存の
   `eslint-disable-next-line react-hooks/exhaustive-deps` は `oxlint-disable` に書き換えない（React Compiler がこの文字列を読んで
   そのコンポーネントを最適化から外しているため、書き換えるとビルド結果が変わる）
