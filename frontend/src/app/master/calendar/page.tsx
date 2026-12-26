@@ -40,7 +40,9 @@ const currentYear = new Date().getFullYear()
  * URL: /master/calendar
  */
 export default function CalendarPage() {
+  // oxlint-disable-next-line react/purity -- 初期表示は今年
   const [viewYear, setViewYear] = useState(new Date().getFullYear())
+  // oxlint-disable-next-line react/purity -- 初期表示は今月
   const [viewMonth, setViewMonth] = useState(new Date().getMonth() + 1) // 1-12
 
   // 通常編集ダイアログ

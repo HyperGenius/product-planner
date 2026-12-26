@@ -211,7 +211,7 @@ export default function SchedulePage() {
   }
 
   // 遅れの判定の「今」。ガントと同じく進捗を取り直したときに更新する
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- orderProgress は「今」を取り直す合図（値は使わない）
+  // eslint-disable-next-line react-hooks/exhaustive-deps, react/purity -- orderProgress は「今」を取り直す合図（値は使わない）
   const now = useMemo(() => new Date(), [orderProgress])
   const detail = useMemo(
     () => buildScheduleDetail(selection, visibleSchedules, progressItems, now),

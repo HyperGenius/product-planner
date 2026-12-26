@@ -49,6 +49,7 @@ export function EquipmentGroupAssignmentDialog({ equipment, open, onOpenChange }
   // ダイアログが開いたとき、現在の所属状態で初期化
   useEffect(() => {
     if (open && equipment) {
+      // oxlint-disable-next-line react/set-state-in-effect -- ダイアログを開いたときに選択状態を初期化するため意図的
       setSelectedGroupIds(new Set(currentGroupIds))
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps

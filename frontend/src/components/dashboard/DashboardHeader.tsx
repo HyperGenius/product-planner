@@ -20,6 +20,7 @@ export function DashboardHeader({ help }: { help?: React.ReactNode }) {
       <div className="text-right text-sm text-muted-foreground pt-1">
         <div className="flex items-center gap-1.5 justify-end">
           <CalendarDays className="h-4 w-4" />
+          {/* oxlint-disable-next-line react/purity -- 今日の日付の表示 */}
           <span>{format(new Date(), "yyyy年M月d日（E）", { locale: ja })}</span>
         </div>
       </div>

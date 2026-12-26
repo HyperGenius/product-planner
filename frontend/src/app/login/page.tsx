@@ -43,6 +43,7 @@ export default function LoginPage() {
         const storedDeviceId = getStoredDeviceId()
         if (!storedDeviceId) return
 
+        // oxlint-disable-next-line react/set-state-in-effect -- SSR非対応のlocalStorage同期のため意図的
         setDeviceId(storedDeviceId)
         fetchDeviceStatus(storedDeviceId)
             .then((status) => {
@@ -185,6 +186,7 @@ export default function LoginPage() {
                     </div>
 
                     <p className="text-white/30 text-xs">
+                        {/* oxlint-disable-next-line react/purity -- 著作権表示の年 */}
                         © {new Date().getFullYear()} ProductPlanner. All rights reserved.
                     </p>
                 </div>

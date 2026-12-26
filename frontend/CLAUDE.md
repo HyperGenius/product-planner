@@ -4,12 +4,14 @@ Next.js + TanStack Query + shadcn/ui のフロントエンド全体に効く規�
 
 ## 開発ツール
 
-- **TypeScript は 6 と 7 を併用している（Issue #834）**: `npx tsc` は 7（`@typescript/native`）、ESLint と `next build` は 6
-  （`typescript` という名前で入れた `@typescript/typescript6`）。typescript-eslint が 7 に対応していないため、`typescript` を 7 に上げると
-  lint が壊れる。一本化の条件は [docs/features/frontend-dev-tools.md](../docs/features/frontend-dev-tools.md)
+- **TypeScript は 6 と 7 を併用している（Issue #834）**: `npx tsc` は 7（`@typescript/native`）、`next build` は 6
+  （`typescript` という名前で入れた `@typescript/typescript6`）。`typescript` だけを 7 に上げると `next build` が止まる。
+  一本化のしかたは [docs/features/frontend-dev-tools.md](../docs/features/frontend-dev-tools.md)
+- **lint は Oxlint（Issue #837）**: 抑制は `// oxlint-disable-next-line <ルール> -- <理由>` と書く。ただし既存の
+  `eslint-disable-next-line react-hooks/exhaustive-deps` は `oxlint-disable` に書き換えない（React Compiler がこの文字列を読んで
+  そのコンポーネントを最適化から外しているため、書き換えるとビルド結果が変わる）
 - **`@supabase/supabase-js` は 2.109 系に固定（`~2.109.0`、Issue #836）**: 2.110 以降は Node 22 以上が必須で、CI は Node 20。上げるときは Node も一緒に上げる。
   パスキーはベータ版の機能なので、上げたら `e2e/passkey-login.spec.ts` を流す（[docs/features/passkey-login.md](../docs/features/passkey-login.md)）
-- `npm run test:coverage` の出力（`coverage/`）が残っていると、手元の `npm run lint` がその中のファイルの警告で失敗する（CI では起きない）
 
 ## データ取得・型・日付
 

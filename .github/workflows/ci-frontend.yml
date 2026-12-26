@@ -49,7 +49,7 @@ jobs:
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
         run: npm ci
 
-      - name: Lint (eslint)
+      - name: Lint (oxlint)
         run: npm run lint
 
       - name: Type check

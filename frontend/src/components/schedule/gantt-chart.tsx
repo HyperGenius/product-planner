@@ -646,6 +646,7 @@ export function GanttChart({
 }: GanttChartProps) {
   // タイムライン表示範囲の計算（表示モードに応じた前後を含む期間）
   const { rangeStart, rangeEnd } = useMemo(() => {
+    // oxlint-disable-next-line react/purity -- 日付の指定が無いときは今日を基準にする
     const { start, end } = scheduleViewRange(viewMode, currentDate ?? new Date())
     return { rangeStart: start, rangeEnd: end }
   }, [currentDate, viewMode])
@@ -664,7 +665,7 @@ export function GanttChart({
     return map
   }, [progress])
   // 遅れの判定の「今」。進捗を取り直したときに更新する
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- progress は「今」を取り直す合図（値は使わない）
+  // eslint-disable-next-line react-hooks/exhaustive-deps, react/purity -- progress は「今」を取り直す合図（値は使わない）
   const now = useMemo(() => new Date(), [progress])
 
   const model = useMemo(

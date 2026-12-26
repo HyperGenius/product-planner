@@ -69,6 +69,7 @@ export function SplitOrderDialog({
   // ダイアログを開いた時点の注文内容を初期値として2行を用意する
   useEffect(() => {
     if (open && order) {
+      // oxlint-disable-next-line react/set-state-in-effect -- ダイアログを開いたときに入力を初期化するため意図的
       setItems([emptyLineItem(order), emptyLineItem(order)])
       setError("")
       setTouched(new Set())

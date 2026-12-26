@@ -43,6 +43,7 @@ export interface DashboardMetrics {
  * `orders` 未取得（undefined）時は全カウント0・`recentOrders` は空配列を返す。
  */
 export function useDashboardMetrics(orders: Order[] | undefined): DashboardMetrics {
+  // oxlint-disable-next-line react/purity -- 画面を開いた日を「今日」とする
   const today = useMemo(() => startOfDay(new Date()), [])
   const tomorrow = useMemo(() => addDays(today, 1), [today])
   const weekStart = useMemo(() => startOfWeek(today, { locale: ja }), [today])
