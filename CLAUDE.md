@@ -62,6 +62,7 @@ cd backend && pytest __tests__/api/            # API Functional (DB不要)
 cd backend && pytest __tests__/integration/    # Integration (Supabase必要)
 cd frontend && npm run test                    # Frontend Unit (Vitest, DB/サーバー不要)
 cd frontend && npm run test:e2e                # Frontend E2E (Playwright, Supabase+両サーバー必要)
+cd frontend && npm run shots -- before 831 product-master  # 画面の変更前後の撮影 (ローカルの Supabase だけ必要)
 
 # Lint / 型チェック
 cd backend && ruff check . && mypy .
@@ -134,6 +135,10 @@ cd backend && ruff check . && mypy .
 - 仕組み・判定条件・抽出条件・状態の移り変わりは画面に書かない。必要ならページのヘルプに書く
 - 「〜しません」という否定形でシステムの振る舞いを説明しない
 - 同じ説明を2か所以上に書かない
+
+- UI を変えるときは、Issue の起票後（着手前）に変更前、PR の作成前に変更後を `/ui-shots` で撮って見せる。
+  手元の撮影で確かめるのは **Issue の意図が反映されているか**だけで、実際のデータをともなう確認は本番環境（相当）で行う
+  （[docs/features/ui-shots.md](docs/features/ui-shots.md)）
 
 ## 本番 Supabase への接続（マイグレーション適用・一時的なSQL実行）
 

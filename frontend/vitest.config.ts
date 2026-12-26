@@ -18,8 +18,8 @@ export default defineConfig({
     globals: true,
     setupFiles: ["./vitest.setup.ts"],
     css: false,
-    // e2e (Playwright) と物理的に分離する。ユニットテストは *.test.ts(x) のみ対象。
-    include: ["src/**/*.test.{ts,tsx}"],
+    // e2e (Playwright) と物理的に分離する。ユニットテストは *.test.ts(x) と開発用ツール（tools/）の *.test.mjs のみ対象。
+    include: ["src/**/*.test.{ts,tsx}", "tools/**/*.test.mjs"],
     exclude: ["e2e/**", "node_modules/**", ".next/**"],
     coverage: {
       provider: "v8",
