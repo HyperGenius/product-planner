@@ -7,12 +7,14 @@ from .customers import customer_router
 from .equipment_groups import equipment_group_router
 from .equipments import equipment_router
 from .process_routings import process_routing_router
+from .product_lead_times import product_lead_time_router
 from .products import product_router
 from .scheduling_settings import scheduling_settings_router
 from .untracked_process_names import untracked_process_name_router
 
 __all__ = [
     "product_router",
+    "product_lead_time_router",
     "equipment_router",
     "equipment_group_router",
     "process_routing_router",

@@ -13,9 +13,18 @@ import {
   useDeleteProduct,
   useToggleProductActive,
 } from "@/hooks/use-products"
+import { useProductLeadTimes } from "@/hooks/use-product-lead-times"
 import { useCurrentMember } from "@/hooks/use-tenant-members"
 import { PRODUCT_MERGE_ROLES } from "@/types/member"
+import {
+  formatDays,
+  hasFewSamples,
+  isEstimatedLeadTime,
+  leadTimeBasisLabel,
+  productLeadTimeHref,
+} from "@/lib/product-lead-time-utils"
 import type { Product } from "@/types/product"
+import type { ProductLeadTimeSummary } from "@/types/product-lead-time"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -51,6 +60,7 @@ import {
 } from "@/components/ui/table"
 import { ProductRoutingsDialog } from "@/components/product-routings-dialog"
 import { CreateProductDialog } from "@/components/products/create-product-dialog"
+import { LeadTimeStockSwitch } from "@/components/products/lead-time-stock-switch"
 import { SimilarProductsWarning } from "@/components/similar-products-warning"
 import { ProductNameAliasHistoryDialog } from "@/components/product-name-alias-history-dialog"
 import { MasterPagination } from "@/components/master-pagination"
@@ -83,6 +93,37 @@ const SORT_OPTIONS: { label: string; value: SortKey }[] = [
   { label: "並び順: 品名順", value: "name" },
 ]
 
+/** 完了までの日数の真ん中の値（詳細の画面へのリンク）。注文の実績でない値は薄い色と「約」で見分ける */
+function LeadTimeCell({ summary }: { summary: ProductLeadTimeSummary | undefined }) {
+  if (!summary) return <span className="text-muted-foreground">－</span>
+  const estimated = isEstimatedLeadTime(summary)
+  const note =
+    summary.basis !== "actual"
+      ? leadTimeBasisLabel(summary)
+      : [
+          summary.manufactured_count > 0 && "推定を含む",
+          hasFewSamples(summary) && "件数が少ない",
+        ]
+          .filter(Boolean)
+          .join("・")
+  return (
+    <Link href={productLeadTimeHref(summary.product_id)} className="group block">
+      {summary.days !== null && (
+        <span
+          className={cn(
+            "tabular-nums underline-offset-4 group-hover:underline",
+            estimated && "text-muted-foreground",
+          )}
+        >
+          {estimated && "約"}
+          {formatDays(summary.days)}
+        </span>
+      )}
+      {note && <span className="block text-xs text-muted-foreground">{note}</span>}
+    </Link>
+  )
+}
+
 export default function ProductsPage() {
   const searchParams = useSearchParams()
   const router = useRouter()
@@ -106,6 +147,12 @@ export default function ProductsPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("active")
 
   const { data: products, isLoading, error } = useProducts()
+  const [includesStock, setIncludesStock] = useState(false)
+  const { data: leadTimes } = useProductLeadTimes(includesStock)
+  const leadTimeByProduct = useMemo(
+    () => new Map(leadTimes?.items.map((item) => [item.product_id, item])),
+    [leadTimes],
+  )
   const { data: currentMember } = useCurrentMember()
   const isAdmin =
     currentMember?.role === "president" || currentMember?.role === "platform_admin"
@@ -316,7 +363,7 @@ export default function ProductsPage() {
         </div>
       </div>
 
-      <div className="flex gap-3 mb-4">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="relative flex-1 max-w-sm">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
@@ -354,6 +401,7 @@ export default function ProductsPage() {
             ))}
           </SelectContent>
         </Select>
+        <LeadTimeStockSwitch checked={includesStock} onCheckedChange={setIncludesStock} />
       </div>
 
       {isLoading ? (
@@ -364,6 +412,8 @@ export default function ProductsPage() {
             <TableHeader>
               <TableRow>
                 <TableHead>図番 / 品名</TableHead>
+                <TableHead className="w-[140px]">完了までの日数</TableHead>
+                <TableHead className="w-[140px]">8割が収まる日数</TableHead>
                 <TableHead className="w-[110px]">工程</TableHead>
                 <TableHead className="w-[100px]">状態</TableHead>
                 <TableHead className="w-[50px]"></TableHead>
@@ -386,6 +436,12 @@ export default function ProductsPage() {
                           {displayCode ?? "図番未設定"}
                         </div>
                         <div className="text-sm font-medium">{displayName}</div>
+                      </TableCell>
+                      <TableCell>
+                        <LeadTimeCell summary={leadTimeByProduct.get(product.id)} />
+                      </TableCell>
+                      <TableCell className="tabular-nums">
+                        {formatDays(leadTimeByProduct.get(product.id)?.p80_days)}
                       </TableCell>
                       <TableCell>
                         {!product.has_process ? (
@@ -432,6 +488,9 @@ export default function ProductsPage() {
                             <DropdownMenuItem onClick={() => handleOpenRoutingsDialog(product)}>
                               工程管理
                             </DropdownMenuItem>
+                            <DropdownMenuItem asChild>
+                              <Link href={productLeadTimeHref(product.id)}>完了までの日数</Link>
+                            </DropdownMenuItem>
                             <DropdownMenuItem onClick={() => handleOpenAliasHistoryDialog(product)}>
                               表記ゆれ履歴
                             </DropdownMenuItem>
@@ -455,7 +514,7 @@ export default function ProductsPage() {
                 })
               ) : (
                 <TableRow>
-                  <TableCell colSpan={4} className="text-center py-10">
+                  <TableCell colSpan={6} className="text-center py-10">
                     {products && products.length === 0
                       ? "製品がありません"
                       : "条件に一致する製品がありません"}

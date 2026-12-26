@@ -101,3 +101,13 @@ export const SCHEDULE_EDITOR_ROLES: MemberRole[] = ["president"]
  * RPC `save_customer_extraction_prompt` と揃える（Issue #602）。当面は開発・運用者だけ
  */
 export const EXTRACTION_PROMPT_EDITOR_ROLES: MemberRole[] = ["platform_admin"]
+
+/**
+ * 受注から完了までの実績の日数で、注文を集計から外す・完了日を直すことができるロール（Issue #824）。
+ * Backend `routers/master/product_lead_times.py` の `LEAD_TIME_EDITOR_ROLES`・RLS と揃える
+ */
+export const LEAD_TIME_EDITOR_ROLES: MemberRole[] = [
+  "order_handler",
+  "president",
+  "platform_admin",
+]

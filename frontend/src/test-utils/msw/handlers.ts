@@ -54,6 +54,8 @@ export const sampleCustomers: Customer[] = [
  */
 export const handlers = [
   http.get(`${API_BASE}/products`, () => HttpResponse.json(sampleProducts)),
+  // 製品マスタの一覧が引く、受注から完了までの日数（Issue #824）。既定はなし
+  http.get(`${API_BASE}/products/lead-times`, () => HttpResponse.json({ items: [] })),
   http.get(`${API_BASE}/customers`, () => HttpResponse.json(sampleCustomers)),
   http.get(`${API_BASE}/production-schedules`, () => HttpResponse.json([])),
   // 日報で追わない工程（Issue #681）。工程ルートの画面・受注詳細・ガントの詳細シートが読む

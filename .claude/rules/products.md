@@ -28,6 +28,12 @@ paths:
   `parse_product_spec()` を #515 と共有）で、警告は登録・保存を妨げない。入力に応じて呼ぶクエリは、**問い合わせの可否・クエリキーを
   デバウンス後の値で決める**（入力中の値で `enabled` を決めると、デバウンス待ちの間に前の値で問い合わせる。`SimilarProductsWarning`）。
   `/{product_id}` と衝突する静的パスは先に登録する
+- **受注から完了までの実績の日数（Issue #824）**: 日報の割り付けの再計算の最後に `product_lead_time_service.replace_lead_times()` が全量を置き換える。
+  注文ごとの実績 `order_lead_times` と人の修正 `order_lead_time_overrides` は **`product_id` を持たせず `orders` から引く**
+  （製品を統合しても付け替えが要らない。列を足すと `merge_products` の付け替え対象になる）。人の修正は別テーブルのまま、再計算では読むだけにする。
+  送品済みの注文は割り付けの候補から外れて進捗の行が消えるので、日報の日付は**前回の `order_lead_times` から引き継ぐ**（全削除してから計算すると戻せない）。
+  5件未満の「8割」・標準偏差は計算の側で NULL にする（画面で隠さない）。完了日に `orders.shipped_at` は使わない（操作した日時なので）。
+  詳細は [docs/features/product-lead-times.md](../../docs/features/product-lead-times.md)
 - **工程の時間をまとめて直すとき（Issue #813）**: 工程の行を削除して入れ直さない。日報の進捗 `order_process_progress` が
   `ON DELETE CASCADE` で工程の行に紐づくので、進捗が消える。`UPDATE` だけで行い、前後で行の ID と進捗の件数を比べる
   （前例は `backend/scripts/import_standard_times.py`）。スクリプトから `supabase db query` の結果を読むときは

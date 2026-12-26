@@ -8,6 +8,7 @@ import pytest
 from app.services import daily_report_allocation_service as service
 from app.services.daily_report_allocator import TradeFlow
 from app.services.daily_report_stock_estimator import ShippedOrderRef
+from app.services.shipment_matching_service import FullShipment
 
 TENANT = "tenant-1"
 OTHER_TENANT = "tenant-2"
@@ -246,9 +247,14 @@ def _rpc_params(db: MagicMock) -> dict[str, Any]:
 
 
 def _manufactured_params(db: MagicMock) -> dict[str, Any]:
-    _, call = db.rpc.call_args_list
-    name, params = call.args
+    name, params = db.rpc.call_args_list[1].args
     assert name == "apply_manufactured_orders"
+    return params
+
+
+def _lead_time_params(db: MagicMock) -> dict[str, Any]:
+    name, params = db.rpc.call_args_list[2].args
+    assert name == "replace_product_lead_times"
     return params
 
 
@@ -954,7 +960,9 @@ class TestManufactured:
         self, monkeypatch
     ):
         monkeypatch.setattr(
-            service, "load_yayoi_shipped_on", lambda *_: {1: date(2026, 9, 11)}
+            service,
+            "load_full_shipments",
+            lambda *_: {1: FullShipment(date(2026, 9, 11), date(2026, 9, 11))},
         )
 
         assert _manufactured_params(self._run())["p_estimates"] == []
@@ -980,3 +988,70 @@ class TestManufactured:
             2: "rejected",
             3: "assigned",
         }
+
+
+class TestLeadTimes:
+    """受注から完了までの実績の日数を、割り付けの再計算の最後に置き換える (Issue #824)。"""
+
+    def _run(self, monkeypatch=None, shipped=None, **overrides):
+        if monkeypatch is not None:
+            monkeypatch.setattr(
+                service, "load_full_shipments", lambda *_: shipped or {}
+            )
+        db = _fake_db(_tables(**overrides))
+        service.recompute_tenant_allocation(db, TENANT, COMPUTED_AT)
+        params = _lead_time_params(db)
+        assert params["p_computed_at"] == COMPUTED_AT.isoformat()
+        return {o["order_id"]: o for o in params["p_orders"]}
+
+    def test_shipped_order_keeps_process_dates_of_previous_result(self, monkeypatch):
+        # 受注3は送品済みで割り付けの候補でない。前回の結果から工程の日付を引き継ぐ
+        previous = {
+            "order_id": 3,
+            "tenant_id": TENANT,
+            "first_process_on": "2026-09-03",
+            "next_process_on": None,
+            "next_process_name": None,
+        }
+        orders = _tables()["orders"]
+        next(o for o in orders if o["id"] == 3)["order_date"] = "2026-09-01"
+
+        result = self._run(
+            monkeypatch,
+            {3: FullShipment(date(2026, 9, 20), date(2026, 9, 10))},
+            orders=orders,
+            order_lead_times=[previous],
+        )
+
+        # 最新の売上日ではなく、数量がそろった日まで
+        assert result[3]["source"] == "shipped"
+        assert result[3]["completed_on"] == "2026-09-10"
+        assert (result[3]["lead_days"], result[3]["process_days"]) == (9, 7)
+
+    def test_override_is_read_and_other_tenants_are_ignored(self, monkeypatch):
+        result = self._run(
+            monkeypatch,
+            order_lead_time_overrides=[
+                {
+                    "order_id": 2,
+                    "tenant_id": TENANT,
+                    "excluded": True,
+                    "completed_on": "2026-09-21",
+                },
+                {
+                    "order_id": 9,
+                    "tenant_id": OTHER_TENANT,
+                    "excluded": True,
+                    "completed_on": None,
+                },
+            ],
+        )
+
+        assert result[2]["excluded"] is True
+        assert result[2]["source"] == "corrected"
+        assert 9 not in result
+
+    def test_stale_allocation_does_not_replace(self):
+        db = _fake_db(_tables(), rpc_result="stale")
+        service.recompute_tenant_allocation(db, TENANT, COMPUTED_AT)
+        assert db.rpc.call_count == 1

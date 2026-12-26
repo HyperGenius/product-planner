@@ -56,6 +56,11 @@ class SupabaseTableName(Enum):
     # 製造完了（推定）の根拠と、人が直した記録（Issue #823）
     ORDER_MANUFACTURED_ESTIMATES = "order_manufactured_estimates"
     ORDER_MANUFACTURED_CORRECTIONS = "order_manufactured_corrections"
+    # 受注から完了までの実績の日数（Issue #824）
+    ORDER_LEAD_TIMES = "order_lead_times"
+    ORDER_LEAD_TIME_OVERRIDES = "order_lead_time_overrides"
+    PRODUCT_LEAD_TIMES = "product_lead_times"
+    PRODUCT_LEAD_TIME_STATS = "product_lead_time_stats"
     ORDER_SIMULATION_RESULTS = "order_simulation_results"
     CUSTOMER_EXTRACTION_PROMPT_HISTORY = "customer_extraction_prompt_history"
     CUSTOMER_MERGE_LOG = "customer_merge_log"
