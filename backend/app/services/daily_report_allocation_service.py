@@ -12,7 +12,7 @@ cron（`GET /api/cron/compute-daily-report-progress`）から service role の a
 """
 
 from datetime import UTC, date, datetime
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from app.repositories.supa_infra.common.table_name import SupabaseTableName
 from app.services.daily_report_allocator import (
@@ -46,6 +46,9 @@ from app.services.daily_report_stock_estimator import (
 from app.utils.calendar import JST
 from app.utils.logger import get_logger
 from supabase import Client  # type: ignore
+
+if TYPE_CHECKING:
+    from app.services.shipment_matching_service import FullShipment
 
 logger = get_logger(__name__)
 
@@ -163,12 +166,12 @@ def load_candidate_orders(
     ]
 
 
-def load_yayoi_shipped_on(db: Client, tenant_id: str) -> dict[int, date]:
-    """弥生で受注数量の送品を確かめられた受注 → 最新の売上日（Issue #823）。"""
+def load_full_shipments(db: Client, tenant_id: str) -> dict[int, FullShipment]:
+    """弥生で受注数量の送品を確かめられた受注 → その売上日（Issue #823 / #824）。"""
     # shipment_matching_service はこのモジュールを import しているので、循環しないようここで読み込む
-    from app.services.shipment_matching_service import fetch_fully_shipped_dates
+    from app.services.shipment_matching_service import fetch_full_shipments
 
-    return fetch_fully_shipped_dates(db, tenant_id)
+    return fetch_full_shipments(db, tenant_id)
 
 
 def resolve_manufactured_corrections(
@@ -433,7 +436,10 @@ def recompute_tenant_allocation(
     computed_at = computed_at or datetime.now(UTC)
     matcher = load_matcher(db, tenant_id)
     entries, unmatched = load_actual_entries(db, tenant_id, matcher)
-    orders = load_candidate_orders(db, tenant_id, load_yayoi_shipped_on(db, tenant_id))
+    shipments = load_full_shipments(db, tenant_id)
+    orders = load_candidate_orders(
+        db, tenant_id, {order_id: s.last_on for order_id, s in shipments.items()}
+    )
     routings = load_routings(db, tenant_id)
     untracked = load_untracked_process_names(db, tenant_id)
 
@@ -481,6 +487,19 @@ def recompute_tenant_allocation(
                 "p_estimates": _manufactured_payload(result),
             },
         ).execute()
+        # 製造完了日を反映した後に、受注から完了までの実績の日数を求め直す（Issue #824）
+        from app.services.product_lead_time_service import replace_lead_times
+
+        replace_lead_times(
+            db,
+            tenant_id,
+            computed_at,
+            entries=entries,
+            routings=routings,
+            untracked_process_names=untracked,
+            progress=result.progress,
+            shipped_on={order_id: s.reached_on for order_id, s in shipments.items()},
+        )
     return {
         "status": rpc_result.data,
         "entries": len(entries),

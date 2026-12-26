@@ -211,22 +211,52 @@ def _is_fully_shipped(shipment: OrderShipment, order_quantity: int | None) -> bo
     )
 
 
-def fetch_fully_shipped_dates(db: Client, tenant_id: str) -> dict[int, date]:
-    """弥生で受注数量の送品を確かめられた受注 → 最新の売上日（日報の割り付けで使う。Issue #823）。"""
+@dataclass(frozen=True)
+class FullShipment:
+    """弥生で受注数量の送品を確かめられた受注の売上日。"""
+
+    # 最新の売上日（日報の割り付けで使う。Issue #823）
+    last_on: date
+    # 受注数量がそろった売上日（実績の日数で使う。Issue #824）
+    reached_on: date
+
+
+def quantity_reached_on(shipment: OrderShipment, order_quantity: int) -> date | None:
+    """分納の合計が受注数量に達した売上日。赤伝で下回ったら、もう一度達した日にする。"""
+    by_date: dict[date, int] = {}
+    for match in shipment.entries:
+        day = date.fromisoformat(str(match.entry["sales_date"])[:10])
+        by_date[day] = by_date.get(day, 0) + (match.entry.get("quantity") or 0)
+    total = 0
+    reached: date | None = None
+    for day in sorted(by_date):
+        total += by_date[day]
+        if total < order_quantity:
+            reached = None
+        elif reached is None:
+            reached = day
+    return reached
+
+
+def fetch_full_shipments(db: Client, tenant_id: str) -> dict[int, FullShipment]:
+    """弥生で受注数量の送品を確かめられた受注 → その売上日。"""
     entries = fetch_entries(db, tenant_id)
     if not entries:
         return {}
     snapshot = load_snapshot(db, tenant_id)
     matcher = ShipmentMatcher(snapshot)
     quantities = {o.id: o.quantity for o in snapshot.orders}
-    return {
-        order_id: shipment.last_sales_date
-        for order_id, shipment in summarize_by_order(
-            matcher.match_entry(e) for e in entries
-        ).items()
-        if shipment.last_sales_date is not None
-        and _is_fully_shipped(shipment, quantities.get(order_id))
-    }
+    result: dict[int, FullShipment] = {}
+    for order_id, shipment in summarize_by_order(
+        matcher.match_entry(e) for e in entries
+    ).items():
+        quantity = quantities.get(order_id)
+        if quantity is None or not _is_fully_shipped(shipment, quantity):
+            continue
+        reached_on = quantity_reached_on(shipment, quantity)
+        if shipment.last_sales_date is not None and reached_on is not None:
+            result[order_id] = FullShipment(shipment.last_sales_date, reached_on)
+    return result
 
 
 def get_order_shipments(

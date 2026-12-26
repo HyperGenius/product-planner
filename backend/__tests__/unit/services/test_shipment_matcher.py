@@ -595,18 +595,29 @@ class TestGroupUnmatchedEntries:
         assert (group.entry_count, group.total_qty) == (1, 20)
 
 
-class TestFullyShippedDates:
-    """弥生で受注数量の送品を確かめられた受注だけ、最新の売上日を返す (Issue #823)。"""
+class TestFullShipments:
+    """弥生で受注数量の送品を確かめられた受注だけ、売上日を返す (Issue #823 / #824)。"""
 
     @pytest.mark.parametrize(
-        ("quantity", "expected"), [(30, {1: date(2026, 10, 14)}), (31, {})]
+        ("order_quantity", "rows", "expected"),
+        [
+            # (受注数量, [(売上日, 数量)], (最新の売上日, 数量がそろった日))
+            (30, [(12, 10), (14, 20)], (14, 14)),
+            (31, [(12, 10), (14, 20)], None),
+            # そろった後の追加の送品
+            (30, [(12, 30), (20, 5)], (20, 12)),
+            # 赤伝で下回り、送り直してそろった
+            (30, [(12, 30), (13, -10), (18, 10)], (18, 18)),
+            # 同じ日の赤伝は相殺してから見る
+            (30, [(12, 30), (12, -10), (15, 10)], (15, 15)),
+        ],
     )
-    def test_sums_partial_shipments(self, monkeypatch, quantity, expected):
+    def test_partial_shipments(self, monkeypatch, order_quantity, rows, expected):
         entries = [
-            _entry(id=1, quantity=10, sales_date="2026-10-12"),
-            _entry(id=2, quantity=20, sales_date="2026-10-14"),
+            _entry(id=i, quantity=quantity, sales_date=f"2026-10-{day}")
+            for i, (day, quantity) in enumerate(rows, start=1)
         ]
-        order = replace(_order(1), quantity=quantity)
+        order = replace(_order(1), quantity=order_quantity)
         monkeypatch.setattr(
             shipment_matching_service, "fetch_entries", lambda *_: entries
         )
@@ -616,7 +627,10 @@ class TestFullyShippedDates:
             lambda *_: _snapshot(orders=[order]),
         )
 
-        assert (
-            shipment_matching_service.fetch_fully_shipped_dates(MagicMock(), "t1")
-            == expected
-        )
+        result = shipment_matching_service.fetch_full_shipments(MagicMock(), "t1")
+
+        if expected is None:
+            assert result == {}
+        else:
+            last, reached = (date(2026, 10, day) for day in expected)
+            assert (result[1].last_on, result[1].reached_on) == (last, reached)

@@ -13,6 +13,7 @@
 | `/master` | マスタデータカード一覧（各マスタへのナビゲーション） |
 | `/master/products` | 製品マスタ一覧 |
 | `/master/products?sort=product_code&page=2` | ソート・ページ状態付き URL の例 |
+| `/master/products/[id]/lead-time` | 完了までの日数（Issue #824。[product-lead-times.md](product-lead-times.md)） |
 | `/master/products/merge` | 重複製品の統合（`president` / `platform_admin` のみ。Issue #515） |
 
 ## データモデル

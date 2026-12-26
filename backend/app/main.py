@@ -40,6 +40,7 @@ from app.routers.master import (
     equipment_group_router,
     equipment_router,
     process_routing_router,
+    product_lead_time_router,
     product_router,
     scheduling_settings_router,
     untracked_process_name_router,
@@ -80,6 +81,8 @@ app.add_middleware(
 )
 
 # ルーターの登録
+# /products/{product_id} より先に /products/lead-times を登録する
+app.include_router(product_lead_time_router)
 app.include_router(product_router)
 app.include_router(equipment_router)
 app.include_router(equipment_group_router)

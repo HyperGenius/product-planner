@@ -662,10 +662,11 @@ SELECT のみ（書き込みは RPC 経由の service role のみ。RPC の実�
 4. 上のどれにも入らない分は、従来どおり納期の早い順
 
 - 「カシメ」は工程名で決めず、製品ごとに「検査より前で、日報に実績がある最後の工程」とする
-- 弥生で受注数量の送品が確かめられた注文（`fetch_fully_shipped_dates()`）には、最後の売上日より後の検査を割り付けない
+- 弥生で受注数量の送品が確かめられた注文（`fetch_full_shipments()`）には、最後の売上日より後の検査を割り付けない
 - 計算の順は、製造の実績 → 製造の手での引き当て → 検査の実績 → 検査の手での引き当て
 - 結果（`AllocationResult.manufactured`）は再計算の最後に受注のステータスへ反映する
   （[order-status-workflow.md](order-status-workflow.md#外観検査の完了による製造完了-manufacturedissue-823)）
+- その後に、受注から完了までの実績の日数も置き換える（Issue #824。[product-lead-times.md](product-lead-times.md)）
 
 ### 日報で追わない工程（Issue #681）
 
