@@ -59,12 +59,22 @@ export function defineShots(scenario: ShotScenario) {
       const unmocked = await mockApi(page, { ...scenario.api, ...state.api }, state.role ?? scenario.role ?? "president")
       if (scenario.now) await page.clock.setFixedTime(new Date(scenario.now))
       await page.setViewportSize({ width, height })
-      await page.goto(state.path)
-      await state.ready(page).waitFor()
-      await state.prepare?.(page)
+      // 画面が落ちたら、ready の時間切れを待たずに理由を出して失敗させる（応答の形が合わないときに起きる）
+      const crashed = new Promise<never>((_, reject) =>
+        page.once("pageerror", (error) =>
+          reject(new Error(`画面でエラー: ${error.message}\n応答を用意していない API: ${[...unmocked].join(", ")}`)),
+        ),
+      )
+      crashed.catch(() => {})
+      const open = async () => {
+        await page.goto(state.path)
+        await state.ready(page).waitFor()
+        await state.prepare?.(page)
+        await waitForScrollEnd(page)
+      }
+      await Promise.race([open(), crashed])
       await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" })
       await page.evaluate(() => document.fonts.ready)
-      await waitForScrollEnd(page)
 
       const overflow = await page.evaluate(measureOverflow)
       const dir = path.join(process.env.UI_SHOTS_WORK ?? "", "shots", scenario.screen)

@@ -40,23 +40,23 @@ export function ApprovalOrderHeaderRow({ selectAll }: ApprovalOrderHeaderRowProp
       <TableHead className="w-10">
         <div className="flex items-center justify-center">{selectAll}</div>
       </TableHead>
-      <TableHead>
+      <TableHead className="max-lg:min-w-24 max-lg:whitespace-nowrap">
         <div className="flex flex-col leading-tight">
           <span>注文番号</span>
           <span className="text-xs font-normal text-muted-foreground">顧客注番</span>
         </div>
       </TableHead>
-      <TableHead>顧客</TableHead>
-      <TableHead>製品</TableHead>
+      <TableHead className="max-lg:min-w-24">顧客</TableHead>
+      <TableHead className="max-lg:min-w-36">製品</TableHead>
       <TableHead className="text-right">数量</TableHead>
-      <TableHead>希望納期</TableHead>
-      <TableHead>
+      <TableHead className="max-lg:whitespace-nowrap">希望納期</TableHead>
+      <TableHead className="max-lg:min-w-28 max-lg:whitespace-nowrap">
         <div className="flex flex-col leading-tight">
           <span>シミュ納期</span>
           <span className="text-xs font-normal text-muted-foreground">希望納期との差</span>
         </div>
       </TableHead>
-      <TableHead>
+      <TableHead className="max-lg:whitespace-nowrap">
         <div className="flex flex-col leading-tight">
           <span>依頼者</span>
           <span className="text-xs font-normal text-muted-foreground">依頼日時</span>
