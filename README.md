@@ -57,7 +57,7 @@
 
 ### 前提条件
 
-* Node.js 20.19+（[バージョンの整理](docs/infra/frontend-versions.md)）
+* Node.js 24（`frontend/` で `nvm install` を実行すると `.nvmrc` の版に切り替わる。[バージョンの整理](docs/infra/frontend-versions.md)）
 * Python 3.14
 * Docker Desktop
 * [Supabase CLI](https://supabase.com/docs/guides/cli)

@@ -33,7 +33,7 @@ jobs:
       - uses: actions/setup-node@v4
         id: setup-node
         with:
-          node-version: '20'
+          node-version-file: frontend/.nvmrc
 
       # setup-node の `cache: 'npm'` は ~/.npm（ダウンロード済みの tarball）しか持たず、npm ci の展開に毎回
       # 20秒以上かかっていたため、node_modules そのものをキャッシュし、ヒットしたら npm ci を飛ばす。

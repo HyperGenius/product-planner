@@ -7,13 +7,14 @@ Next.js + TanStack Query + shadcn/ui のフロントエンド全体に効く規�
 - **TypeScript は 7（Issue #842）**: 6 までの JavaScript API が無いので、`typescript` を `import` して使うツールは対応を確かめてから足す
   （[docs/features/frontend-dev-tools.md](../docs/features/frontend-dev-tools.md)）
 - **Node.js・Next.js・React・TypeScript の版を上げるとき**: [docs/infra/frontend-versions.md](../docs/infra/frontend-versions.md) の制約と順番を見て、同じ PR で表を更新する
+- **Node.js は 24（Issue #845）**: 版は `.nvmrc`（手元・CI）と `package.json` の `engines`（Vercel）の2か所に書く。上げるときは両方と `@types/node` をそろえる
 - **リクエストの入口は `src/proxy.ts`（Issue #850）**: Next.js 16 で `middleware.ts` から改名された。`middleware.ts` を作り直さない。
   実行環境は Node.js 固定で、`runtime` を指定するとビルドが失敗する
 - **lint は Oxlint（Issue #837）**: 抑制は `// oxlint-disable-next-line <ルール> -- <理由>` と書く。ただし既存の
   `eslint-disable-next-line react-hooks/exhaustive-deps` は `oxlint-disable` に書き換えない（React Compiler がこの文字列を読んで
   そのコンポーネントを最適化から外しているため、書き換えるとビルド結果が変わる）
-- **`@supabase/supabase-js` は 2.109 系に固定（`~2.109.0`、Issue #836）**: 2.110 以降は Node 22 以上が必須で、CI は Node 20。上げるときは Node も一緒に上げる。
-  パスキーはベータ版の機能なので、上げたら `e2e/passkey-login.spec.ts` を流す（[docs/features/passkey-login.md](../docs/features/passkey-login.md)）
+- **`@supabase/supabase-js` は 2.109 系に固定（`~2.109.0`、Issue #836）**: 固定の理由だった Node 22 以上の条件は Node 24 で満たした。
+  上げるのは別の PR で行う。パスキーはベータ版の機能なので、上げたら `e2e/passkey-login.spec.ts` を流す（[docs/features/passkey-login.md](../docs/features/passkey-login.md)）
 
 ## データ取得・型・日付
 
