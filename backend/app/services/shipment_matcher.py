@@ -42,7 +42,7 @@ from app.services.product_spec_parser import ProductSpec, parse_product_spec
 # 送品の候補にする受注のステータス（未送品）。下書き・承認待ちは送品の消し込みには出ないが、
 # 弥生の送品を当てておかないと、同じ顧客・製品の別の受注に誤って当たる
 OPEN_ORDER_STATUSES = frozenset(
-    {"draft", "pending_approval", "confirmed", "in_progress"}
+    {"draft", "pending_approval", "confirmed", "in_progress", "manufactured"}
 )
 # 送品済みにした受注（Issue #680）。未送品だけを候補にすると、送品の消し込みで「送品済みにする」を
 # 押した時点で、その受注に当たっていた明細が「受注なし」に変わる。そのため送品済みの受注も候補に残す。

@@ -7,9 +7,13 @@ import type { Schedule } from "@/types/schedule"
 import type { Order } from "@/types/order"
 import type { Product } from "@/types/product"
 import type { Customer } from "@/types/customer"
-import { getOrderProductDisplayParts, getCustomerDisplayName, jstTodayIso } from "@/lib/order-utils"
 import {
-  IN_PRODUCTION_STATUSES,
+  getOrderProductDisplayParts,
+  getCustomerDisplayName,
+  jstTodayIso,
+  UNSHIPPED_STATUSES,
+} from "@/lib/order-utils"
+import {
   toJstDateIso,
   getEffectiveDeadline,
   getDeadlineStatus,
@@ -38,7 +42,7 @@ export interface ShipmentScheduleGroup {
  * 日付ごとにグループ化する（Issue #443）。ホワイトボードの「出荷予定表」の置き換えのため、
  * 1行＝1注文（最終工程の使用設備・注文の計画数量）とする。
  *
- * `orders` に一致する注文が見つかる場合は `IN_PRODUCTION_STATUSES`（confirmed / in_progress）
+ * `orders` に一致する注文が見つかる場合は `UNSHIPPED_STATUSES`（confirmed / in_progress / manufactured）
  * 以外を除外する。一致しない場合（データ不整合等）はスケジュール側の非正規化データのみで表示する
  * （「ないものをあるように見せない」原則により、サイレントに消さない）。
  *
@@ -76,12 +80,13 @@ export function groupSchedulesByShipmentDate(
     )
 
     const order = ordersById.get(orderId)
-    if (order && !IN_PRODUCTION_STATUSES.includes(order.status)) {
+    if (order && !UNSHIPPED_STATUSES.includes(order.status)) {
       continue
     }
 
     if (filters.overdueOnly) {
-      if (!order) continue
+      // 製造完了は作業が終わっているので納期遅れに数えない（Issue #823）
+      if (!order || order.status === "manufactured") continue
       const status = getDeadlineStatus(getEffectiveDeadline(order), todayIso)
       if (status !== "overdue") continue
     }

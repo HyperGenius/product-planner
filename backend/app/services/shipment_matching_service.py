@@ -24,6 +24,7 @@ from app.services.shipment_matcher import (
     CustomerInfo,
     EntryMatch,
     OrderInfo,
+    OrderShipment,
     ProductInfo,
     ShipmentMatcher,
     ShipmentSnapshot,
@@ -202,6 +203,32 @@ def _entry_ref(match: EntryMatch) -> dict[str, Any]:
     }
 
 
+def _is_fully_shipped(shipment: OrderShipment, order_quantity: int | None) -> bool:
+    return (
+        bool(shipment.entries)
+        and order_quantity is not None
+        and shipment.shipped_qty >= order_quantity
+    )
+
+
+def fetch_fully_shipped_dates(db: Client, tenant_id: str) -> dict[int, date]:
+    """弥生で受注数量の送品を確かめられた受注 → 最新の売上日（日報の割り付けで使う。Issue #823）。"""
+    entries = fetch_entries(db, tenant_id)
+    if not entries:
+        return {}
+    snapshot = load_snapshot(db, tenant_id)
+    matcher = ShipmentMatcher(snapshot)
+    quantities = {o.id: o.quantity for o in snapshot.orders}
+    return {
+        order_id: shipment.last_sales_date
+        for order_id, shipment in summarize_by_order(
+            matcher.match_entry(e) for e in entries
+        ).items()
+        if shipment.last_sales_date is not None
+        and _is_fully_shipped(shipment, quantities.get(order_id))
+    }
+
+
 def get_order_shipments(
     db: Client, tenant_id: str, order_ids: list[int] | None
 ) -> dict[str, Any]:
@@ -227,11 +254,7 @@ def get_order_shipments(
                 "order_id": order_id,
                 "shipped_qty": shipment.shipped_qty,
                 "order_quantity": order_quantity,
-                "is_fully_shipped": (
-                    bool(shipment.entries)
-                    and order_quantity is not None
-                    and shipment.shipped_qty >= order_quantity
-                ),
+                "is_fully_shipped": _is_fully_shipped(shipment, order_quantity),
                 "last_sales_date": (
                     shipment.last_sales_date.isoformat()
                     if shipment.last_sales_date

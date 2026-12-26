@@ -1,11 +1,13 @@
 """日報の実績の割り付けと進捗の算出のテスト (Issue #490, #681)。"""
 
+from dataclasses import replace
 from datetime import date
 
 import pytest
 from app.services.daily_report_allocator import (
     ActualEntry,
     Allocation,
+    ManufacturedCorrection,
     OrderRef,
     ProcessProgress,
     RoutingRef,
@@ -861,3 +863,172 @@ class TestTradeFlows:
         assert [(u.reason, u.qty) for u in result.unallocated] == [
             ("exceeds_order_qty", 50)
         ]
+
+
+class TestManufactured:
+    """検査を直近のカシメと結び、製造完了を推定する (Issue #823)。"""
+
+    OLD = _order(1, 100, date(2026, 10, 1))
+    NEW = _order(2, 100, date(2026, 12, 20))
+    # 古い受注のカシメは9月、新しい受注のカシメは12月
+    ASSEMBLY = [
+        _entry(1, 100, "カシメ", date(2026, 9, 10)),
+        _entry(2, 100, "カシメ", date(2026, 12, 1)),
+    ]
+
+    @staticmethod
+    def _inspect(entry_id: int, qty: int, day: date) -> ActualEntry:
+        return _entry(entry_id, qty, "検査", day, is_inspection=True)
+
+    @staticmethod
+    def _dates(result) -> dict[int, date]:
+        return {m.order_id: m.manufactured_on for m in result.manufactured}
+
+    def test_inspection_goes_to_order_with_latest_assembly(self):
+        entries = [
+            *self.ASSEMBLY,
+            self._inspect(3, 60, date(2026, 12, 2)),
+            self._inspect(4, 40, date(2026, 12, 3)),
+        ]
+
+        result = allocate_actuals(entries, [self.OLD, self.NEW], ROUTINGS)
+
+        (estimate,) = result.manufactured
+        assert (estimate.order_id, estimate.manufactured_on) == (2, date(2026, 12, 3))
+        assert (estimate.inspection_first_on, estimate.inspection_qty) == (
+            date(2026, 12, 2),
+            100,
+        )
+        assert (
+            estimate.assembly_process_name,
+            estimate.assembly_on,
+            estimate.assembly_qty,
+        ) == ("カシメ", date(2026, 12, 1), 100)
+        assert _progress(result, 1)["検査"].good_qty == 0
+        assert _progress(result, 2)["検査"].status == "completed"
+
+    def test_assembly_after_the_inspection_is_not_linked(self):
+        entries = [*self.ASSEMBLY, self._inspect(3, 100, date(2026, 9, 12))]
+
+        result = allocate_actuals(entries, [self.OLD, self.NEW], ROUTINGS)
+
+        assert self._dates(result) == {1: date(2026, 9, 12)}
+
+    def test_inspection_is_split_by_assembled_quantity(self):
+        # 直近のカシメが10個だけの受注に、検査100個をまとめて付けない
+        entries = [
+            _entry(1, 100, "カシメ", date(2026, 11, 30)),
+            _entry(2, 10, "カシメ", date(2026, 12, 1)),
+            self._inspect(3, 100, date(2026, 12, 2)),
+        ]
+
+        result = allocate_actuals(entries, [self.OLD, self.NEW], ROUTINGS)
+
+        assert _progress(result, 2)["検査"].good_qty == 10
+        assert _progress(result, 1)["検査"].good_qty == 90
+        assert result.manufactured == []
+
+    def test_partial_inspection_is_not_manufactured(self):
+        entries = [*self.ASSEMBLY, self._inspect(3, 99, date(2026, 12, 2))]
+
+        assert (
+            allocate_actuals(entries, [self.OLD, self.NEW], ROUTINGS).manufactured == []
+        )
+
+    def test_order_without_assembly_actual_is_not_manufactured(self):
+        # 進捗は今までどおり付くが、どの注文の検査か見当が付かないので製造完了にしない
+        entries = [self._inspect(1, 100, date(2026, 12, 2))]
+
+        result = allocate_actuals(entries, [self.OLD, self.NEW], ROUTINGS)
+
+        assert _progress(result, 1)["検査"].status == "completed"
+        assert result.manufactured == []
+
+    def test_product_with_only_inspection_process_is_manufactured(self):
+        routings = [ROUTINGS[-1]]
+        entries = [self._inspect(1, 100, date(2026, 12, 2))]
+
+        result = allocate_actuals(entries, [self.OLD], routings)
+
+        assert self._dates(result) == {1: date(2026, 12, 2)}
+
+    def test_inspection_after_yayoi_shipment_goes_to_another_order(self):
+        shipped = replace(self.NEW, shipped_on=date(2026, 12, 1))
+        entries = [*self.ASSEMBLY, self._inspect(3, 100, date(2026, 12, 2))]
+
+        result = allocate_actuals(entries, [self.OLD, shipped], ROUTINGS)
+
+        assert self._dates(result) == {1: date(2026, 12, 2)}
+
+    def test_inspection_without_receivable_order_stays_unallocated(self):
+        shipped = replace(self.NEW, shipped_on=date(2026, 12, 1))
+        entries = [self._inspect(3, 100, date(2026, 12, 2))]
+
+        result = allocate_actuals(entries, [shipped], ROUTINGS)
+
+        assert [(u.qty, u.reason) for u in result.unallocated] == [
+            (100, "exceeds_order_qty")
+        ]
+
+    def test_rejected_order_does_not_receive_the_same_inspection(self):
+        entries = [*self.ASSEMBLY, self._inspect(3, 100, date(2026, 12, 2))]
+        rejected = ManufacturedCorrection(
+            2, "rejected", date(2026, 12, 2), date(2026, 12, 2), date(2026, 12, 2)
+        )
+
+        result = allocate_actuals(
+            entries, [self.OLD, self.NEW], ROUTINGS, corrections=[rejected]
+        )
+        assert self._dates(result) == {1: date(2026, 12, 2)}
+
+        # 直した後に届いた検査は、また割り付く
+        later = [*entries, self._inspect(4, 100, date(2026, 12, 9))]
+        result = allocate_actuals(
+            later, [self.OLD, self.NEW], ROUTINGS, corrections=[rejected]
+        )
+        assert self._dates(result) == {1: date(2026, 12, 2), 2: date(2026, 12, 9)}
+
+    def test_assigned_order_stays_manufactured_and_takes_the_inspection(self):
+        # 検査の数が受注数量に足りなくても、人が付け替えた結果を残す
+        big = _order(3, 500, date(2026, 12, 25))
+        entries = [*self.ASSEMBLY, self._inspect(3, 100, date(2026, 12, 2))]
+        day = date(2026, 12, 2)
+
+        result = allocate_actuals(
+            entries,
+            [self.OLD, self.NEW, big],
+            ROUTINGS,
+            corrections=[
+                ManufacturedCorrection(2, "rejected", day, day, day),
+                ManufacturedCorrection(3, "assigned", day, day, day),
+            ],
+        )
+
+        assert self._dates(result) == {3: day}
+        assert _progress(result, 3)["検査"].good_qty == 100
+
+    def test_assigned_order_without_inspection_entries_is_kept(self):
+        day = date(2026, 12, 2)
+
+        result = allocate_actuals(
+            [],
+            [self.NEW],
+            ROUTINGS,
+            corrections=[ManufacturedCorrection(2, "assigned", day, day, day)],
+        )
+
+        assert self._dates(result) == {2: day}
+
+    def test_manually_assigned_assembly_is_linked(self):
+        # 受注日より前に作ったカシメを引き当てた受注にも、検査を結ぶ
+        entries = [
+            _entry(1, 100, "カシメ", date(2026, 8, 1)),
+            self._inspect(2, 100, date(2026, 9, 12)),
+        ]
+        assignment = StockAssignment(
+            order_id=2, process_name="カシメ", qty=100, assigned_on=date(2026, 9, 10)
+        )
+
+        result = allocate_actuals(entries, [self.OLD, self.NEW], ROUTINGS, [assignment])
+
+        assert self._dates(result) == {2: date(2026, 9, 12)}

@@ -32,6 +32,7 @@ draft ──────────▶ pending_approval ───────�
 | `pending_approval` | 受注担当者による修正完了、社長承認待ち |
 | `confirmed` | 社長による承認済み（`POST /orders/{id}/confirm` 実行済み） |
 | `in_progress` | 生産中（着手日が到来。cron が自動付与。詳細は下記「着手日到来による生産中への自動遷移」） |
+| `manufactured` | 製造完了（推定）。外観検査が受注数量に達し、まだ送品していない（日報の再計算が自動付与。詳細は下記「外観検査の完了による製造完了」） |
 | `shipped` | 送品済み（出荷・納品済み。`POST /orders/{id}/ship` 実行済み、実質的な終端） |
 | `completed` | 完了 |
 | `canceled` | キャンセル |
@@ -39,6 +40,9 @@ draft ──────────▶ pending_approval ───────�
 > 注: 上記に加えて、後片付け操作のみ `draft → shipped` を例外的に許可する
 > （納期超過の下書き限定の管理者操作は下記「納期超過の下書きの一括送品済み化」、
 > 社長が個別に行う工程未入力の下書きは「工程未入力の下書きの送品済み化」）。
+
+`confirmed` / `in_progress` からは `manufactured` へ、`manufactured` からは `in_progress`（検査が未完了に戻ったとき）・`shipped`・
+`completed`・`canceled` へ進む（Issue #823。図では省略）。
 
 順方向遷移のみを許可し、差し戻し `pending_approval → draft` のみ例外的に許可する。
 バリデーションは
@@ -83,13 +87,36 @@ draft ──────────▶ pending_approval ───────�
   バッジ配色 sky、受注一覧のフィルタタブ「生産中」を追加
   （[order-utils.ts](../../frontend/src/lib/order-utils.ts)）。
 
+### 外観検査の完了による製造完了 (`manufactured`、Issue #823)
+
+外観検査の後に残る工程は無いので、検査が受注数量に達した注文を「製造完了」にする。送品したかどうかは弥生が正典なので
+`shipped` とは分ける（未送品として送品の消し込みに残る）。日報には注文番号が無いため、**どの注文の検査かは推定**で、画面でも「（推定）」と出す。
+
+- **判定**: 日報の割り付け（[daily-report-agent.md](daily-report-agent.md#検査と直近のカシメの結び付けissue-823)）で、検査を同じ製品の直近のカシメが
+  付いた注文に結び、検査の良品数が受注数量に達したものを製造完了とする。カシメなど検査より前の実績が1つも付いていない注文は、進捗が
+  完了になっても製造完了にしない（どの注文の検査か見当が付かないため）。例外は、検査の前に日報で追う工程が無い製品と、検査を手で引き当てた注文。
+- **製造完了日** `orders.manufactured_on`: 外観検査の最後の実績日（ステータスを変えた日ではない）。送品日とは別に持ち、
+  希望納期を過ぎていれば受注詳細で赤くする。
+- **反映**: 割り付けの再計算（cron `compute-daily-report-progress`）の最後に RPC `apply_manufactured_orders`（service role のみ）で
+  `confirmed` / `in_progress` ⇄ `manufactured` を動かし、根拠を `order_manufactured_estimates` に残す。検査が受注数量を下回れば `in_progress` に戻し
+  日付も消す。`shipped` 以降・修理等の注文は動かさない。着手日の cron（`advance-order-status`）は `manufactured` を対象にしない。
+- **人の修正**: 受注詳細の「この注文の検査ではない」から取り消し・付け替えをし、`order_manufactured_corrections` に残す
+  （RPC `reject_manufactured_order` / `cancel_manufactured_correction`、社長・受注担当）。再計算は毎回この記録を読むので上書きしない。
+  再計算の途中で直された注文は、その回の反映から外す。取り消した注文には、直した時点までの検査を割り付けない（その後に届いた検査は割り付ける）。
+- **API**: `GET /orders/{id}/manufactured`（根拠と最後の修正）、`POST /orders/{id}/manufactured/reject`、
+  `POST /orders/{id}/manufactured/corrections/{correction_id}/cancel`
+  （[manufactured.py](../../backend/app/routers/transaction/orders/manufactured.py)）。
+- **集計での扱い**: 作業が残っていない注文として、納期リスク・遅れ・受注中の件数・設備の予定（空きとして扱う）には数えない。未送品の注文として、
+  送品の消し込み・弥生との突合・出荷予定表には残す。フロントの定数は、作業が残っているものが `IN_PRODUCTION_STATUSES`、未送品が `UNSHIPPED_STATUSES`。
+- マイグレーション: [20261226100000_add_manufactured_order_status.sql](../../supabase/migrations/20261226100000_add_manufactured_order_status.sql)
+
 ### 送品済み (`shipped`)
 
-`confirmed → shipped` / `in_progress → shipped` の遷移は `POST /orders/{id}/ship` が担う。
+`confirmed → shipped` / `in_progress → shipped` / `manufactured → shipped` の遷移は `POST /orders/{id}/ship` が担う。
 ロールは `president` / `order_handler` に開放している（出荷実務は受注担当も行うため）。
 `shipped` は実質的な終端状態で、以降の順方向遷移は無い。フロントエンドでは
 受注一覧・受注詳細に「送品済みにする」ボタンを表示する
-（`confirmed` / `in_progress` かつ上記ロールのときのみ。[order-table-row.tsx](../../frontend/src/components/orders/order-table-row.tsx) /
+（`confirmed` / `in_progress` / `manufactured` かつ上記ロールのときのみ。[order-table-row.tsx](../../frontend/src/components/orders/order-table-row.tsx) /
 [orders/[id]/page.tsx](../../frontend/src/app/orders/[id]/page.tsx)、フックは
 `useShipOrder`（[use-orders.ts](../../frontend/src/hooks/use-orders.ts)））。
 
@@ -187,5 +214,6 @@ draft ──────────▶ pending_approval ───────�
 `upsert_order_by_dedupe_key`（[20260908000000_add_in_progress_order_status.sql](../../supabase/migrations/20260908000000_add_in_progress_order_status.sql)）
 は、既存の `pending_approval`/`confirmed`/`shipped`/`completed`/`canceled` 保護に加えて
 `in_progress`（生産中）状態の受注も自動処理から保護し、誤って上書き・降格させないように
-している。
+している。`manufactured`（製造完了、Issue #823）も同じく保護する（最新の定義は
+[20261226100000_add_manufactured_order_status.sql](../../supabase/migrations/20261226100000_add_manufactured_order_status.sql)）。
 

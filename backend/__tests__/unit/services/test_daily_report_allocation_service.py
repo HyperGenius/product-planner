@@ -20,7 +20,12 @@ class _FakeQuery:
     def __init__(self, rows: list[dict[str, Any]]):
         self._rows = list(rows)
         self._range: tuple[int, int] | None = None
-        self.not_ = self
+        self._negated = False
+
+    @property
+    def not_(self):
+        self._negated = True
+        return self
 
     def select(self, *_args, **_kwargs):
         return self
@@ -38,9 +43,9 @@ class _FakeQuery:
         return self
 
     def is_(self, column, value):
-        # `.not_.is_(column, "null")` のみ使う
         assert value == "null"
-        self._rows = [r for r in self._rows if r.get(column) is not None]
+        negated, self._negated = self._negated, False
+        self._rows = [r for r in self._rows if (r.get(column) is None) != negated]
         return self
 
     def or_(self, filters):
@@ -235,9 +240,15 @@ def _tables(**overrides) -> dict[str, list[dict[str, Any]]]:
 
 
 def _rpc_params(db: MagicMock) -> dict[str, Any]:
-    db.rpc.assert_called_once()
-    name, params = db.rpc.call_args.args
+    name, params = db.rpc.call_args_list[0].args
     assert name == "replace_daily_report_allocation"
+    return params
+
+
+def _manufactured_params(db: MagicMock) -> dict[str, Any]:
+    _, call = db.rpc.call_args_list
+    name, params = call.args
+    assert name == "apply_manufactured_orders"
     return params
 
 
@@ -286,6 +297,7 @@ class TestRecomputeTenantAllocation:
             "progress": 6,
             "unallocated": 0,
             "stock_estimates": 0,
+            "manufactured": 0,
         }
         # 受注に割り付いた仕掛かりは作り置きにしない（120 のうち 100 が受注1、20 が受注2）
         assert params["p_stock"] == []
@@ -439,6 +451,7 @@ class TestRecomputeAllTenants:
                 "progress": 5,
                 "unallocated": 2,
                 "stock_estimates": 4,
+                "manufactured": 6,
             },
             "t3": {
                 "status": "stale",
@@ -447,6 +460,7 @@ class TestRecomputeAllTenants:
                 "progress": 0,
                 "unallocated": 0,
                 "stock_estimates": 0,
+                "manufactured": 0,
             },
         }
 
@@ -466,6 +480,7 @@ class TestRecomputeAllTenants:
             "unallocated": 2,
             "unmatched_entries": 1,
             "stock_estimates": 4,
+            "manufactured": 6,
         }
 
 
@@ -853,3 +868,115 @@ class TestFetch:
 
         assert service.fetch_last_computed_at(db, TENANT) == "2026-10-01T03:00:00+00:00"
         assert service.fetch_last_computed_at(db, OTHER_TENANT) is None
+
+
+INSPECTION_SHEET = "26年9月検査部門用不良率管理"
+
+
+class TestManufactured:
+    """製造完了（推定）の反映 (Issue #823)。クグシを検査の工程として使う。"""
+
+    def _run(self, rpc_result="replaced", **overrides):
+        tables = _tables(
+            daily_report_entries=[
+                _entry(1, 100, "カシメ"),
+                _entry(
+                    2,
+                    100,
+                    "クグシ",
+                    work_date="2026-09-12",
+                    sheet_name=INSPECTION_SHEET,
+                ),
+            ],
+            **overrides,
+        )
+        db = _fake_db(tables, rpc_result)
+        service.recompute_tenant_allocation(db, TENANT, COMPUTED_AT)
+        return db
+
+    def test_inspected_order_is_sent_with_evidence(self):
+        params = _manufactured_params(self._run())
+
+        assert params["p_computed_at"] == COMPUTED_AT.isoformat()
+        assert params["p_estimates"] == [
+            {
+                "order_id": 1,
+                "manufactured_on": "2026-09-12",
+                "inspection_process_name": "クグシ",
+                "inspection_first_on": "2026-09-12",
+                "inspection_last_on": "2026-09-12",
+                "inspection_qty": 100,
+                "assembly_process_name": "カシメ",
+                "assembly_on": "2026-09-10",
+                "assembly_qty": 100,
+            }
+        ]
+
+    def test_recomputation_keeps_manufactured_order(self):
+        # 製造完了になった注文を候補から外すと、次の再計算で生産中に戻る
+        orders = [
+            {**o, "status": "manufactured"} if o["id"] == 1 else o
+            for o in _tables()["orders"]
+        ]
+        params = _manufactured_params(self._run(orders=orders))
+
+        assert [m["order_id"] for m in params["p_estimates"]] == [1]
+
+    def test_stale_result_does_not_change_statuses(self):
+        db = self._run(rpc_result="stale")
+
+        assert [c.args[0] for c in db.rpc.call_args_list] == [
+            "replace_daily_report_allocation"
+        ]
+
+    def test_correction_is_applied_and_canceled_one_is_ignored(self):
+        row = {
+            "id": 1,
+            "tenant_id": TENANT,
+            "order_id": 1,
+            "reassigned_order_id": 2,
+            "manufactured_on": "2026-09-12",
+            "inspection_from": "2026-09-12",
+            "inspection_to": "2026-09-12",
+            "canceled_at": None,
+        }
+        table = "order_manufactured_corrections"
+
+        active = _manufactured_params(self._run(**{table: [row]}))
+        canceled = _manufactured_params(
+            self._run(**{table: [{**row, "canceled_at": "2026-09-13T00:00:00Z"}]})
+        )
+
+        assert [m["order_id"] for m in active["p_estimates"]] == [2]
+        assert [m["order_id"] for m in canceled["p_estimates"]] == [1]
+
+    def test_order_shipped_in_yayoi_does_not_receive_later_inspection(
+        self, monkeypatch
+    ):
+        monkeypatch.setattr(
+            service, "load_yayoi_shipped_on", lambda *_: {1: date(2026, 9, 11)}
+        )
+
+        assert _manufactured_params(self._run())["p_estimates"] == []
+
+    def test_last_correction_wins(self):
+        def row(row_id, order_id, reassigned):
+            return {
+                "id": row_id,
+                "order_id": order_id,
+                "reassigned_order_id": reassigned,
+                "manufactured_on": "2026-09-12",
+                "inspection_from": "2026-09-10",
+                "inspection_to": "2026-09-12",
+            }
+
+        # 1 → 2 に付け替えた後、2 も違うとして 3 に付け替えた
+        resolved = service.resolve_manufactured_corrections(
+            [row(2, 2, 3), row(1, 1, 2)]
+        )
+
+        assert {c.order_id: c.kind for c in resolved} == {
+            1: "rejected",
+            2: "rejected",
+            3: "assigned",
+        }

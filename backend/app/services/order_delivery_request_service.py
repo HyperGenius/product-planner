@@ -22,7 +22,13 @@ DELIVERY_REQUEST_PARSE_LOG_REASON = "delivery_request"
 
 # 督促を受ける受注。出荷済み・完了・取消は対象外。下書きのまま納期超過している受注への督促が
 # 多いので draft も含める。
-_OPEN_ORDER_STATUSES = ("draft", "pending_approval", "confirmed", "in_progress")
+_OPEN_ORDER_STATUSES = (
+    "draft",
+    "pending_approval",
+    "confirmed",
+    "in_progress",
+    "manufactured",
+)
 
 BODY_SNIPPET_LENGTH = 200
 
@@ -112,7 +118,12 @@ ORDER_CHANGE_KIND = "order_change"
 ORDER_CHANGE_PARSE_LOG_REASON = "order_change_suspected"
 
 # 数量の違いを確かめる受注。出荷済み・完了・取消は対象外
-_ORDER_CHANGE_TARGET_STATUSES = ("pending_approval", "confirmed", "in_progress")
+_ORDER_CHANGE_TARGET_STATUSES = (
+    "pending_approval",
+    "confirmed",
+    "in_progress",
+    "manufactured",
+)
 
 
 def _normalized_order_no(value: Any) -> str:

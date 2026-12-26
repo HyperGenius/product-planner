@@ -45,6 +45,9 @@ paths:
     取り込んだ明細の最新の売上日。`limit` は原因ごと。画面の構成は #692 のハブ（下記）。原因の見出しに直す画面へのリンクを1回だけ置き、行に繰り返さない。弥生の名寄せは
     `#products` / `#customers` で開くとその種別のタブを出す（行き帰りは #694、下記）。送品の消し込みを描画するテストは
     MSW の既定ハンドラ `GET /shipments/unmatched-entries` に依存する
+  - **製造完了の注文（Issue #823）**: `manufactured` は未送品なので、突合の候補（`OPEN_ORDER_STATUSES`）・送品の消し込み（`isShippingTarget()`）に含める。
+    日報の参考（`REVIEW_ORDER_STATUSES`）には含めない（検査が受注数量に達しており日報の漏れではない）。逆向きに、突合で受注数量の送品が確かめられた注文の
+    送品日を割り付けが読む（`fetch_fully_shipped_dates()`。送品日より後の検査を付けない）ので、突合の規則を変えると製造完了の推定も変わる
   - **日報の進捗が追いついていない受注（Issue #683）**: `GET /shipments/order-reviews`（純粋関数 `shipment_review.review_orders()`）。原因は保存せず
     参照のたびに求める。比べるのは**日報で追う最後の工程**（#681 の日報で追わない工程を除く）の良品数で、工程がすべて追わない工程の製品は対象外。
     未割当を見る期間は受注日以降だが、`before_order_date`（作り置き）だけは受注日より前にしか無いので `STOCK_EXPIRY_MONTHS` 遡る（受注日で切ると

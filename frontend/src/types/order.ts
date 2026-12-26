@@ -37,6 +37,8 @@ export interface Order {
    * product_id / quantity / desired_deadline / scheduling_start_date の編集で is_scheduled とともにクリアされる（Issue #394）
    */
   simulated_deadline?: string
+  /** 製造完了日（YYYY-MM-DD）。日報の外観検査の最後の実績日で、送品日とは別物。推定値（Issue #823） */
+  manufactured_on?: string | null
   /** 受注起票日（システムに受注が登録された日時）。作業開始日とは別物（Issue #372） */
   order_date?: string | null
   /** 作業開始日（工場が着手する日、YYYY-MM-DD）。未設定なら実行日時から着手。過去日は president / platform_admin のみ設定可（Issue #372） */
@@ -47,7 +49,7 @@ export interface Order {
    * 承認日の翌日へ繰り上げる対象（Issue #477）
    */
   scheduling_start_date_auto?: boolean
-  status: 'draft' | 'pending_approval' | 'confirmed' | 'in_progress' | 'shipped' | 'completed' | 'canceled'
+  status: 'draft' | 'pending_approval' | 'confirmed' | 'in_progress' | 'manufactured' | 'shipped' | 'completed' | 'canceled'
   /** 承認依頼を送信した日時 (ISO 8601 / timestamptz)。pending_approval 以外・既存データでは未設定（Issue #402） */
   approval_requested_at?: string | null
   /** 承認依頼者の auth.users.id（非正規化。Issue #402） */

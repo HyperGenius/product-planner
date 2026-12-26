@@ -1,5 +1,6 @@
 import { format, parseISO } from "date-fns"
 import type { ProcessProgress, ProgressStatus } from "@/types/daily-report-progress"
+import type { Schedule } from "@/types/schedule"
 
 /**
  * 日報の実績による工程の進捗の表示ロジック (Issue #491)。
@@ -36,6 +37,22 @@ export function progressRatio(progress: ProcessProgress): number | null {
 export function isProgressDelayed(progress: ProcessProgress, now: Date): boolean {
   if (progress.status === "completed" || !progress.planned_end_datetime) return false
   return now.getTime() > new Date(progress.planned_end_datetime).getTime()
+}
+
+/**
+ * 製造完了の注文の工程を遅れにしない（Issue #823）。人が製造完了を付け替えた注文は、日報の実績が足りない工程が
+ * 残ることがあるため、遅れの基準になる計画の終了日時を外す
+ */
+export function withoutManufacturedDelay(
+  items: readonly ProcessProgress[] | undefined,
+  schedules: readonly Pick<Schedule, "order_id" | "order_status">[] | undefined,
+): ProcessProgress[] | undefined {
+  const manufactured = new Set(
+    (schedules ?? []).filter((s) => s.order_status === "manufactured").map((s) => s.order_id),
+  )
+  return items?.map((p) =>
+    manufactured.has(p.order_id) ? { ...p, planned_end_datetime: null } : p,
+  )
 }
 
 const STATUS_LABEL: Record<ProgressStatus, string> = {

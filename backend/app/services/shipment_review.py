@@ -47,7 +47,7 @@ REVIEW_CAUSES: tuple[ReviewCause, ...] = (
     "customer_or_stock",
     "missing_report",
 )
-# 要確認の対象にする受注のステータス（日報の割り付けの候補と同じ）
+# 要確認の対象にする受注のステータス。製造完了（#823）は日報で作り終えたと分かっているので含めない
 REVIEW_ORDER_STATUSES = frozenset({"confirmed", "in_progress"})
 # 原因の判定に使う未割当の理由
 _PROCESS_MISMATCH_REASONS = frozenset({"no_routing_process"})

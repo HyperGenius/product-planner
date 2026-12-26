@@ -263,7 +263,7 @@ class TestOccupyingSchedules:
         assert [r["id"] for r in result] == [2, 3]
         assert set(result[0]) == {"id", "start_datetime", "end_datetime"}
         schedules.not_.in_.assert_called_once_with(
-            "orders.status", ("shipped", "completed", "canceled")
+            "orders.status", ("manufactured", "shipped", "completed", "canceled")
         )
 
     def test_no_schedules_does_not_read_progress(self):

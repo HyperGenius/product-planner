@@ -2,7 +2,8 @@ import type { Order } from "@/types/order"
 
 /**
  * 現場ダッシュボードで「受注中」とみなす受注ステータス（Issue #441）。
- * `use-dashboard-metrics.ts` の `IN_PRODUCTION_STATUSES` と同じ定義。
+ * `use-dashboard-metrics.ts` の `IN_PRODUCTION_STATUSES` と同じ定義。作業の残っていない製造完了（Issue #823）は含めない
+ * （未送品の注文は `order-utils.ts` の `UNSHIPPED_STATUSES`）。
  */
 export const IN_PRODUCTION_STATUSES: readonly Order["status"][] = ["confirmed", "in_progress"]
 

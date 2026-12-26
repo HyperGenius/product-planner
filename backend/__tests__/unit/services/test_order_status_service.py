@@ -28,6 +28,13 @@ class TestOrderStatusService:
             ("in_progress", "shipped"),
             ("in_progress", "completed"),
             ("in_progress", "canceled"),
+            # manufactured (製造完了) 関連 (Issue #823)
+            ("confirmed", "manufactured"),
+            ("in_progress", "manufactured"),
+            ("manufactured", "in_progress"),
+            ("manufactured", "shipped"),
+            ("manufactured", "completed"),
+            ("manufactured", "canceled"),
         ],
     )
     def test_allowed_transitions(self, current_status, new_status):
@@ -58,6 +65,9 @@ class TestOrderStatusService:
             ("in_progress", "pending_approval"),
             ("completed", "in_progress"),
             ("shipped", "in_progress"),
+            ("draft", "manufactured"),
+            ("shipped", "manufactured"),
+            ("manufactured", "draft"),
         ],
     )
     def test_disallowed_transitions(self, current_status, new_status):

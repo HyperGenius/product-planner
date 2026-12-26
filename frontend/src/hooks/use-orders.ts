@@ -37,7 +37,7 @@ const ORDERS_QUERY_KEY = ["orders"]
  * 突合は受注の顧客・製品・納期・注文番号・ステータスから参照のたびに求めるので、注文を作る・直す・送品済みにすると
  * 送品の消し込みの件数（①③・前提）が変わる。無効化しないと staleTime の間は古い件数のまま出る（Issue #694）
  */
-function invalidateOrdersAndShipments(queryClient: QueryClient) {
+export function invalidateOrdersAndShipments(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ORDERS_QUERY_KEY })
   queryClient.invalidateQueries({ queryKey: SHIPMENTS_QUERY_KEY })
   // 内示の受注済み数量は結び付けた受注から都度求め、結び付けは受注の作成・変更で決まる（Issue #730）

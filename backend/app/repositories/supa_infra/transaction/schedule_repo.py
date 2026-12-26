@@ -12,7 +12,7 @@ from app.services.daily_report_name_matching_service import fetch_all_rows
 from supabase import Client  # type: ignore
 
 # 予定が残っていても設備を使わない受注のステータス（Issue #811）
-NON_OCCUPYING_ORDER_STATUSES = ("shipped", "completed", "canceled")
+NON_OCCUPYING_ORDER_STATUSES = ("manufactured", "shipped", "completed", "canceled")
 
 # 末尾の予定を探すときに1回で読む行数。たいてい最初の数行で未完了の工程に当たる
 _LAST_END_PAGE_SIZE = 50

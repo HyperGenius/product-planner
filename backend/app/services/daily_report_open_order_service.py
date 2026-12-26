@@ -23,6 +23,7 @@ OPEN_ORDER_STATUSES = (
     "pending_approval",
     "confirmed",
     "in_progress",
+    "manufactured",
 )
 
 

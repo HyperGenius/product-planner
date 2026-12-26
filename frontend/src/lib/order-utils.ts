@@ -15,6 +15,7 @@ export const STATUS_TABS: { label: string; value: StatusFilter }[] = [
   { label: "承認待ち", value: "pending_approval" },
   { label: "確定済", value: "confirmed" },
   { label: "生産中", value: "in_progress" },
+  { label: "製造完了", value: "manufactured" },
   { label: "送品済み", value: "shipped" },
   { label: "完了", value: "completed" },
   { label: "キャンセル", value: "canceled" },
@@ -175,12 +176,22 @@ export function canWithdrawApproval(order: Order, role: MemberRole | null): bool
 }
 
 /**
- * 確定済・生産中の注文を送品済みにできるか（社長・受注担当。`POST /orders/{id}/ship`）。
+ * まだ送品していない（承認確定から送品済みにするまでの）ステータス。製造完了（Issue #823）は作業が終わっているだけで
+ * 未送品なので、送品の対象に含める。作業が残っている注文を数えるときは `IN_PRODUCTION_STATUSES` を使う
+ */
+export const UNSHIPPED_STATUSES: readonly Order["status"][] = [
+  "confirmed",
+  "in_progress",
+  "manufactured",
+]
+
+/**
+ * 確定済・生産中・製造完了の注文を送品済みにできるか（社長・受注担当。`POST /orders/{id}/ship`）。
  * 注文一覧（`OrderTableRow`）と「送品の消し込み」画面（Issue #557）で共有する
  */
 export function canShipOrder(order: Order, role: MemberRole | null): boolean {
   return (
-    (order.status === "confirmed" || order.status === "in_progress") &&
+    UNSHIPPED_STATUSES.includes(order.status) &&
     (role === "president" || role === "order_handler")
   )
 }
@@ -552,6 +563,7 @@ export function isOverdueDraft(order: Order, todayIso: string = localTodayIso())
 const CONFIRMED_DEADLINE_STATUSES: readonly Order["status"][] = [
   "confirmed",
   "in_progress",
+  "manufactured",
   "shipped",
   "completed",
 ]
@@ -596,6 +608,33 @@ export function isDeadlineOverdue(
 }
 
 /**
+ * 確定納期を遅れとして強調するか。製造完了日がある注文は計画ではなく実績（製造完了日）で納期を見るので、
+ * 確定納期は強調しない（Issue #823）
+ */
+export function isPlannedDeadlineOverdue(
+  order: Order,
+  deadline: string | null | undefined
+): boolean {
+  return !order.manufactured_on && isDeadlineOverdue(order, deadline)
+}
+
+/**
+ * 製造完了を付け替えられる注文（Issue #823）。同じ製品の確定済・生産中の注文を納期の早い順に並べる
+ */
+export function getReassignableOrders(order: Order, orders: Order[] | undefined): Order[] {
+  if (order.product_id === null) return []
+  return (orders ?? [])
+    .filter(
+      (o) =>
+        o.id !== order.id &&
+        o.product_id === order.product_id &&
+        !isRepairOrder(o) &&
+        (o.status === "confirmed" || o.status === "in_progress")
+    )
+    .sort((a, b) => compareOrders(a, b, "desired_deadline_asc"))
+}
+
+/**
  * 一括承認の確認モーダル用（Issue #617）。シミュ納期が希望納期を超過する注文を先頭へ寄せ、
  * 件数を数える。超過内・超過外のそれぞれの順序は入力のまま（安定）。
  */
@@ -612,9 +651,10 @@ export type OrderUrgency = "today" | "this_week" | "next_week_or_later" | "unset
 
 /**
  * 緊急度強調の対象外にするステータス（Issue #461）。
- * すでに対応不要なため、納期が近くても強調しない。
+ * すでに対応不要（製造完了は残っている作業が無い）なため、納期が近くても強調しない。
  */
 const URGENCY_EXCLUDED_STATUSES: readonly Order["status"][] = [
+  "manufactured",
   "shipped",
   "completed",
   "canceled",
@@ -628,7 +668,7 @@ const URGENCY_EXCLUDED_STATUSES: readonly Order["status"][] = [
  *  - `this_week`: 今日より後かつ今週中（日曜始まり、Issue #404 の `weekStart`/`weekEnd` と同じ定義）
  *  - `next_week_or_later`: 来週以降
  *  - `unset`: 納期が未設定、または不正な日付文字列
- * `shipped` / `completed` / `canceled` は対応不要のため `null`（強調対象外）を返す。
+ * `manufactured` / `shipped` / `completed` / `canceled` は対応不要のため `null`（強調対象外）を返す。
  */
 export function getOrderUrgency(
   order: Order,
@@ -782,6 +822,7 @@ export function getStatusLabel(status: EffectiveOrderStatus): string {
     pending_approval: "承認待ち",
     confirmed: "確定",
     in_progress: "生産中",
+    manufactured: "製造完了",
     shipped: "送品済み",
     completed: "完了",
     canceled: "キャンセル",
@@ -799,6 +840,7 @@ export function getStatusBadgeClass(status: EffectiveOrderStatus): string {
     pending_approval:  "bg-orange-100 text-orange-800 hover:bg-orange-100",
     confirmed:         "bg-green-100 text-green-800 hover:bg-green-100",
     in_progress:       "bg-sky-100 text-sky-800 hover:bg-sky-100",
+    manufactured:      "bg-emerald-100 text-emerald-800 hover:bg-emerald-100",
     shipped:           "bg-teal-100 text-teal-800 hover:bg-teal-100",
     completed:         "bg-blue-100 text-blue-800 hover:bg-blue-100",
     canceled:          "bg-gray-100 text-gray-500 hover:bg-gray-100",

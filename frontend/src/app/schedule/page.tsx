@@ -18,6 +18,7 @@ import { ScheduleDetailSheet } from "@/components/schedule/schedule-detail-sheet
 import { ScheduleEditDialog } from "@/components/schedule/schedule-edit-dialog"
 import { SegmentedControl } from "@/components/schedule/segmented-control"
 import { useProcessShiftPreview, useSchedules, useShiftProcess, useUpdateSchedule } from "@/hooks/use-schedules"
+import { withoutManufacturedDelay } from "@/lib/daily-report-progress-utils"
 import { useOrderProgressList } from "@/hooks/use-daily-report-progress"
 import { useLocalStorageState } from "@/hooks/use-local-storage-state"
 import { useCurrentMember } from "@/hooks/use-tenant-members"
@@ -198,6 +199,10 @@ export default function SchedulePage() {
   const { data: untrackedNames } = useUntrackedProcessNames()
   const untrackedNameSet = useMemo(() => toUntrackedNameSet(untrackedNames), [untrackedNames])
   const orderProgress = progressQuery.data
+  const progressItems = useMemo(
+    () => withoutManufacturedDelay(orderProgress?.items, schedules),
+    [orderProgress, schedules],
+  )
   const isRefreshError = schedulesQuery.isError || progressQuery.isError
   const lastUpdatedAt = schedulesQuery.dataUpdatedAt ? new Date(schedulesQuery.dataUpdatedAt) : null
   const handleRefresh = () => {
@@ -209,8 +214,8 @@ export default function SchedulePage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- orderProgress は「今」を取り直す合図（値は使わない）
   const now = useMemo(() => new Date(), [orderProgress])
   const detail = useMemo(
-    () => buildScheduleDetail(selection, visibleSchedules, orderProgress?.items, now),
-    [selection, visibleSchedules, orderProgress, now],
+    () => buildScheduleDetail(selection, visibleSchedules, progressItems, now),
+    [selection, visibleSchedules, progressItems, now],
   )
 
   // 週次表示用カレンダーデータ（月跨ぎ対応のため2ヶ月分を取得）
@@ -543,7 +548,7 @@ export default function SchedulePage() {
               onCollapsedGroupIdsChange={(ids) =>
                 updatePrefs({ collapsedGroupIds: Array.from(ids).slice(-MAX_COLLAPSED_GROUP_IDS) })
               }
-              progress={orderProgress?.items}
+              progress={progressItems}
               shiftPreview={shiftPreviewData}
             />
           ) : (

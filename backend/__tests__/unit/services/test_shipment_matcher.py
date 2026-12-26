@@ -1,9 +1,13 @@
 # __tests__/unit/services/test_shipment_matcher.py
 """弥生の売上明細の名寄せ・受注への突合のテスト (Issue #667, #680)。値はすべて架空。"""
 
+from dataclasses import replace
 from datetime import date
 from typing import Any
+from unittest.mock import MagicMock
 
+import pytest
+from app.services import shipment_matching_service
 from app.services.shipment_matcher import (
     SHIPPED_ORDER_GRACE_DAYS,
     CustomerInfo,
@@ -339,6 +343,18 @@ class TestShippedOrders:
             assert (a.status, a.order_id, a.method) == (b.status, b.order_id, b.method)
             assert a.order_id == 1
 
+    def test_manufactured_order_matches_like_in_progress(self):
+        # 製造完了 (#823) は未送品なので、突合の結果は生産中と変わらない
+        for entry in (_entry(), _entry(note=None)):
+            before, after = (
+                ShipmentMatcher(_snapshot(orders=[_order(1, status=s)])).match_entry(
+                    entry
+                )
+                for s in ("in_progress", "manufactured")
+            )
+            assert after.status == "matched"
+            assert (before.order_id, before.method) == (after.order_id, after.method)
+
     def test_completed_order_is_a_candidate(self):
         matcher = ShipmentMatcher(
             _snapshot(
@@ -577,3 +593,30 @@ class TestGroupUnmatchedEntries:
         [group] = self._groups(matcher, entries, since=date(2026, 9, 1))
 
         assert (group.entry_count, group.total_qty) == (1, 20)
+
+
+class TestFullyShippedDates:
+    """弥生で受注数量の送品を確かめられた受注だけ、最新の売上日を返す (Issue #823)。"""
+
+    @pytest.mark.parametrize(
+        ("quantity", "expected"), [(30, {1: date(2026, 10, 14)}), (31, {})]
+    )
+    def test_sums_partial_shipments(self, monkeypatch, quantity, expected):
+        entries = [
+            _entry(id=1, quantity=10, sales_date="2026-10-12"),
+            _entry(id=2, quantity=20, sales_date="2026-10-14"),
+        ]
+        order = replace(_order(1), quantity=quantity)
+        monkeypatch.setattr(
+            shipment_matching_service, "fetch_entries", lambda *_: entries
+        )
+        monkeypatch.setattr(
+            shipment_matching_service,
+            "load_snapshot",
+            lambda *_: _snapshot(orders=[order]),
+        )
+
+        assert (
+            shipment_matching_service.fetch_fully_shipped_dates(MagicMock(), "t1")
+            == expected
+        )

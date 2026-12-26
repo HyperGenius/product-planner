@@ -152,9 +152,13 @@ paths:
   テナント単位で全量を再計算し**、RPC `replace_daily_report_allocation` で丸ごと置き換える（`p_computed_at` より新しい結果が
   あれば `'stale'`、現存する受注・工程・明細に JOIN して INSERT するので計算後に消えた行で失敗しない）。書き込みは service role
   のみなので、**別名辞書の変更 API（ユーザー JWT）から同期的に再計算しない**（cron `compute-daily-report-progress` が
-  `parse-daily-reports` の直後に毎回回り、次の実行で反映される）。割り付けの候補は `confirmed` / `in_progress` の受注で、
+  `parse-daily-reports` の直後に毎回回り、次の実行で反映される）。割り付けの候補は `confirmed` / `in_progress` / `manufactured` の受注で、
   加工日が受注日（`order_date` の JST 暦日）より前の実績は充当しない（出荷済みで候補から外れた受注の実績が後の受注を完了に
   見せないため。未割当 `before_order_date` に残る）。詳細は [docs/features/daily-report-agent.md](../../docs/features/daily-report-agent.md)
+  - **検査は直近のカシメの注文に付ける（Issue #823）**: 検査の実績だけは納期順ではなく、検査日以前の直近のカシメが付いた注文に先に充当する
+    （`_allocate_inspection()`）。検査は製造の実績と手での引き当てを**すべて付けた後**に処理する（順を変えるとカシメの付き先が決まらない）。製造完了の注文は候補
+    （`CANDIDATE_ORDER_STATUSES`）に残す。外すと次の再計算で検査が別の注文へ移り、ステータスが行き来する。候補のステータスを変えるときは
+    続けて再計算しても結果が変わらないことを `test_order_manufactured.py`（integration）で見る
   - **商流（Issue #744）**: 日報の顧客先と受注の顧客が毎回違う製品は `customer_trade_flows`（製品の指定が必須）に登録し、割り付けで同じ顧客の受注の**後に**
     商流の顧客の受注へ充当する。「同じ顧客か」を見る処理を足すときは `is_trade_flow()` も見る（③は `_Context.can_allocate()`）。ただし③の `allocate_other` は
     商流でも別の顧客のまま（登録から再計算までの間に「受注を起票する」になるため）。受注に付かない実績を手元で試算するときは、

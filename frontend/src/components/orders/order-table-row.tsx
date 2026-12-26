@@ -35,7 +35,7 @@ import {
   formatDeadlineShort,
   getDeadlineForTab,
   getOrderUrgency,
-  isDeadlineOverdue,
+  isPlannedDeadlineOverdue,
   isNoRoutingOrder,
   isRepairOrder,
   ORDER_TYPE_LABELS,
@@ -402,7 +402,7 @@ export function OrderTableRow({
             {tabDeadlineLabel ? (
               <span
                 className={
-                  isDeadlineOverdue(order, tabDeadline)
+                  isPlannedDeadlineOverdue(order, tabDeadline)
                     ? "font-semibold text-destructive"
                     : "text-muted-foreground"
                 }
