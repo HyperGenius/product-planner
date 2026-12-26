@@ -139,12 +139,13 @@ describe("製品マスタの完了までの日数", () => {
   it("真ん中の値と8割を1つの列に出し、値の種類をアイコンで示す", async () => {
     setup("", LEAD_TIMES)
 
-    const actual = await screen.findByRole("link", { name: /24\.5日 \/ 35日/ })
+    // jsdom では、入れ子の span の先頭の空白が読み上げ名から落ちる
+    const actual = await screen.findByRole("link", { name: /24\.5日\s*\/ 35日/ })
     expect(actual).toHaveAttribute("href", "/master/products/1/lead-time")
     expect(within(actual).getByRole("img", { name: "推定を含む" })).toBeInTheDocument()
-    const report = screen.getByRole("link", { name: /約18日 \/ －/ })
+    const report = screen.getByRole("link", { name: /約18日\s*\/ －/ })
     expect(within(report).getByRole("img", { name: "日報から推定" })).toBeInTheDocument()
-    const few = screen.getByRole("link", { name: /30日 \/ －/ })
+    const few = screen.getByRole("link", { name: /30日\s*\/ －/ })
     expect(within(few).getByRole("img", { name: "件数が少ない" })).toBeInTheDocument()
     expect(screen.getByRole("img", { name: "作り置きのみ" })).toBeInTheDocument()
     // 文字では出さない

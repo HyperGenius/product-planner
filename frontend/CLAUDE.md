@@ -42,7 +42,7 @@ Next.js + TanStack Query + shadcn/ui のフロントエンド全体に効く規�
 
 ## 単体テスト（Vitest）
 
-- **フロントエンド単体テスト**: Vitest + React Testing Library + MSW（`frontend/vitest.config.ts`）。
+- **フロントエンド単体テスト**: Vitest + React Testing Library + MSW（`frontend/vitest.config.mts`）。
   Playwright（`frontend/e2e/`）とは物理的に分離し、テストは対象コードにコロケーション配置（`Foo.tsx` の隣に `Foo.test.tsx`）。
   - HTTP は必ず MSW 経由。TanStack Query を使うフック／コンポーネントは `@/test-utils/render` の
     `render` / `renderHook`（`retry: false` 済み。生 RTL を直接使うと失敗クエリでテストがハングする）を使う
@@ -53,8 +53,6 @@ Next.js + TanStack Query + shadcn/ui のフロントエンド全体に効く規�
   - `NEXT_PUBLIC_API_URL` / MSW の `API_BASE` は `.env.local.sample`・CI と同じ `http://localhost:8000`
     （`/api` を付けない。`apiClient` が `NEXT_PUBLIC_API_URL + endpoint` で組む）
   - 日付ロジックのテストは端末 TZ 非依存に書く（`new Date(y, m, d)` でローカル深夜を作る等）
-  - Radix の Popover / Popper 系（コンボボックス等）を開くテストが 1 回 10〜20 秒かかってタイムアウトするときは、
-    jsdom の依存 `nwsapi` が 2.2.27 になっていないか確認する（`matches(":modal")` の再帰バグ。2.2.28 以上で解消、Issue #489）
   - 詳細・基盤メンテ時の注意（`@testing-library/dom` を明示 devDep 化、`export *` 禁止、`vite-tsconfig-paths` 不使用の理由）は
     [docs/features/frontend-unit-testing.md](../docs/features/frontend-unit-testing.md)
 

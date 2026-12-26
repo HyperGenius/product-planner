@@ -10,7 +10,7 @@ export default defineConfig({
   resolve: {
     alias: {
       // tsconfig.json の "paths": { "@/*": ["./src/*"] } と揃える。
-      "@": resolve(__dirname, "./src"),
+      "@": resolve(import.meta.dirname, "./src"),
     },
   },
   test: {
