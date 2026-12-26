@@ -46,10 +46,10 @@ jobs:
       run:
         working-directory: backend-go
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Go の版は go.mod から取る
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: backend-go/go.mod
           cache-dependency-path: backend-go/go.mod
@@ -77,7 +77,7 @@ jobs:
         run: echo "version=v$(tr -d '[:space:]' < .golangci-lint-version)" >> "$GITHUB_OUTPUT"
 
       # lint と、goimports を含む書式（.golangci.yml の formatters）を検査する
-      - uses: golangci/golangci-lint-action@v8
+      - uses: golangci/golangci-lint-action@v9
         with:
           version: ${{ steps.golangci.outputs.version }}
           working-directory: backend-go
@@ -87,18 +87,18 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: backend-go/go.mod
           cache-dependency-path: backend-go/go.mod
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.14'
 
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           cache-dependency-glob: |

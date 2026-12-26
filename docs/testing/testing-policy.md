@@ -51,6 +51,8 @@ PRごとのゲートCIを構築する。
   - Backend は `uv pip install --system`（`astral-sh/setup-uv` のキャッシュ）、Frontend は `node_modules` そのものを `actions/cache` に載せ、ヒットしたら `npm ci` を飛ばす
   - `.next/cache` はキャッシュしない。Next.js 16 の `next build`（Turbopack）はコンパイル結果を `.next/cache` に残さず（約100KB）、ヒットしてもビルド時間が変わらなかった
   - PR の run で保存したキャッシュは同じ PR からしか復元できないため、両ワークフローは `main` への push でも走らせ、各 PR の初回から復元できるキャッシュを `main` に作る
+  - Action は Node.js 24 で動く版を使う（Issue #858）。`astral-sh/setup-uv` は v8 以降、`golangci/golangci-lint-action` は v10 以降、
+    `@v8` のようなメジャーのタグが無いので、それぞれ v7・v9 にしている。`setup-uv` は v9・v10 でキャッシュの既定も変わるので、上げるときに確かめる
   - テスト用のコンテナイメージを GHCR に置く案は、イメージの pull が依存インストールと同程度かかり効果が小さいため見送った（`supabase start` を使う integration / E2E を CI で回す段階で再検討する）
 
 ### Phase 2 (未着手)

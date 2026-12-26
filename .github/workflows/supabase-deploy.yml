@@ -18,7 +18,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # latest にすると、最新の CLI で `db push` の既定の向き先がローカル DB に変わって
       # 本番に当たらなくなった（Issue #633 / #636）。固定し、上げるときは手元（ローカルの
