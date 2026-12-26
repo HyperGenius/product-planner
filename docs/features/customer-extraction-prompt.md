@@ -103,12 +103,14 @@ PDF（`content_type='application/pdf'`、`storage_path` あり）で、顧客は
 | 列 | 内容 |
 | --- | --- |
 | `id` | `bigint` identity。版の新旧はこの順 |
-| `tenant_id` / `customer_id` | 顧客を消したら履歴も消す（`ON DELETE CASCADE`）。顧客を統合する機能は無いので付け替えは不要 |
+| `tenant_id` / `customer_id` | 顧客を消したら履歴も消す（`ON DELETE CASCADE`）。顧客を統合したら統合先の `customer_id` に付け替える（Issue #610） |
 | `prompt` | 変更後の指示。NULL は空に戻した版 |
 | `changed_by` | 変更したユーザー。NULL は画面以外で入った値（移行時点の値・SQL での直接変更） |
 | `changed_at` | 変更日時 |
 
-- RLS は SELECT のみ `is_tenant_member(tenant_id)`。INSERT / UPDATE / DELETE のポリシーは作らない（ユーザー JWT では書けない）
+- RLS は SELECT が `is_tenant_member(tenant_id)`。INSERT / DELETE のポリシーは作らない（ユーザー JWT では追記も削除もできない）
+- UPDATE は `customer_id` 列だけを `president` / `platform_admin` に許可する（顧客の統合での付け替え用。`20261102000000_add_merge_customers.sql`）。
+  ほかの列は列の権限が無いので、更新しようとすると0件ではなく `42501` になる
 - マイグレーションで、その時点で指示がある顧客の値を初版（`changed_by` NULL）として入れる
 
 ### RPC `save_customer_extraction_prompt(p_tenant_id, p_customer_id, p_prompt)`

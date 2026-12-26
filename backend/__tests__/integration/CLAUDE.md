@@ -37,6 +37,10 @@ Gmail/Claude API を経由させて検証するとテストが不必要に重く
   （`.in_("tenant_id", [own_id, other_id])`）。ログインユーザーは seed 済みの `TEST_TENANT_ID` の
   テナントにも所属しているので、絞らずに「見える行がすべて own のもの」と書くと、開発中に
   seed 済みテナントへ溜まった行（cron の実行記録等）で失敗する（Issue #571）
+- **ユーザー JWT で直接書けないことを確かめるとき、失敗の形は2通りある**。GRANT はあってポリシーが無い
+  UPDATE / DELETE はエラーにならず0件、`REVOKE` や列単位の `GRANT` で権限を絞ったものは `42501`。
+  マイグレーションで権限を絞ったら、そのテーブルに直接書くテストの期待値も直す
+  （CI は結合テストを走らせないので、手元で流さないと気づけない。Issue #827）
 - **teardown の削除順は外部キーの向きに合わせる**。`orders` は複数の子テーブルから参照され、
   中には `ON DELETE CASCADE` でないもの（例: `orders.source_attachment_id → order_attachments(id)`
   は `NO ACTION`）がある。子を先に消すと `23503` で teardown が ERROR になる。
