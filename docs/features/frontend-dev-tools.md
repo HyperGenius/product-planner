@@ -1,22 +1,14 @@
-# Frontend の型チェックと lint（TypeScript 6 と 7 の併用、Oxlint）
+# Frontend の型チェックと lint（TypeScript 7、Oxlint）
 
-型チェックは TypeScript 7（Go 実装、Issue #834）、lint は Oxlint（Issue #837）で動かす。`next build` の型チェックだけ TypeScript 6 が残っている。
+型チェックは TypeScript 7（Go 実装、Issue #834 / #842）、lint は Oxlint（Issue #837）で動かす。
+Node.js・Next.js・React を含む版の一覧と更新計画は [docs/infra/frontend-versions.md](../infra/frontend-versions.md)。
 
-## TypeScript の構成
+## TypeScript
 
-| `frontend/package.json` の名前 | 実体 | 使うもの |
-| --- | --- | --- |
-| `@typescript/native` | `typescript` の 7 系 | `npx tsc`（手元・CI の型チェック） |
-| `typescript` | `@typescript/typescript6`（6 系） | `next build` の型チェック。コマンドは `tsc6` |
-
-- 両方とも npm のエイリアス（`npm:`）で入れている。`@typescript/typescript6` は `tsc` という名前のコマンドを持たないので、`npx tsc` は 7 になる
-- 手元の `tsc --noEmit`（キャッシュなし）は約7.5秒（5.9.3）から約1秒になった
-
-### 7 への一本化（Issue #842）
-
-ESLint が無くなったので併用の理由は残っていない。Next.js 16.5 は `experimental.useTypeScriptCli` が既定で有効で、`next build` は
-`typescript` という名前のパッケージのコマンド（いまは `tsc6`）で型チェックする。`typescript` を 7 系にして `@typescript/native` を外せば、
-設定を足さずに `next build` も 7 で動く。
+- `npx tsc` と `next build` の型チェックは、どちらも `typescript` の 7 系で動く
+- TypeScript 7 には、6 までの JavaScript API が無い。Next.js 16.5 は `experimental.useTypeScriptCli` が既定で有効で、API ではなく `tsc` コマンドを
+  使うので動く。`next.config.ts` でこれを `false` にすると build が失敗する
+- `typescript` を `import` して使うツールを足すときは、7 に対応しているかを先に確かめる（typescript-eslint は 8.77.0 時点で未対応）
 
 ## Oxlint
 
