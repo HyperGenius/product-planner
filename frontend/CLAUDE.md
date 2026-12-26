@@ -15,6 +15,8 @@ Next.js + TanStack Query + shadcn/ui のフロントエンド全体に効く規�
   そのコンポーネントを最適化から外しているため、書き換えるとビルド結果が変わる）
 - **`@supabase/supabase-js`・`@supabase/ssr` を上げるとき（Issue #847）**: 2つの組み合わせ（`ssr` の peer dependency）を確かめ、
   `e2e/auth-login.spec.ts`（メール・PIN・ログアウト）と `e2e/passkey-login.spec.ts` を流す
+- **ログアウトは `signOut({ scope: "local" })`（Issue #863）**: 既定の `global` は、ほかの端末もログアウトさせ、通信に失敗すると
+  Cookie が残る。全端末のログアウトは開発者が `scripts/logout-user-prod.sh` で行う（[docs/features/device-trust-pin-auth.md](../docs/features/device-trust-pin-auth.md)）
 
 ## データ取得・型・日付
 

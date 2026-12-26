@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test"
  * メール・PIN でのログインとログアウトの通し確認（Issue #847）。パスキーは passkey-login.spec.ts。
  * Supabase Auth は実際のローカルのものを使い、backend の API は固定応答にする（backend は要らない）。
  * PIN の応答には、直前のパスワードログインで発行された本物のトークンを返す。
- * ログアウトは同じ利用者のほかのセッションにも効くので、ほかの spec と並行して流さない。
+ * ログアウトの対象はその端末だけなので、ほかの端末のログインが残ることも確かめる（Issue #863）。
  */
 const EMAIL = process.env.E2E_USER_EMAIL ?? "test@example.com"
 const PASSWORD = process.env.E2E_USER_PASSWORD ?? "Test123!"
@@ -30,9 +30,9 @@ async function logout(page: Page) {
   await expect(page).toHaveURL(/\/login$/)
 }
 
-test("パスワードと PIN でログインでき、ログアウトするとログイン画面に戻る", async ({ page, context }) => {
+test("パスワードと PIN でログインでき、ログアウトするとログイン画面に戻る", async ({ page, context, browser }) => {
   let tokens = {}
-  await page.route(/^http:\/\/localhost:8000\//, (route) => {
+  const mockApi = (target: Page) => target.route(/^http:\/\/localhost:8000\//, (route) => {
     const path = new URL(route.request().url()).pathname
     if (path === "/tenant/members/me")
       return route.fulfill({
@@ -49,9 +49,20 @@ test("パスワードと PIN でログインでき、ログアウトするとロ
     if (path === "/auth/device/pin-login") return route.fulfill({ json: tokens })
     return route.fulfill({ json: [] })
   })
+  await mockApi(page)
+
+  const otherDevice = await browser.newContext()
+  const otherPage = await otherDevice.newPage()
+  await mockApi(otherPage)
+  await loginWithPassword(otherPage)
 
   await loginWithPassword(page)
   await logout(page)
+
+  await otherPage.goto("/orders")
+  await expect(otherPage).toHaveURL(/\/orders$/)
+  await logout(otherPage)
+  await otherDevice.close()
 
   // もう一度ログインしてトークンを得てから、信頼済みの端末でログアウトした状態にする
   tokens = await loginWithPassword(page)

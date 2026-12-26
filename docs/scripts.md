@@ -12,6 +12,7 @@ pip install -r scripts/requirements.txt
 
 | ファイル | 用途 | 関連 Issue |
 |---|---|---|
+| `logout-user-prod.sh` | 特定の利用者を、すべての端末からログアウトさせる（[手順](features/device-trust-pin-auth.md#端末を紛失したとき開発者の作業)） | #863 |
 | `get_gmail_refresh_token.py` | Gmail OAuth2 の refresh_token を取得して標準出力に表示 | #171 |
 
 ## スクリプトの追加ルール
