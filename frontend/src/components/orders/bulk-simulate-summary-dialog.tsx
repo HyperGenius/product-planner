@@ -9,6 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -125,7 +126,7 @@ function BulkSimulateSummaryContent({ results, onClose, onBulkRequestApproval }:
           <DialogTitle>
             一括シミュレーション結果（{results.length}件）　{currentPage}/{totalPages}ページ
           </DialogTitle>
-          <p className="flex items-center gap-x-4 gap-y-1 text-sm text-muted-foreground mt-1 flex-wrap">
+          <DialogDescription className="flex items-center gap-x-4 gap-y-1 mt-1 flex-wrap">
             {okCount > 0 && (
               <span className="flex items-center gap-1">
                 <CheckCircle2 className="h-4 w-4 text-green-500" />
@@ -144,7 +145,7 @@ function BulkSimulateSummaryContent({ results, onClose, onBulkRequestApproval }:
                 失敗 {failedCount}件
               </span>
             )}
-          </p>
+          </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-1 py-2">

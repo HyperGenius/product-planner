@@ -12,6 +12,7 @@ import {
   AlertDialog,
   AlertDialogCancel,
   AlertDialogContent,
+  AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
@@ -225,11 +226,11 @@ function Orders({
 
 /** 結び付け・外しの確認。完了を待って閉じ、失敗したら開いたままにする */
 function LinkDialog({
-  forecastId,
+  forecast,
   pending,
   onClose,
 }: {
-  forecastId: number
+  forecast: ForecastDetail
   pending: PendingLink | null
   onClose: () => void
 }) {
@@ -242,10 +243,10 @@ function LinkDialog({
     if (!pending) return
     try {
       if (pending.kind === "link") {
-        await link.mutateAsync({ id: forecastId, orderId: pending.order.order_id })
+        await link.mutateAsync({ id: forecast.id, orderId: pending.order.order_id })
         toast.success(`受注 ${order} を結び付けました`)
       } else {
-        await unlink.mutateAsync({ id: forecastId, orderId: pending.order.order_id })
+        await unlink.mutateAsync({ id: forecast.id, orderId: pending.order.order_id })
         toast.success(`受注 ${order} を外しました`)
       }
       onClose()
@@ -266,6 +267,9 @@ function LinkDialog({
               ? `受注 ${order} をこの内示に結び付けますか？`
               : `受注 ${order} をこの内示から外しますか？`}
           </AlertDialogTitle>
+          <AlertDialogDescription className="sr-only">
+            内示: {forecastProductLabel(forecast)}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={isPending}>キャンセル</AlertDialogCancel>
@@ -357,6 +361,9 @@ function CancelDialog({
           <AlertDialogTitle>
             {canceling ? "この内示を取り消しますか？" : "取り消しを解除しますか？"}
           </AlertDialogTitle>
+          <AlertDialogDescription className="sr-only">
+            内示: {forecastProductLabel(forecast)}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={setCanceled.isPending}>キャンセル</AlertDialogCancel>
@@ -515,7 +522,7 @@ export default function ForecastDetailPage() {
       />
       <CancelDialog forecast={forecast} open={cancelOpen} onOpenChange={setCancelOpen} />
       <LinkDialog
-        forecastId={forecast.id}
+        forecast={forecast}
         pending={pendingLink}
         onClose={() => setPendingLink(null)}
       />

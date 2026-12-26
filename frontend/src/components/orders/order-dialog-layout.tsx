@@ -39,6 +39,7 @@ export function OrderDialogLayout({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        aria-describedby={undefined}
         className={
           hasSourceEmail
             ? "flex max-h-[85vh] flex-col gap-0 p-0 sm:max-w-[820px]"

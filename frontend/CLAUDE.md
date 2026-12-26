@@ -46,6 +46,8 @@ Next.js + TanStack Query + shadcn/ui のフロントエンド全体に効く規�
   Playwright（`frontend/e2e/`）とは物理的に分離し、テストは対象コードにコロケーション配置（`Foo.tsx` の隣に `Foo.test.tsx`）。
   - HTTP は必ず MSW 経由。TanStack Query を使うフック／コンポーネントは `@/test-utils/render` の
     `render` / `renderHook`（`retry: false` 済み。生 RTL を直接使うと失敗クエリでテストがハングする）を使う
+  - 応答を宣言していないリクエストがあるとテストが失敗する（Issue #857）。多くの画面が引く API は `test-utils/msw/handlers.ts` に
+    既定（0件）を、そのテストだけのものは `server.use()` に書く
   - 認証（`@/utils/supabase/client`）は `vitest.setup.ts` で全テスト共通モック済み。セッション状態は
     `@/test-utils/supabase` の `setSupabaseSession()`、パスキーの応答は `passkeyAuth` で制御する（各テストで `vi.mock` し直さない）
   - `NEXT_PUBLIC_API_URL` / MSW の `API_BASE` は `.env.local.sample`・CI と同じ `http://localhost:8000`
@@ -69,6 +71,9 @@ Next.js + TanStack Query + shadcn/ui のフロントエンド全体に効く規�
   列が1文字ずつ折り返さないよう見出しに `max-lg:min-w-*` / `max-lg:whitespace-nowrap` を付ける（`orders-table.tsx`。
   `max-lg:` 無しだと横向き 1180px でも表が広がり、右端の承認ボタン等が枠の外へ隠れる）。見出しとボタンの行は `flex-wrap`、
   数の多いタブは `max-w-full overflow-x-auto` にする。はみ出しは `npm run shots` が測る
+- **ダイアログの説明（Issue #857）**: 見出しの下の説明文は `<p>` ではなく `DialogDescription` / `SheetDescription` で書く。説明文が無いときは
+  `aria-describedby={undefined}` を付ける（付けないと Radix が警告を出す）。`AlertDialog` は `undefined` でも警告が出るので、
+  `AlertDialogDescription`（画面に出さないなら `className="sr-only"`）を必ず置く
 - **スクロールする表の見出しを `sticky` にするとき**: shadcn の `Table` は自前で `overflow-auto` の div を挟むので、その外側のスクロール
   コンテナに対して `sticky top-0` が効かない。スクロール領域の中では素の `<table>`（`TableHeader` / `TableRow` 等は流用可）を使う。
   ダイアログは `max-h-[85dvh] flex flex-col` ＋ 表の領域 `min-h-0 flex-1 overflow-y-auto` にすると低い画面でもフッターが重ならない

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -40,9 +41,9 @@ export function BulkSimulateConfirmDialog({
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>一括シミュレーションの確認</DialogTitle>
-          <p className="text-sm text-muted-foreground mt-1">
+          <DialogDescription className="mt-1">
             この順番で処理します（{orders.length}件）
-          </p>
+          </DialogDescription>
         </DialogHeader>
 
         <div className="max-h-80 overflow-y-auto">

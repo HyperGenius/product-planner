@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import {
   Sheet,
   SheetContent,
+  SheetDescription,
   SheetFooter,
   SheetHeader,
   SheetTitle,
@@ -33,11 +34,15 @@ export function SimulationSideSheet({
 }: SimulationSideSheetProps) {
   return (
     <Sheet open={open} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
-      <SheetContent side="right" className="flex flex-col w-[480px] sm:max-w-[480px] p-0">
+      <SheetContent
+        side="right"
+        className="flex flex-col w-[480px] sm:max-w-[480px] p-0"
+        {...(order ? {} : { "aria-describedby": undefined })}
+      >
         <SheetHeader className="px-6 py-4 border-b shrink-0">
           <SheetTitle>シミュレーション結果</SheetTitle>
           {order && (
-            <p className="text-sm text-muted-foreground">注文番号: {order.order_no}</p>
+            <SheetDescription>注文番号: {order.order_no}</SheetDescription>
           )}
         </SheetHeader>
         <div className="flex-1 overflow-y-auto px-6 py-4">

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -48,14 +49,14 @@ export function BulkApproveConfirmDialog({
       <DialogContent className="flex max-h-[85dvh] max-w-3xl flex-col">
         <DialogHeader>
           <DialogTitle>一括承認の確認</DialogTitle>
-          <p className="text-sm text-muted-foreground mt-1">
+          <DialogDescription className="mt-1">
             以下の注文を承認します（{orders.length}件）。確定後はスケジュールが作成されます。
             {overdueCount > 0 && (
               <span className="ml-1 font-semibold text-destructive">
                 うち納期超過 {overdueCount}件（先頭に表示）
               </span>
             )}
-          </p>
+          </DialogDescription>
         </DialogHeader>
 
         {/* shadcn の Table は自前で overflow-auto の div を挟み sticky が効かないため、素の table を使う */}
