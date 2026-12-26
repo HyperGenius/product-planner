@@ -294,6 +294,16 @@ max_frequency = "5s"
 # enroll_enabled = true
 # verify_enabled = true
 
+# パスキーでのログイン (Issue #836)。ローカル用の値で、本番は管理画面の Authentication → Passkeys で設定する。
+# パスキーは IP アドレスでは使えないので、127.0.0.1 ではなく http://localhost:3000 で開く。
+[auth.passkey]
+enabled = true
+
+[auth.webauthn]
+rp_display_name = "ProductPlanner"
+rp_id = "localhost"
+rp_origins = ["http://localhost:3000"]
+
 # Use an external OAuth provider. The full list of providers are: `apple`, `azure`, `bitbucket`,
 # `discord`, `facebook`, `github`, `gitlab`, `google`, `keycloak`, `linkedin_oidc`, `notion`, `twitch`,
 # `twitter`, `slack`, `spotify`, `workos`, `zoom`.
