@@ -47,12 +47,10 @@ Supabase Auth のパスキー機能（ベータ版）を使う。発行される
 - 単体: `src/app/login/page.test.tsx`・`src/app/settings/passkeys/page.test.tsx`
 - 通し: `e2e/passkey-login.spec.ts`。Chromium の仮想認証器で、登録 → ログイン → 削除 → 削除後のログインの失敗を確かめる
   （ローカルの Supabase と `next dev` だけ必要。バックエンドは要らない）
-- 仮想認証器では、実機の Safari / Chrome と、ホーム画面に追加したアイコンから開いたときの動きは確かめられない
+- 仮想認証器では、実機のブラウザと、ホーム画面に追加したアイコンから開いたときの動きは確かめられない。
+  Android（Pixel 9a）はどちらも本番で確認済み（2026-12-26）。iPhone は未確認
 
-## 端末に登録する前に確かめること
+## 運用手順
 
-- 画面ロックが設定されている
-- iPhone: iCloud キーチェーンがオンで、Apple Account が2ファクタ認証になっている
-- Android: Google アカウントでログインしている
-- Safari か Chrome で開く（メッセージアプリの中のブラウザでは動かないことがある）
-- 初回に使うパスワードが分かる
+利用者の端末に登録する手順と、登録の前に確かめることは Wiki にまとめている:
+[顔・指紋認証ログイン 登録手順](https://github.com/HyperGenius/product-planner/wiki/顔・指紋認証ログイン-登録手順)
