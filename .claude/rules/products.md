@@ -34,6 +34,9 @@ paths:
   送品済みの注文は割り付けの候補から外れて進捗の行が消えるので、日報の日付は**前回の `order_lead_times` から引き継ぐ**（全削除してから計算すると戻せない）。
   5件未満の「8割」・標準偏差は計算の側で NULL にする（画面で隠さない）。完了日に `orders.shipped_at` は使わない（操作した日時なので）。
   詳細は [docs/features/product-lead-times.md](../../docs/features/product-lead-times.md)
+- **製品マスタの一覧の `?highlight=`**: 強調した行のページへ移動する effect は URL に `highlight` がある間ずっと効くので、一覧の表示範囲を変える操作
+  （ページ送りは `MasterPagination`、検索・絞り込み・並び順は `resetList()`）では必ず `highlight` を URL から外す（外さないと元のページへ戻される）。
+  effect で絞り込みの変化を見て外すと、無効な製品を見せるための「すべて」への切り替えでも外れるので、利用者の操作のハンドラで行う
 - **工程の時間をまとめて直すとき（Issue #813）**: 工程の行を削除して入れ直さない。日報の進捗 `order_process_progress` が
   `ON DELETE CASCADE` で工程の行に紐づくので、進捗が消える。`UPDATE` だけで行い、前後で行の ID と進捗の件数を比べる
   （前例は `backend/scripts/import_standard_times.py`）。スクリプトから `supabase db query` の結果を読むときは

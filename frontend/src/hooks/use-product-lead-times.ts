@@ -1,6 +1,6 @@
 "use client"
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { PRODUCTS_QUERY_KEY } from "@/hooks/use-products"
 import { apiClient } from "@/lib/api-client"
 import type {
@@ -15,6 +15,8 @@ export function useProductLeadTimes(includeStock: boolean) {
     queryKey: [...PRODUCTS_QUERY_KEY, "lead-times", includeStock],
     queryFn: () =>
       apiClient<ProductLeadTimesResponse>(`/products/lead-times?include_stock=${includeStock}`),
+    // 作り置きの切り替えで一覧が読み込み中に戻らないようにする
+    placeholderData: keepPreviousData,
   })
 }
 

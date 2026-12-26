@@ -20,6 +20,8 @@ export function MasterPagination({ totalCount, pageSize }: MasterPaginationProps
   const navigate = (next: number) => {
     const params = new URLSearchParams(searchParams.toString())
     params.set("page", String(next))
+    // 残すと、強調した行のページへ戻される（製品マスタの `?highlight=`）
+    params.delete("highlight")
     router.push(`?${params.toString()}`)
   }
 
