@@ -54,8 +54,9 @@ export function AuthenticatedLayout({ children, user }: AuthenticatedLayoutProps
     <SidebarProvider style={{ overflowX: 'hidden'}}>
       {/* サイドバー本体 */}
       <AppSidebar user={user} />
-      {/* メインエリア */}
-      <SidebarInset className="relative">
+      {/* メインエリア。flex の子は中身の最小幅まで広がるので、min-w-0 で画面の幅に収める
+          （外枠が overflowX: hidden のため、広がると右側が切れてスクロールもできない。Issue #833） */}
+      <SidebarInset className="relative min-w-0">
         <header className="flex h-15 shrink-0 items-center gap-2 border-b px-4">
           <SidebarTrigger className="-ml-1" />
           <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />

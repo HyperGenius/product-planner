@@ -66,6 +66,7 @@ Claude Code からはスキル `/ui-shots`（`.claude/skills/ui-shots/SKILL.md`�
 `frontend/e2e/shots/<画面>.shots.ts` で `defineShots()` を呼ぶ（手本は `product-master.shots.ts`）。`npm run test:e2e` では動かない。
 
 - `api` のダミーデータは変数に `src/types` の型を付ける。API の形が変わったときに `tsc` で気づける
+- 応答の形が合わず画面が落ちると、理由と、応答を用意していない API を出してすぐ失敗する。`[]` でなくオブジェクトを返す API は `api` に足す
 - 日付で見た目が変わる画面は `now` で今日を固定する
 - 前からある `page.route()` で撮る E2E（`shipping-pages.spec.ts` など）はそのまま残している。その画面を次に直すときに移す
 

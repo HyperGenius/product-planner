@@ -50,6 +50,11 @@ Next.js + TanStack Query + shadcn/ui のフロントエンド全体に効く規�
   画面ごとの `h-[calc(100dvh-...)]` を新しく書かない。`ListPageLayout` の中では `container py-6 px-4` を付けず、`Tabs` には `min-h-0 flex-1`、
   `TabsContent` には `flex min-h-0 flex-col` を付ける。タブレット用に部品を分けない（縦が低いときは表の最低の高さ 16rem を超えた分だけページがスクロールする）。
   jsdom はレイアウトを計算しないので、スクロールの見え方は Playwright でページの `scrollHeight` と枠の `scrollTop` を測って確かめる
+- **幅が狭いとき（縦向きタブレット 820px、Issue #833）**: 本文の `<main>`（`authenticated-layout.tsx`）は `min-w-0` で画面の幅に収めている。外すと表の最小幅まで
+  `<main>` が広がり、外枠が `overflow-x: hidden` なので右側が切れてスクロールもできない。表は枠（`overflow-auto`）の中で横スクロールさせ、
+  列が1文字ずつ折り返さないよう見出しに `max-lg:min-w-*` / `max-lg:whitespace-nowrap` を付ける（`orders-table.tsx`。
+  `max-lg:` 無しだと横向き 1180px でも表が広がり、右端の承認ボタン等が枠の外へ隠れる）。見出しとボタンの行は `flex-wrap`、
+  数の多いタブは `max-w-full overflow-x-auto` にする。はみ出しは `npm run shots` が測る
 - **スクロールする表の見出しを `sticky` にするとき**: shadcn の `Table` は自前で `overflow-auto` の div を挟むので、その外側のスクロール
   コンテナに対して `sticky top-0` が効かない。スクロール領域の中では素の `<table>`（`TableHeader` / `TableRow` 等は流用可）を使う。
   ダイアログは `max-h-[85dvh] flex flex-col` ＋ 表の領域 `min-h-0 flex-1 overflow-y-auto` にすると低い画面でもフッターが重ならない

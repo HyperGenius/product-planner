@@ -209,7 +209,7 @@ export default function CustomersPage() {
 
   return (
     <div className="py-10">
-      <div className="mb-8 flex items-center justify-between">
+      <div className="mb-8 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">顧客マスタ</h1>
           <p className="text-muted-foreground">

@@ -64,7 +64,11 @@ export function OrdersFilterBar({
         </TabsList>
       </Tabs>
 
-      <Tabs value={statusFilter} onValueChange={onStatusChange}>
+      <Tabs
+        value={statusFilter}
+        onValueChange={onStatusChange}
+        className="max-w-full overflow-x-auto"
+      >
         <TabsList>
           {STATUS_TABS.map((tab) => (
             <TabsTrigger key={tab.value} value={tab.value}>

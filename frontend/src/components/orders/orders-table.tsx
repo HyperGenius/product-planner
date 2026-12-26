@@ -81,6 +81,7 @@ export function OrderTableHeaderRow({
   selectAll,
   showActionColumns = true,
 }: OrderTableHeaderRowProps) {
+  // 縦向きタブレットの幅では、列の最小幅を保って表の枠の中で横にスクロールさせる（1文字ずつ折り返さないように。Issue #833）
   return (
     <TableRow>
       {showActionColumns && (
@@ -88,16 +89,16 @@ export function OrderTableHeaderRow({
           <div className="flex items-center justify-center">{selectAll}</div>
         </TableHead>
       )}
-      <TableHead>
+      <TableHead className="max-lg:min-w-24 max-lg:whitespace-nowrap">
         <div className="flex flex-col leading-tight">
           <span>注文番号</span>
           <span className="text-xs font-normal text-muted-foreground">顧客注番</span>
         </div>
       </TableHead>
-      <TableHead>製品</TableHead>
-      <TableHead>通称</TableHead>
+      <TableHead className="max-lg:min-w-36">製品</TableHead>
+      <TableHead className="max-lg:min-w-24">通称</TableHead>
       <TableHead className="text-right">数量</TableHead>
-      <TableHead>
+      <TableHead className="max-lg:whitespace-nowrap">
         <div className="flex flex-col leading-tight">
           <span>希望納期</span>
           <span className="text-xs font-normal text-muted-foreground">
@@ -105,7 +106,7 @@ export function OrderTableHeaderRow({
           </span>
         </div>
       </TableHead>
-      <TableHead className="text-foreground">ステータス</TableHead>
+      <TableHead className="max-lg:whitespace-nowrap text-foreground">ステータス</TableHead>
       {showActionColumns && <TableHead className="text-right text-foreground">操作</TableHead>}
     </TableRow>
   )
