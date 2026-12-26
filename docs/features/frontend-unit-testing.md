@@ -19,14 +19,14 @@ Issue #340 で構築。`frontend/` にコンポーネント・カスタムフッ
 
 Next 本体は `babel-plugin-react-compiler`（`next.config.ts` の `reactCompiler: true`）で
 変換しているが、Vitest 側では `@vitejs/plugin-react` を **react-compiler プラグイン無し**で
-使い、素の React でテストする（Issue #340 の要件）。`vitest.config.ts` の `plugins: [react()]`
+使い、素の React でテストする（Issue #340 の要件）。`vitest.config.mts` の `plugins: [react()]`
 がそれで、babel の追加設定は入れていない。
 
 ## ファイル構成
 
 ```
 frontend/
-  vitest.config.ts            # ランナー設定。@/* エイリアス、jsdom、include/exclude、coverage
+  vitest.config.mts            # ランナー設定。@/* エイリアス、jsdom、include/exclude、coverage
   vitest.setup.ts             # 全テスト共通の前処理（下記）
   src/test-utils/
     render.tsx                # QueryClientProvider でラップした custom render / renderHook
@@ -37,7 +37,7 @@ frontend/
   src/**/*.test.ts(x)         # テスト本体（コロケーション配置）
 ```
 
-### `vitest.config.ts`
+### `vitest.config.mts`
 
 - `test.include` は `src/**/*.test.{ts,tsx}` と `tools/**/*.test.mjs`（開発用ツール）のみ。`e2e/**` は `exclude` で明示的に除外し、
   Playwright と物理的に分離する（`test:e2e` スクリプトはそのまま）。
@@ -111,22 +111,19 @@ CI（`.github/workflows/ci-frontend.yml`）にも `Unit tests (Vitest)` ステ�
 - **`@testing-library/dom` は明示的に devDependencies へ入れる**。`@testing-library/react` v16 の
   peer dependency だが npm では自動インストールされず、`Cannot find module '@testing-library/dom'`
   で全テストスイートが起動失敗する。
-- **`vite-tsconfig-paths` は使わない**。ESM-only パッケージで、`vitest.config.ts` が CJS として
-  ロードされる（`frontend/package.json` に `"type": "module"` が無い）ため
-  `ESM file cannot be loaded by require` で設定ロード自体が落ちる。`@/*` エイリアスは
-  `resolve.alias` に `"@": resolve(__dirname, "./src")` を1行書けば足りる。
+- **設定ファイルは `vitest.config.mts`**（Issue #847）。`frontend/package.json` に `"type": "module"` が無いので、`.ts` だと CommonJS として
+  扱われ、Vite が警告を出す。`@/*` エイリアスは `resolve.alias` に1行書けば足りるので、`vite-tsconfig-paths` は使わない。
+- **`vite` も明示的に devDependencies へ入れる**（Issue #847）。Vitest 5 から peer dependency になり、`.npmrc` の
+  `legacy-peer-deps=true` のため自動では入らない。
 - **`src/test-utils/render.tsx` で `export * from "@testing-library/react"` を書かない**。
   esbuild 変換下では star re-export が同ファイルで定義した `render` / `renderHook` を
   上書きしてしまい、custom wrapper（`QueryClientProvider`）が効かず
   `No QueryClient set` になる。`screen` / `waitFor` / `within` などは名前を挙げて re-export する。
 - **jsdom 未実装の DOM API は `vitest.setup.ts` でスタブ**する。Radix UI（Select / Tabs 等）は
   `matchMedia` / `ResizeObserver` / `scrollIntoView` / `*PointerCapture` を参照する。
-- **`nwsapi`（jsdom の CSS セレクタエンジン）は 2.2.28 以上にする**（Issue #489）。2.2.27 は
-  `element.matches(":modal")` が `isFullscreen` → `matchesNative` → `node.matches`（＝nwsapi 自身）と
-  再帰し、スタックオーバーフローを try/catch で握りつぶして返るため1回が非常に遅い。floating-ui
-  （Radix の Popover / Popper 系）は位置計算のたびに `matches(":modal")` を呼ぶので、**Popover を開くだけで
-  1回10〜20秒**かかり、`userEvent.click` / `findByRole` が 5 秒でタイムアウトする。2.2.28 で再入ガードが入った。
-  jsdom の依存（`^2.2.12`）なので `package-lock.json` だけで決まる。lockfile を作り直すときは
-  `npm ls nwsapi` で版を確認する
+- **jsdom は 31 以上を使う**（Issue #847）。25 が使っていた `nwsapi` には、Popover を開くテストが10〜20秒かかる不具合の版があった
+  （Issue #489）。31 は `nwsapi` を使わない。
+- **読み上げ名（`getByRole` の `name`）の空白**: jsdom 31 では、入れ子の要素の先頭の空白が名前から落ちる（`24.5日 / 35日` →
+  `24.5日/ 35日`）。画面の文字は変わらないので、`\s*` で空白の有無を許す。
 - **CI は `.github/workflows/ci-frontend.yml` の `Unit tests (Vitest)` ステップ**で
   `npm run test` を実行する（lint → tsc → **test** → build の順）。

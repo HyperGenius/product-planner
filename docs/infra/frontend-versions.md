@@ -44,10 +44,11 @@ Vercel で選べるのは 22・24・26（2026-12-26 時点）。
 | 1（済、Issue #844） | Next.js 16.5.3 へのパッチ更新、`es-toolkit` の更新 | 16.5.2 にセキュリティ修正が入っている | React 19.3.1 と一緒に上げて、型チェック・lint・Vitest・build がコードの変更なしで成功 |
 | 2（済、Issue #845） | Node.js 24 へ（手元・CI・Vercel・`@types/node` を揃える） | 20 のサポートが終わっている | 24.24 で型チェック・lint・Vitest・build がコードの変更なしで成功 |
 | 3（済、Issue #846） | React 19.3 へ | 急ぎの理由はない。画面全体に関わるので単独で上げる | 1 と同じ |
-| 4 | `@supabase/supabase-js`・Vitest 5・jsdom | Node.js 22 以上が必要なため 2 の後 | 未確認 |
+| 4（済、Issue #847） | Vitest 5・jsdom 31・`@vitejs/plugin-react` 6 | Node.js 22 以上が必要なため 2 の後 | - |
+| 5 | `@supabase/supabase-js`（Issue #847、本番のログインに関わるため 4 と PR を分ける） | 同上 | - |
 
-- **Node.js 26 をすぐに選ばない理由**: build は通るが、Vitest が412件失敗する（Node.js 自身の `localStorage` がテスト用のものと衝突して
-  使えなくなるエラーが出ている）。4 でテストの道具を新しくしてから見直す
+- **Node.js 26**: 以前は Vitest が412件失敗したが、4 の後は 26.7 でも1206件すべて通る（2026-12-26 に手元で確認）。24 のサポートが
+  2028-04-30 まであるので急がない。上げるときは E2E と Vercel のプレビューも確かめる
 
 ## 普段の進め方
 
