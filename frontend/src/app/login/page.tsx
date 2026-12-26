@@ -5,12 +5,14 @@ import { useEffect, useState } from 'react'
 import { createClient } from '@/utils/supabase/client'
 import { fetchMyTenantId } from '@/lib/auth-actions'
 import { fetchDeviceStatus, getStoredDeviceId, pinLogin } from '@/lib/device-auth-client'
+import { isPasskeyCancelled, passkeyErrorMessage } from '@/lib/passkey'
+import { usePasskeySupported } from '@/hooks/use-passkeys'
 import type { DeviceMemberOption } from '@/types/device'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { toast } from "sonner"
-import { ClipboardList, CalendarCheck, BarChart3, Loader2 } from 'lucide-react'
+import { ClipboardList, CalendarCheck, BarChart3, Fingerprint, Loader2 } from 'lucide-react'
 
 const DEFAULT_USER = process.env.NODE_ENV === 'development' ? process.env.NEXT_PUBLIC_TEST_USER : ''
 const DEFAULT_PASSWORD = process.env.NODE_ENV === 'development' ? process.env.NEXT_PUBLIC_TEST_PASSWORD : ''
@@ -27,6 +29,7 @@ export default function LoginPage() {
     const [email, setEmail] = useState(DEFAULT_USER || '')
     const [password, setPassword] = useState(DEFAULT_PASSWORD || '')
     const [loading, setLoading] = useState(false)
+    const isPasskeySupported = usePasskeySupported()
 
     // 信頼済み端末・PINログイン関連の状態
     const [deviceId, setDeviceId] = useState<string | null>(null)
@@ -118,6 +121,27 @@ export default function LoginPage() {
             console.error(error)
             toast.error('ログイン失敗', {
                 description: error instanceof Error ? error.message : '認証に失敗しました',
+            })
+        } finally {
+            setLoading(false)
+        }
+    }
+
+    const handlePasskeyLogin = async () => {
+        setLoading(true)
+
+        try {
+            const { data, error } = await createClient().auth.signInWithPasskey()
+            if (error) throw error
+            if (!data.user) throw new Error('ユーザー情報の取得に失敗しました')
+
+            await finishLogin(data.user.id)
+        } catch (error) {
+            // 認証をやめたときは、そのままログイン画面に留まる
+            if (isPasskeyCancelled(error)) return
+            console.error(error)
+            toast.error('ログイン失敗', {
+                description: passkeyErrorMessage(error, 'もう一度試すか、パスワードでログインしてください'),
             })
         } finally {
             setLoading(false)
@@ -305,6 +329,19 @@ export default function LoginPage() {
                                         )}
                                     </Button>
                                 </form>
+
+                                {isPasskeySupported && (
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        className="mt-3 w-full border-gray-300 py-2.5 font-medium text-[#1a2744]"
+                                        onClick={handlePasskeyLogin}
+                                        disabled={loading}
+                                    >
+                                        <Fingerprint className="h-4 w-4" />
+                                        顔認証・指紋認証でログイン
+                                    </Button>
+                                )}
 
                                 {trustedMembers && trustedMembers.length > 0 && (
                                     <p className="mt-7 text-center text-xs text-gray-400">

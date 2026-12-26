@@ -9,8 +9,11 @@ const VIEWPORTS = {
   pc: { label: "PC", width: 1920, height: 1080 },
   "tablet-landscape": { label: "タブレット横", width: 1180, height: 820 },
   "tablet-portrait": { label: "タブレット縦", width: 820, height: 1180 },
+  phone: { label: "スマートフォン", width: 390, height: 844 },
 } as const
 type ViewportId = keyof typeof VIEWPORTS
+/** `viewports` を書かない状態で撮る幅。スマートフォンは、そこで使う画面だけ指定して撮る */
+const DEFAULT_VIEWPORTS: ViewportId[] = ["pc", "tablet-landscape", "tablet-portrait"]
 
 /**
  * API のパス（クエリは除く。"/products/1/lead-time" の形）→ GET の応答。
@@ -30,6 +33,8 @@ interface ShotState {
   role?: MemberRole
   /** 撮ってよい状態になったら見える要素。データが入った後に出るものを選ぶ */
   ready: (page: Page) => Locator
+  /** 画面を開く前にする準備（ログアウトする、Supabase の応答を固定するなど） */
+  setup?: (page: Page) => Promise<unknown>
   /** `ready` の後にする操作（ダイアログを開くなど） */
   prepare?: (page: Page) => Promise<void>
   /** 見えている範囲だけでなく、ページの下まで撮る */
@@ -51,7 +56,7 @@ interface ShotScenario {
 
 export function defineShots(scenario: ShotScenario) {
   const targets = scenario.states.flatMap((state) =>
-    (state.viewports ?? (Object.keys(VIEWPORTS) as ViewportId[])).map((viewport) => ({ state, viewport })),
+    (state.viewports ?? DEFAULT_VIEWPORTS).map((viewport) => ({ state, viewport })),
   )
   targets.forEach(({ state, viewport }, order) => {
     test(`${scenario.title} ${state.title} ${VIEWPORTS[viewport].label}`, async ({ page }) => {
@@ -67,6 +72,7 @@ export function defineShots(scenario: ShotScenario) {
       )
       crashed.catch(() => {})
       const open = async () => {
+        await state.setup?.(page)
         await page.goto(state.path)
         await state.ready(page).waitFor()
         await state.prepare?.(page)

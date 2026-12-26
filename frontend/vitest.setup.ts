@@ -14,7 +14,7 @@ process.env.NEXT_PUBLIC_API_URL = "http://localhost:8000"
 // ダミーセッションを返す最小スタブで十分（Issue #340 の作業ヒント）。
 // セッション内容の差し替えは test-utils/supabase.ts の setSupabaseSession() で行う。
 vi.mock("@/utils/supabase/client", async () => {
-  const { getSupabaseSession } = await import("./src/test-utils/supabase")
+  const { getSupabaseSession, passkeyAuth } = await import("./src/test-utils/supabase")
   return {
     createClient: () => ({
       auth: {
@@ -22,6 +22,9 @@ vi.mock("@/utils/supabase/client", async () => {
           data: { session: getSupabaseSession() },
           error: null,
         }),
+        signInWithPasskey: passkeyAuth.signInWithPasskey,
+        registerPasskey: passkeyAuth.registerPasskey,
+        passkey: { list: passkeyAuth.list, delete: passkeyAuth.delete },
       },
     }),
   }

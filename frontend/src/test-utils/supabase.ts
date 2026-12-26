@@ -1,3 +1,13 @@
+import { vi } from "vitest"
+
+/** パスキーの操作のスタブ。応答は各テストで `mockResolvedValue` などで決める（`afterEach` で戻る） */
+export const passkeyAuth = {
+  signInWithPasskey: vi.fn(),
+  registerPasskey: vi.fn(),
+  list: vi.fn(),
+  delete: vi.fn(),
+}
+
 /**
  * テスト用の Supabase セッション状態。
  *
@@ -23,4 +33,5 @@ export function setSupabaseSession(session: FakeSession | null): void {
 
 export function resetSupabaseSession(): void {
   currentSession = DEFAULT_SESSION
+  Object.values(passkeyAuth).forEach((fn) => fn.mockReset())
 }

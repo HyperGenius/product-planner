@@ -7,6 +7,8 @@ Next.js + TanStack Query + shadcn/ui のフロントエンド全体に効く規�
 - **TypeScript は 6 と 7 を併用している（Issue #834）**: `npx tsc` は 7（`@typescript/native`）、ESLint と `next build` は 6
   （`typescript` という名前で入れた `@typescript/typescript6`）。typescript-eslint が 7 に対応していないため、`typescript` を 7 に上げると
   lint が壊れる。一本化の条件は [docs/features/frontend-dev-tools.md](../docs/features/frontend-dev-tools.md)
+- **`@supabase/supabase-js` は 2.109 系に固定（`~2.109.0`、Issue #836）**: 2.110 以降は Node 22 以上が必須で、CI は Node 20。上げるときは Node も一緒に上げる。
+  パスキーはベータ版の機能なので、上げたら `e2e/passkey-login.spec.ts` を流す（[docs/features/passkey-login.md](../docs/features/passkey-login.md)）
 - `npm run test:coverage` の出力（`coverage/`）が残っていると、手元の `npm run lint` がその中のファイルの警告で失敗する（CI では起きない）
 
 ## データ取得・型・日付
@@ -40,7 +42,7 @@ Next.js + TanStack Query + shadcn/ui のフロントエンド全体に効く規�
   - HTTP は必ず MSW 経由。TanStack Query を使うフック／コンポーネントは `@/test-utils/render` の
     `render` / `renderHook`（`retry: false` 済み。生 RTL を直接使うと失敗クエリでテストがハングする）を使う
   - 認証（`@/utils/supabase/client`）は `vitest.setup.ts` で全テスト共通モック済み。セッション状態は
-    `@/test-utils/supabase` の `setSupabaseSession()` で制御する（各テストで `vi.mock` し直さない）
+    `@/test-utils/supabase` の `setSupabaseSession()`、パスキーの応答は `passkeyAuth` で制御する（各テストで `vi.mock` し直さない）
   - `NEXT_PUBLIC_API_URL` / MSW の `API_BASE` は `.env.local.sample`・CI と同じ `http://localhost:8000`
     （`/api` を付けない。`apiClient` が `NEXT_PUBLIC_API_URL + endpoint` で組む）
   - 日付ロジックのテストは端末 TZ 非依存に書く（`new Date(y, m, d)` でローカル深夜を作る等）
