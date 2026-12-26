@@ -26,12 +26,18 @@ async function login(page: Page) {
   await page.waitForLoadState("networkidle")
 }
 
+/** 製品マスタを開き、このテストで作った製品だけに絞る（一覧は20件ずつで、作った製品は1ページ目に出ない） */
+async function openProductList(page: Page) {
+  await page.goto("/master/products")
+  await page.getByPlaceholder("図番・品名で検索...").fill(String(suffix))
+}
+
 async function createProduct(page: Page, name: string, code: string) {
   await page.click("text=新規作成")
   const dialog = page.getByRole("dialog")
   await dialog.waitFor({ state: "visible" })
-  await page.fill("#create-name", name)
-  await page.fill("#create-code", code)
+  await dialog.getByLabel("品名 *").fill(name)
+  await dialog.getByLabel("図番 *").fill(code)
   await dialog.getByRole("button", { name: "作成", exact: true }).click()
   await dialog.waitFor({ state: "hidden" })
 }
@@ -46,23 +52,31 @@ async function openRoutingsDialog(page: Page, name: string) {
 }
 
 async function addProcess(page: Page, dialog: Locator, processName: string) {
-  await dialog.locator('input[placeholder="例: 切削加工"]').fill(processName)
-  const select = dialog.locator("select")
-  await select.selectOption({ label: "設備なし" })
+  const form = dialog.getByRole("region", { name: "工程を追加" })
+  await form.getByLabel("工程名").click()
+  await page.getByPlaceholder("工程名で検索・新しい工程名を入力").fill(processName)
+  await page.getByRole("option", { name: `新しい工程名「${processName}」` }).click()
+  await form.getByLabel("設備グループ").selectOption({ label: "設備なし" })
   // 追加はローカルの下書きに反映されるのみで、サーバーへは保存されない
-  await dialog.getByRole("button", { name: "追加" }).click()
-  await page.waitForTimeout(300)
+  await form.getByRole("button", { name: "追加" }).click()
+  await expect(dialog.getByRole("row", { name: processName })).toContainText("未保存")
 }
 
-async function saveChanges(page: Page, dialog: Locator) {
+async function saveChanges(dialog: Locator) {
   await dialog.getByRole("button", { name: "変更を保存" }).click()
-  await page.waitForTimeout(500)
+  await expect(dialog.getByText("未保存の変更があります")).toBeHidden()
+}
+
+async function closeDialog(page: Page, dialog: Locator) {
+  await page.keyboard.press("Escape")
+  await dialog.waitFor({ state: "hidden" })
 }
 
 async function deleteProduct(page: Page, name: string) {
-  await page.goto("/master/products")
-  await page.waitForLoadState("networkidle")
+  await openProductList(page)
   const row = page.locator("tr", { hasText: name })
+  // 読み込みが終わるのを待ってから、残っているかを見る（途中で失敗したテストでは作られていないことがある）
+  await expect(page.getByRole("button", { name: "操作メニュー" }).or(page.getByText("条件に一致する製品がありません")).first()).toBeVisible()
   if ((await row.count()) === 0) return
   await row.getByRole("button").last().click()
   await page.getByRole("menuitem", { name: "削除" }).click()
@@ -82,8 +96,7 @@ test.describe("製品マスタ: 工程の確定状態表示", () => {
   test("工程未登録・未確定・確定済みの3状態が区別して表示される", async ({ page }) => {
     await login(page)
 
-    await page.goto("/master/products")
-    await page.waitForLoadState("networkidle")
+    await openProductList(page)
 
     await createProduct(page, products.noProcess.name, products.noProcess.code)
     await createProduct(page, products.unconfirmed.name, products.unconfirmed.code)
@@ -95,22 +108,20 @@ test.describe("製品マスタ: 工程の確定状態表示", () => {
 
     // 工程あり・未確定: 「未確定あり」バッジ
     const unconfirmedDialog = await openRoutingsDialog(page, products.unconfirmed.name)
-    await addProcess(page, unconfirmedDialog, "検査工程")
-    await saveChanges(page, unconfirmedDialog)
-    await page.keyboard.press("Escape")
-    await page.waitForTimeout(300)
+    await addProcess(page, unconfirmedDialog, `検査工程-${suffix}`)
+    await saveChanges(unconfirmedDialog)
+    await closeDialog(page, unconfirmedDialog)
 
     const unconfirmedRow = page.locator("tr", { hasText: products.unconfirmed.name })
     await expect(unconfirmedRow.getByText("未確定あり")).toBeVisible()
 
     // 工程あり・確定済み: 「確定済み」バッジ
     const confirmedDialog = await openRoutingsDialog(page, products.confirmed.name)
-    await addProcess(page, confirmedDialog, "検査工程2")
-    await saveChanges(page, confirmedDialog)
+    await addProcess(page, confirmedDialog, `検査工程2-${suffix}`)
+    await saveChanges(confirmedDialog)
     await confirmedDialog.getByRole("button", { name: "確定する" }).click()
-    await page.waitForTimeout(500)
-    await page.keyboard.press("Escape")
-    await page.waitForTimeout(300)
+    await expect(confirmedDialog.getByRole("button", { name: "確定を取り消す" })).toBeVisible()
+    await closeDialog(page, confirmedDialog)
 
     const confirmedRow = page.locator("tr", { hasText: products.confirmed.name })
     await expect(confirmedRow.getByText("確定済み")).toBeVisible()

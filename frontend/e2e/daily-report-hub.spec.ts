@@ -325,12 +325,10 @@ test.describe("日報の実績のハブと各ページ（Issue #707）", () => {
     await open(page, "/master/daily-reports")
     await page.getByRole("link", { name: /^① 日報の製品をつなぐ/ }).click({ timeout: 30000 })
     await expect(page).toHaveURL(/\/master\/daily-reports\/products$/)
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("3品名")
-    await expect(page.getByRole("list").filter({ hasText: "ﾌﾞﾗｹｯﾄA" }).getByRole("button", { expanded: false })).toHaveText([
-      "ﾌﾞﾗｹｯﾄA",
-      "シャフト B-2",
-      "カバー(C)",
-    ])
+    await expect(page.getByRole("group", { name: "進み具合" })).toContainText("0 / 3 品名 完了")
+    // 先頭の1行だけが開き、残りは閉じている（#792）
+    await expect(page.getByRole("region", { name: "「ﾌﾞﾗｹｯﾄA」" })).toBeVisible()
+    await expect(page.getByRole("button", { name: /^「.+」を開く$/ })).toContainText(["シャフト B-2", "カバー(C)"])
     await screenshot(page, "products-1920")
   })
 
