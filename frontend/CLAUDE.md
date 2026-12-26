@@ -47,7 +47,7 @@ Next.js + TanStack Query + shadcn/ui のフロントエンド全体に効く規�
 - **一覧が中心の画面の外枠（Issue #671）**: ページを画面の高さに収めて表の中だけをスクロールさせる。外枠は `ListPageLayout`
   （`components/layout/list-page-layout.tsx`。高さ `100dvh − 6.75rem` はここ1か所）、表は `ScrollTable`（`components/scroll-table.tsx`。
   見出しの固定・読み込み中／エラー／0件）、注文の表は `OrdersTable` に `fill` を付ける。`max-h-[calc(100vh-Nrem)]` のような当て推量や、
-  画面ごとの `h-[calc(100dvh-...)]` を新しく書かない。`ListPageLayout` の中では `container py-6 px-4` を付けず、`Tabs` には `min-h-0 flex-1`、
+  画面ごとの `h-[calc(100dvh-...)]` を新しく書かない（マスタのタブの下に置く画面は `belowMasterNav` を付ける）。`ListPageLayout` の中では `container py-6 px-4` を付けず、`Tabs` には `min-h-0 flex-1`、
   `TabsContent` には `flex min-h-0 flex-col` を付ける。タブレット用に部品を分けない（縦が低いときは表の最低の高さ 16rem を超えた分だけページがスクロールする）。
   jsdom はレイアウトを計算しないので、スクロールの見え方は Playwright でページの `scrollHeight` と枠の `scrollTop` を測って確かめる
 - **スクロールする表の見出しを `sticky` にするとき**: shadcn の `Table` は自前で `overflow-auto` の div を挟むので、その外側のスクロール

@@ -17,6 +17,8 @@ interface ListPageLayoutProps {
    * 一覧の領域には `min-h-0 flex-1`（`ScrollTable` は既定で付く）、`Tabs` / `TabsContent` で包むときはそれらにも付ける
    */
   children: ReactNode
+  /** 上にマスタのタブ（`master/layout.tsx` の `nav`、4.75rem）がある画面で、その分だけ低くしてページのスクロールを無くす */
+  belowMasterNav?: boolean
   className?: string
 }
 
@@ -34,10 +36,17 @@ export function ListPageLayout({
   help,
   actions,
   children,
+  belowMasterNav = false,
   className,
 }: ListPageLayoutProps) {
   return (
-    <div className={cn("container mx-auto flex h-[calc(100dvh-6.75rem)] min-w-0 flex-col gap-4", className)}>
+    <div
+      className={cn(
+        "container mx-auto flex min-w-0 flex-col gap-4",
+        belowMasterNav ? "h-[calc(100dvh-11.5rem)]" : "h-[calc(100dvh-6.75rem)]",
+        className,
+      )}
+    >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           {back && <div className="mb-1 text-sm">{back}</div>}
