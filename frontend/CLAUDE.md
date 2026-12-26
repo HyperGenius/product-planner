@@ -13,8 +13,8 @@ Next.js + TanStack Query + shadcn/ui のフロントエンド全体に効く規�
 - **lint は Oxlint（Issue #837）**: 抑制は `// oxlint-disable-next-line <ルール> -- <理由>` と書く。ただし既存の
   `eslint-disable-next-line react-hooks/exhaustive-deps` は `oxlint-disable` に書き換えない（React Compiler がこの文字列を読んで
   そのコンポーネントを最適化から外しているため、書き換えるとビルド結果が変わる）
-- **`@supabase/supabase-js` は 2.109 系に固定（`~2.109.0`、Issue #836）**: 固定の理由だった Node 22 以上の条件は Node 24 で満たした。
-  上げるのは別の PR で行う。パスキーはベータ版の機能なので、上げたら `e2e/passkey-login.spec.ts` を流す（[docs/features/passkey-login.md](../docs/features/passkey-login.md)）
+- **`@supabase/supabase-js`・`@supabase/ssr` を上げるとき（Issue #847）**: 2つの組み合わせ（`ssr` の peer dependency）を確かめ、
+  `e2e/auth-login.spec.ts`（メール・PIN・ログアウト）と `e2e/passkey-login.spec.ts` を流す
 
 ## データ取得・型・日付
 

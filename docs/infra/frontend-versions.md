@@ -34,7 +34,7 @@ Vercel で選べるのは 22・24・26（2026-12-26 時点）。
 ## 組み合わせの制約
 
 - Next.js 16.5: Node.js 20.9 以上、React 18.2 以上または 19
-- `@supabase/supabase-js` 2.110 以降・Vitest 5・jsdom の最新: Node.js 22 以上
+- `@supabase/supabase-js` 2.110 以降（いま 2.121、Issue #847）・Vitest 5・jsdom の最新: Node.js 22 以上
 - Oxlint・Vite: Node.js 20.19 以上
 
 ## 計画

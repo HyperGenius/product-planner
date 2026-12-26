@@ -8,14 +8,13 @@ OS 標準の保存先（iCloud キーチェーン / Google パスワードマネ
 1. パスワードでログインし、設定 > 顔・指紋認証（`/settings/passkeys`）で「この端末を登録する」を押す
 2. 次からは、ログイン画面の「顔認証・指紋認証でログイン」を押す
 
-Supabase Auth のパスキー機能（ベータ版）を使う。発行されるのは通常の Supabase のセッションなので、バックエンド・RLS・DB の変更は無い。
+Supabase Auth のパスキー機能を使う（`supabase-js` 2.117 から、設定なしで使える）。発行されるのは通常の Supabase のセッションなので、バックエンド・RLS・DB の変更は無い。
 パスワードでのログインと、共有端末の PIN ログイン（[device-trust-pin-auth.md](device-trust-pin-auth.md)）はそのまま残す。
 
 ## 実装
 
 | ファイル（`frontend/`） | 役割 |
 |---|---|
-| `src/utils/supabase/client.ts` | `auth.experimental.passkey` を有効にする |
 | `src/lib/passkey.ts` | 対応ブラウザの判定・キャンセルの判定・エラーの文言 |
 | `src/hooks/use-passkeys.ts` | 登録・一覧・削除・共有端末の判定 |
 | `src/app/login/page.tsx` | パスキーでのログイン |
