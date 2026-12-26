@@ -2,6 +2,13 @@
 
 Next.js + TanStack Query + shadcn/ui のフロントエンド全体に効く規約。業務領域ごとの注意は `.claude/rules/` にある（該当するファイルを開くと読み込まれる。一覧はルートの `CLAUDE.md`）。E2E は [e2e/CLAUDE.md](e2e/CLAUDE.md)。
 
+## 開発ツール
+
+- **TypeScript は 6 と 7 を併用している（Issue #834）**: `npx tsc` は 7（`@typescript/native`）、ESLint と `next build` は 6
+  （`typescript` という名前で入れた `@typescript/typescript6`）。typescript-eslint が 7 に対応していないため、`typescript` を 7 に上げると
+  lint が壊れる。一本化の条件は [docs/features/frontend-dev-tools.md](../docs/features/frontend-dev-tools.md)
+- `npm run test:coverage` の出力（`coverage/`）が残っていると、手元の `npm run lint` がその中のファイルの警告で失敗する（CI では起きない）
+
 ## データ取得・型・日付
 
 - **データ取得**: TanStack Query (`useQuery` / `useMutation`) で統一。`useEffect` でのフェッチ禁止
