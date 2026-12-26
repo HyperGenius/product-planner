@@ -221,6 +221,8 @@ class TestSaveCustomerExtractionPrompt:
         self, admin_db, user_db, auth_user_id, seeded
     ):
         _save(user_db, seeded["tenant_id"], seeded["customer_id"], "新しい指示")
+        before = _history(admin_db, seeded["customer_id"])
+        assert len(before) == 2
         table = user_db.table("customer_extraction_prompt_history")
 
         with pytest.raises(APIError):
@@ -232,15 +234,16 @@ class TestSaveCustomerExtractionPrompt:
                     "changed_by": auth_user_id,
                 }
             ).execute()
-        updated = (
-            table.update({"prompt": "書き換え"})
-            .eq("customer_id", seeded["customer_id"])
-            .execute()
-        )
+        # 更新できる列は顧客の統合（Issue #610）で付け替える customer_id だけ
+        with pytest.raises(APIError) as exc_info:
+            table.update({"prompt": "書き換え"}).eq(
+                "customer_id", seeded["customer_id"]
+            ).execute()
         deleted = table.delete().eq("customer_id", seeded["customer_id"]).execute()
 
-        assert updated.data == [] and deleted.data == []
-        assert len(_history(admin_db, seeded["customer_id"])) == 2
+        assert exc_info.value.code == "42501"
+        assert deleted.data == []
+        assert _history(admin_db, seeded["customer_id"]) == before
 
 
 @pytest.fixture()
