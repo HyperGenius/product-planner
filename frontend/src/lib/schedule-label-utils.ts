@@ -77,10 +77,11 @@ export function scheduleOrderMeta(schedule: OrderFields): string[] {
  * 超過の判定は希望納期があるときだけ行う（Issue #580）。ガントの納期マーカーと詳細シートで共有する
  */
 export function isDeadlineExceeded(
-  schedule: Pick<Schedule, "desired_deadline">,
+  schedule: Pick<Schedule, "desired_deadline" | "order_status">,
   orderEnd: Date,
 ): boolean {
-  if (!schedule.desired_deadline) return false
+  // 製造完了は作業が終わっているので、計画の終了では納期を見ない（Issue #823）
+  if (!schedule.desired_deadline || schedule.order_status === "manufactured") return false
   // 日付のみの値は parseISO でローカル深夜として読む（new Date だと UTC 深夜になり日付がずれる）
   return orderEnd.getTime() >= addDays(parseISO(schedule.desired_deadline.slice(0, 10)), 1).getTime()
 }

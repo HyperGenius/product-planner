@@ -16,6 +16,7 @@ import {
   getStatusBadgeClass,
   getStatusLabel,
   isDeadlineOverdue,
+  isPlannedDeadlineOverdue,
   isRepairOrder,
   ORDER_TYPE_LABELS,
   usesSimulatedDeadlineForOrder,
@@ -127,11 +128,23 @@ export function OrderViewDialog({
         label={isRepair ? (usesSimulated ? "完了予定日" : "確定した完了予定日") : usesSimulated ? "シミュ納期" : "確定納期"}
         value={formatDeadlineDate(deadline)}
         inputClassName={
-          isDeadlineOverdue(order, deadline)
+          isPlannedDeadlineOverdue(order, deadline)
             ? "font-semibold text-destructive"
             : undefined
         }
       />
+      {order.manufactured_on && (
+        <ReadOnlyField
+          id={fieldId("manufactured-on")}
+          label="製造完了日（推定）"
+          value={formatDeadlineDate(order.manufactured_on)}
+          inputClassName={
+            isDeadlineOverdue(order, order.manufactured_on)
+              ? "font-semibold text-destructive"
+              : undefined
+          }
+        />
+      )}
 
       <div className="flex items-center justify-between text-sm">
         <span className="font-medium">ステータス</span>

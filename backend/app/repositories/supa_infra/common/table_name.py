@@ -53,6 +53,9 @@ class SupabaseTableName(Enum):
     DAILY_REPORT_UNORDERED_REVIEWS = "daily_report_unordered_reviews"
     DAILY_REPORT_NON_ORDER_PRODUCTS = "daily_report_non_order_products"
     ORDER_PROCESS_PROGRESS = "order_process_progress"
+    # 製造完了（推定）の根拠と、人が直した記録（Issue #823）
+    ORDER_MANUFACTURED_ESTIMATES = "order_manufactured_estimates"
+    ORDER_MANUFACTURED_CORRECTIONS = "order_manufactured_corrections"
     ORDER_SIMULATION_RESULTS = "order_simulation_results"
     CUSTOMER_EXTRACTION_PROMPT_HISTORY = "customer_extraction_prompt_history"
     CUSTOMER_MERGE_LOG = "customer_merge_log"

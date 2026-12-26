@@ -23,7 +23,7 @@ paths:
 # 受注（ステータス・修理等・確度・納期・重複・注文の画面と行操作）
 
 - **受注ステータス (`orders.status`)**: 取り得る値は `draft` / `pending_approval` / `confirmed` /
-  `in_progress`（生産中）/ `shipped` / `completed` / `canceled`。遷移バリデーションは
+  `in_progress`（生産中）/ `manufactured`（製造完了）/ `shipped` / `completed` / `canceled`。遷移バリデーションは
   `services/order_status_service.py` の `ORDER_STATUS_TRANSITIONS`。`in_progress` は着手日
   （`scheduling_start_date` → 無ければ最早工程の `production_schedules.start_datetime`）の到来で
   cron が `confirmed ⇄ in_progress` を自動遷移させる（`GET /api/cron/advance-order-status`、
@@ -35,6 +35,11 @@ paths:
   Backend の `OrderApprovalLogResponse.action`・CSV ラベル（`approval_logs.py`）と Frontend の
   `OrderApprovalLog["action"]`・承認ログ画面のラベルも更新する。詳細は
   [docs/features/order-status-workflow.md](../../docs/features/order-status-workflow.md)
+- **製造完了（`manufactured`、Issue #823）**: 日報の割り付けの再計算が RPC `apply_manufactured_orders` で `in_progress` ⇄ `manufactured` を動かす**推定**。
+  日付は `manufactured_on`（外観検査の最後の実績日。送品日ではない）。ステータスの集合を書くときは「作業が残っている」（`IN_PRODUCTION_STATUSES`、
+  納期の遅れ・残作業・設備の予定）と「未送品」（`UNSHIPPED_STATUSES`、送品の消し込み・突合・注文書の再送からの保護）を分け、製造完了は後者にだけ入れる。
+  人の修正は `order_manufactured_corrections` に残して再計算で毎回読む（ステータスだけを直しても次の再計算で戻る）。ステータスを変える処理を足すときは
+  この記録も合わせて書く。手動の製造完了・検査の後に梱包がある製品の扱いは未決
 - **修理注文（`orders.order_type='repair'`、Issue #493）**: 製品・工程・設備を持たない受注で、`product_id` /
   `quantity` / `extracted_product_name` は NULL（CHECK `orders_repair_without_product`）。実施開始日＝`scheduling_start_date`、
   承認前の完了予定日＝`simulated_deadline` を受注担当者が手入力し、承認で `confirmed_deadline` へコピーする

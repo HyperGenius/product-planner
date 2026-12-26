@@ -63,16 +63,19 @@ export function buildProgressRows(
 
 /**
  * 受注詳細の工程ごとの進捗（日報の実績から算出、Issue #491）。
- * 割り付けの対象（確定済み・生産中）の受注でだけ描画する想定（呼び出し側で出し分ける）。
+ * 割り付けの対象（確定済み・生産中・製造完了）の受注でだけ描画する想定（呼び出し側で出し分ける）。
  * 日報で追わない工程（Issue #681）は進捗の行が無いので、製品の工程ルートから「日報の対象外」として並べる
  */
 export function OrderProcessProgress({
   orderId,
   productId = null,
+  isManufactured = false,
 }: {
   orderId: number
   /** 受注の製品。渡すと、日報で追わない工程を「日報の対象外」として工程順に並べる */
   productId?: number | null
+  /** 製造完了の注文は、計画の終了を過ぎた工程が残っていても遅れにしない（Issue #823） */
+  isManufactured?: boolean
 }) {
   const { data, isLoading, isError } = useOrderProgress(orderId)
   const { data: routings } = useProcessRoutings(productId)
@@ -130,7 +133,7 @@ export function OrderProcessProgress({
                 )
               }
               const p = row.progress
-              const delayed = isProgressDelayed(p, now)
+              const delayed = !isManufactured && isProgressDelayed(p, now)
               return (
                 <tr key={p.process_routing_id} className="border-b last:border-0">
                   <td className="py-2 pr-2">{p.process_name ?? "－"}</td>

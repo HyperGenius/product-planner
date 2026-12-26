@@ -22,6 +22,7 @@ from .customer_link import router as customer_link_router
 from .deadline_risk_response import router as deadline_risk_response_router
 from .delivery_requests import router as delivery_requests_router
 from .email_intake import router as email_intake_router
+from .manufactured import router as manufactured_router
 from .progress import router as progress_router
 from .repair_conversion import router as repair_conversion_router
 from .routing_queue import router as routing_queue_router
@@ -42,6 +43,7 @@ orders_router.include_router(customer_link_router, prefix="/orders")
 orders_router.include_router(deadline_risk_response_router, prefix="/orders")
 orders_router.include_router(attachments_router, prefix="/orders")
 orders_router.include_router(progress_router, prefix="/orders")
+orders_router.include_router(manufactured_router, prefix="/orders")
 orders_router.include_router(simulation_router, prefix="/orders")
 orders_router.include_router(approval_workflow_router, prefix="/orders")
 orders_router.include_router(repair_conversion_router, prefix="/orders")

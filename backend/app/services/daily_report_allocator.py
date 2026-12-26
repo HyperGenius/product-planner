@@ -20,6 +20,11 @@ DB の読み書きは `daily_report_allocation_service`。
   引き当てた日以前の加工日の新しい順に使う（作り置きのうち最も新しいロットを使ったとみなす割り切り）。
   日報の顧客先の誤記や、受注日より前に作った作り置きを受注に充てるため。他の受注に割り付いた実績は使わない。
   受注数量（通常の割り付けで充当した分を除く）と未割当の数を超えては充当しない
+* 検査部門の日報の実績（`ActualEntry.is_inspection`）は、製造の実績を割り付けた後で、**同じ製品の直近のカシメ**
+  （外観検査より前の工程のうち、日報に実績が出てくる最後の工程）が割り付いた受注から充当する（Issue #823）。
+  納期の早い順だと、送品したのに残っている古い受注に新しい検査が付くため。カシメの付いた受注で使い切れない分は、
+  今までどおり納期の早い順に充当する。弥生で送品済みと分かる受注（`OrderRef.shipped_on`）には、送品日より後の検査を
+  充当しない。人が直した受注（`ManufacturedCorrection`）は、その結果を優先する
 * どの受注にも充当できなかった数量は未割当として返す。製品の工程ルートにその工程名が無い実績は、
   受注の有無より先に `no_routing_process` にする（工程の棚卸しで聞くことが受注の有無と違うため。Issue #542）
 * 日報で追わない工程（`untracked_process_names`。検査など日報に書かない・まだ取り込めていない工程、Issue #681）は
@@ -35,9 +40,14 @@ DB の読み書きは `daily_report_allocation_service`。
   工程を完了にしない（検査はロットごとに進むので、一部を検査しただけの受注の手前の工程はまだ終わっていない）
 * in_progress: 実績があり、完了でない
 * not_started: それ以外
+
+製造完了（推定）の判定（`ManufacturedEstimate`、Issue #823）:
+* 外観検査が受注数量に達し、検査日までのカシメの実績がその受注に割り付いているもの。カシメの実績が無い受注は、
+  どの注文の検査か見当が付かないので付けない（外観検査の前に日報で追う工程が無い製品と、検査の実績を手で
+  引き当てた受注は除く）。製造完了日は外観検査の最後の実績日
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Literal
@@ -73,7 +83,7 @@ class ActualEntry:
 
 @dataclass(frozen=True)
 class OrderRef:
-    """割り付けの候補になる受注（status が confirmed / in_progress のもの）。"""
+    """割り付けの候補になる受注（status が confirmed / in_progress / manufactured のもの）。"""
 
     id: int
     product_id: int
@@ -83,6 +93,39 @@ class OrderRef:
     deadline: date | None
     # order_date の JST 暦日
     order_date: date | None
+    # 弥生で受注数量の送品を確かめられた日（最新の売上日）。これより後の検査は割り付けない（Issue #823）
+    shipped_on: date | None = None
+
+
+@dataclass(frozen=True)
+class ManufacturedCorrection:
+    """人が直した製造完了（受注ごとに最後の修正。Issue #823）。
+
+    * rejected: `inspection_to` 以前の検査は、この受注の分ではない
+    * assigned: `inspection_from`〜`inspection_to` の検査はこの受注の分で、`manufactured_on` に製造完了した
+    """
+
+    order_id: int
+    kind: Literal["rejected", "assigned"]
+    inspection_from: date
+    inspection_to: date
+    manufactured_on: date
+
+
+@dataclass(frozen=True)
+class ManufacturedEstimate:
+    """製造完了（推定）の受注と、その根拠（Issue #823）。"""
+
+    order_id: int
+    manufactured_on: date
+    inspection_process_name: str | None = None
+    inspection_first_on: date | None = None
+    inspection_last_on: date | None = None
+    inspection_qty: int = 0
+    # 検査と結び付けた直近のカシメ（外観検査の前の、日報に出てくる最後の工程）
+    assembly_process_name: str | None = None
+    assembly_on: date | None = None
+    assembly_qty: int = 0
 
 
 @dataclass(frozen=True)
@@ -166,6 +209,7 @@ class AllocationResult:
     unallocated: list[UnallocatedActual] = field(default_factory=list)
     allocations: list[Allocation] = field(default_factory=list)
     stock_sources: list[StockAssignmentSource] = field(default_factory=list)
+    manufactured: list[ManufacturedEstimate] = field(default_factory=list)
 
 
 @dataclass
@@ -175,10 +219,12 @@ class _Allocated:
     last: date | None = None
     # 検査部門の日報以外の実績があるか（手前の工程を完了にする根拠になる。Issue #817）
     has_production: bool = False
+    has_inspection: bool = False
 
     def add(self, qty: int, work_date: date, *, is_inspection: bool = False) -> None:
         self.qty += qty
         self.has_production = self.has_production or not is_inspection
+        self.has_inspection = self.has_inspection or is_inspection
         self.first = work_date if self.first is None else min(self.first, work_date)
         self.last = work_date if self.last is None else max(self.last, work_date)
 
@@ -210,6 +256,7 @@ def allocate_actuals(
     assignments: Iterable[StockAssignment] = (),
     untracked_process_names: Iterable[str] = (),
     trade_flows: Iterable[TradeFlow] = (),
+    corrections: Iterable[ManufacturedCorrection] = (),
 ) -> AllocationResult:
     """`untracked_process_names` は日報で追わない工程名（前後の空白を除いて比べる。Issue #681）。"""
     untracked = frozenset(n.strip() for n in untracked_process_names if n.strip())
@@ -224,53 +271,125 @@ def allocate_actuals(
 
     allocated: dict[tuple[int, int], _Allocated] = {}
     result = AllocationResult()
-    entry_list = list(entries)
-
-    for entry in sorted(
-        entry_list,
+    entry_list = sorted(
+        entries,
         key=lambda e: (e.work_date is None, e.work_date or date.min, e.entry_id),
-    ):
-        if entry.good_qty <= 0:
-            continue
-        for process_name in dict.fromkeys(entry.process_names):
-            reason: UnallocatedReason | None
-            if process_name.strip() in untracked:
-                reason, remaining = "untracked_process", entry.good_qty
-            else:
-                reason, remaining = _allocate_one(
-                    entry,
-                    process_name,
-                    routing_index,
-                    orders_by_product,
-                    allocated,
-                    result.allocations,
-                    flows,
-                )
-            if reason is not None:
-                result.unallocated.append(
-                    UnallocatedActual(
-                        entry_id=entry.entry_id,
-                        product_id=entry.product_id,
-                        customer_id=entry.customer_id,
-                        process_name=process_name,
-                        work_date=entry.work_date,
-                        qty=remaining,
-                        reason=reason,
-                    )
-                )
+    )
+    inspection_entry_ids = frozenset(e.entry_id for e in entry_list if e.is_inspection)
+    inspection_keys = {
+        (e.product_id, name)
+        for e in entry_list
+        if e.is_inspection
+        for name in e.process_names
+    }
 
-    result.unallocated = _apply_stock_assignments(
-        result.unallocated,
-        sorted_orders,
-        routing_index,
-        assignments,
-        allocated,
-        result.allocations,
-        result.stock_sources,
-        frozenset(e.entry_id for e in entry_list if e.is_inspection),
+    def run(
+        target: Iterable[ActualEntry],
+        allocate: Callable[[ActualEntry, str], tuple[UnallocatedReason | None, int]],
+    ) -> None:
+        for entry in target:
+            if entry.good_qty <= 0:
+                continue
+            for process_name in dict.fromkeys(entry.process_names):
+                reason: UnallocatedReason | None
+                if process_name.strip() in untracked:
+                    reason, remaining = "untracked_process", entry.good_qty
+                else:
+                    reason, remaining = allocate(entry, process_name)
+                if reason is not None:
+                    result.unallocated.append(
+                        UnallocatedActual(
+                            entry_id=entry.entry_id,
+                            product_id=entry.product_id,
+                            customer_id=entry.customer_id,
+                            process_name=process_name,
+                            work_date=entry.work_date,
+                            qty=remaining,
+                            reason=reason,
+                        )
+                    )
+
+    def apply_assignments(targets: list[StockAssignment]) -> None:
+        result.unallocated = _apply_stock_assignments(
+            result.unallocated,
+            sorted_orders,
+            routing_index,
+            targets,
+            allocated,
+            result.allocations,
+            result.stock_sources,
+            inspection_entry_ids,
+        )
+
+    # 製造の実績と、その手での引き当てを先に割り付ける（検査はその結果と結ぶ。Issue #823）
+    run(
+        (e for e in entry_list if not e.is_inspection),
+        lambda entry, name: _allocate_one(
+            entry,
+            name,
+            routing_index,
+            orders_by_product,
+            allocated,
+            result.allocations,
+            flows,
+        ),
+    )
+    production_assignments, inspection_assignments = _split_assignments(
+        assignments, sorted_orders, inspection_keys
+    )
+    apply_assignments(production_assignments)
+
+    links = _AssemblyLinks(entry_list, tracked_routings, routing_index, result)
+    corrections_by_order = {c.order_id: c for c in corrections}
+    run(
+        (e for e in entry_list if e.is_inspection),
+        lambda entry, name: _allocate_inspection(
+            entry,
+            name,
+            routing_index,
+            orders_by_product,
+            allocated,
+            result.allocations,
+            flows,
+            links,
+            corrections_by_order,
+        ),
+    )
+    apply_assignments(inspection_assignments)
+
+    result.unallocated.sort(
+        key=lambda u: (u.work_date is None, u.work_date or date.min, u.entry_id)
     )
     result.progress = _progress_rows(sorted_orders, tracked_routings, allocated)
+    result.manufactured = _manufactured_estimates(
+        sorted_orders,
+        tracked_routings,
+        allocated,
+        links,
+        corrections_by_order,
+        frozenset(
+            s.order_id
+            for s in result.stock_sources
+            if s.entry_id in inspection_entry_ids
+        ),
+    )
     return result
+
+
+def _split_assignments(
+    assignments: Iterable[StockAssignment],
+    orders: list[OrderRef],
+    inspection_keys: set[tuple[int, str]],
+) -> tuple[list[StockAssignment], list[StockAssignment]]:
+    """手での引き当てを、検査の実績がある (製品, 工程) 以外と、検査の分に分ける。"""
+    product_by_order = {o.id: o.product_id for o in orders}
+    production: list[StockAssignment] = []
+    inspection: list[StockAssignment] = []
+    for assignment in assignments:
+        product_id = product_by_order.get(assignment.order_id)
+        is_inspection = (product_id, assignment.process_name) in inspection_keys
+        (inspection if is_inspection else production).append(assignment)
+    return production, inspection
 
 
 def is_untracked(routing: RoutingRef, untracked_process_names: frozenset[str]) -> bool:
@@ -368,19 +487,77 @@ def _apply_stock_assignments(
     ]
 
 
-def _allocate_one(
+class _AssemblyLinks:
+    """検査を結ぶ「直近のカシメ」（Issue #823）。
+
+    カシメに当たる工程は製品ごとに、外観検査より前で日報に実績が出てくる最後の工程とする
+    （カシメの無い製品や、カシメの後に日報に出る工程がある製品もあるので、工程名では決めない）。
+    """
+
+    def __init__(
+        self,
+        entries: list[ActualEntry],
+        routings: list[RoutingRef],
+        routing_index: dict[tuple[int, str], RoutingRef],
+        result: AllocationResult,
+    ) -> None:
+        reported = {
+            routing.id
+            for e in entries
+            if not e.is_inspection and e.good_qty > 0
+            for name in e.process_names
+            if (routing := routing_index.get((e.product_id, name))) is not None
+        }
+        self._routings_by_product: dict[int, list[RoutingRef]] = {}
+        for routing in routings:
+            self._routings_by_product.setdefault(routing.product_id, []).append(routing)
+        self._reported = reported
+        # (受注, 工程ルート) → 割り付いた (加工日, 数量)
+        self._allocated: dict[tuple[int, int], list[tuple[date, int]]] = {}
+        for a in result.allocations:
+            allocated_routing = routing_index[(a.product_id, a.process_name)]
+            self._allocated.setdefault((a.order_id, allocated_routing.id), []).append(
+                (a.work_date, a.qty)
+            )
+
+    def has_previous_process(self, inspection: RoutingRef) -> bool:
+        """外観検査の前に、日報で追う工程があるか。"""
+        return any(
+            r.sequence_order < inspection.sequence_order
+            for r in self._routings_by_product.get(inspection.product_id, [])
+        )
+
+    def assembly_routing(self, inspection: RoutingRef) -> RoutingRef | None:
+        return max(
+            (
+                r
+                for r in self._routings_by_product.get(inspection.product_id, [])
+                if r.id in self._reported
+                and r.sequence_order < inspection.sequence_order
+            ),
+            key=lambda r: (r.sequence_order, r.id),
+            default=None,
+        )
+
+    def latest(
+        self, order_id: int, assembly: RoutingRef, until: date
+    ) -> tuple[date, int] | None:
+        """受注に割り付いた `until` 以前のカシメの (最後の加工日, 数量の合計)。"""
+        rows = [
+            row
+            for row in self._allocated.get((order_id, assembly.id), [])
+            if row[0] <= until
+        ]
+        if not rows:
+            return None
+        return max(d for d, _ in rows), sum(qty for _, qty in rows)
+
+
+def _candidate_orders(
     entry: ActualEntry,
-    process_name: str,
-    routing_index: dict[tuple[int, str], RoutingRef],
     orders_by_product: dict[int, list[OrderRef]],
-    allocated: dict[tuple[int, int], _Allocated],
-    allocations: list[Allocation],
     trade_flows: frozenset[TradeFlow],
-) -> tuple[UnallocatedReason | None, int]:
-    """明細1行の1工程分を充当する。充当しきれなければ (理由, 残数) を返す。"""
-    routing = routing_index.get((entry.product_id, process_name))
-    if routing is None:
-        return "no_routing_process", entry.good_qty
+) -> list[OrderRef]:
     product_orders = orders_by_product.get(entry.product_id, [])
     candidates = [
         order
@@ -395,6 +572,188 @@ def _allocate_one(
             trade_flows, entry.product_id, entry.customer_id, order.customer_id
         )
     ]
+    return candidates
+
+
+def _inspection_steps(
+    orders: list[OrderRef],
+    work_date: date,
+    links: _AssemblyLinks,
+    assembly: RoutingRef | None,
+    corrections: dict[int, ManufacturedCorrection],
+) -> list[tuple[OrderRef, int]]:
+    """検査を入れる受注の順と、その受注に入れてよい検査の数の合計。"""
+    eligible = [
+        order
+        for order in orders
+        if (order.shipped_on is None or work_date <= order.shipped_on)
+        and not (
+            (c := corrections.get(order.id)) is not None
+            and c.kind == "rejected"
+            and work_date <= c.inspection_to
+        )
+    ]
+
+    linked: list[tuple[OrderRef, date, int]] = []
+    if assembly is not None:
+        for order in eligible:
+            latest = links.latest(order.id, assembly, work_date)
+            if latest is not None:
+                linked.append((order, *latest))
+        # 直近のカシメから。同じ日なら納期の早い順
+        linked.sort(key=lambda row: _deadline_order_key(row[0]))
+        linked.sort(key=lambda row: row[1], reverse=True)
+
+    # カシメの数までを先に入れ、余りは受注数量まで入れる
+    steps = [(order, min(order.quantity, qty)) for order, _, qty in linked]
+    steps += [(order, order.quantity) for order, _, _ in linked]
+    steps += [(order, order.quantity) for order in eligible]
+    return steps
+
+
+def _allocate_inspection(
+    entry: ActualEntry,
+    process_name: str,
+    routing_index: dict[tuple[int, str], RoutingRef],
+    orders_by_product: dict[int, list[OrderRef]],
+    allocated: dict[tuple[int, int], _Allocated],
+    allocations: list[Allocation],
+    trade_flows: frozenset[TradeFlow],
+    links: _AssemblyLinks,
+    corrections: dict[int, ManufacturedCorrection],
+) -> tuple[UnallocatedReason | None, int]:
+    """検査の明細1行を、直近のカシメが割り付いた受注から順に充当する（Issue #823）。"""
+    routing = routing_index.get((entry.product_id, process_name))
+    if routing is None:
+        return "no_routing_process", entry.good_qty
+    candidates = _candidate_orders(entry, orders_by_product, trade_flows)
+    work_date = entry.work_date
+    # 人が付け替えた受注は、顧客・受注日を問わず先に充当する
+    assigned = [
+        order
+        for order in orders_by_product.get(entry.product_id, [])
+        if work_date is not None
+        and (c := corrections.get(order.id)) is not None
+        and c.kind == "assigned"
+        and c.inspection_from <= work_date <= c.inspection_to
+    ]
+    if not candidates and not assigned:
+        return "no_candidate_order", entry.good_qty
+    if work_date is None:
+        return "no_work_date", entry.good_qty
+
+    after_order_date = [
+        order
+        for order in candidates
+        if order.order_date is None or order.order_date <= work_date
+    ]
+    if not after_order_date and not assigned:
+        return "before_order_date", entry.good_qty
+    steps = [(order, order.quantity) for order in assigned]
+    steps += _inspection_steps(
+        after_order_date, work_date, links, links.assembly_routing(routing), corrections
+    )
+
+    remaining = entry.good_qty
+    for order, limit in steps:
+        slot = allocated.setdefault((order.id, routing.id), _Allocated())
+        take = min(limit - slot.qty, remaining)
+        if take <= 0:
+            continue
+        slot.add(take, work_date, is_inspection=True)
+        allocations.append(
+            Allocation(
+                order_id=order.id,
+                product_id=entry.product_id,
+                process_name=process_name,
+                work_date=work_date,
+                qty=take,
+            )
+        )
+        remaining -= take
+        if remaining == 0:
+            return None, 0
+    return "exceeds_order_qty", remaining
+
+
+def _manufactured_estimates(
+    orders: list[OrderRef],
+    routings: list[RoutingRef],
+    allocated: dict[tuple[int, int], _Allocated],
+    links: _AssemblyLinks,
+    corrections: dict[int, ManufacturedCorrection],
+    manually_inspected_order_ids: frozenset[int],
+) -> list[ManufacturedEstimate]:
+    """製造完了（推定）の受注を受注 ID の順に返す（規則はモジュールの docstring）。"""
+    routings_by_product: dict[int, list[RoutingRef]] = {}
+    for routing in sorted(routings, key=lambda r: (r.sequence_order, r.id)):
+        routings_by_product.setdefault(routing.product_id, []).append(routing)
+
+    estimates: list[ManufacturedEstimate] = []
+    for order in sorted(orders, key=lambda o: o.id):
+        correction = corrections.get(order.id)
+        assigned = correction is not None and correction.kind == "assigned"
+        inspection: tuple[RoutingRef, _Allocated] | None = None
+        for routing in routings_by_product.get(order.product_id, []):
+            slot = allocated.get((order.id, routing.id))
+            if slot is not None and slot.has_inspection:
+                inspection = (routing, slot)
+        if inspection is None:
+            if correction is not None and assigned:
+                estimates.append(
+                    ManufacturedEstimate(order.id, correction.manufactured_on)
+                )
+            continue
+
+        routing, slot = inspection
+        if slot.last is None:
+            continue
+        assembly = links.assembly_routing(routing)
+        latest = links.latest(order.id, assembly, slot.last) if assembly else None
+        is_complete = order.quantity > 0 and slot.qty >= order.quantity
+        is_linked = (
+            latest is not None
+            or order.id in manually_inspected_order_ids
+            or not links.has_previous_process(routing)
+        )
+        if not assigned and not (is_complete and is_linked):
+            continue
+        estimates.append(
+            ManufacturedEstimate(
+                order_id=order.id,
+                manufactured_on=(
+                    correction.manufactured_on
+                    if correction is not None and assigned
+                    else slot.last
+                ),
+                inspection_process_name=routing.process_name,
+                inspection_first_on=slot.first,
+                inspection_last_on=slot.last,
+                inspection_qty=slot.qty,
+                assembly_process_name=(
+                    assembly.process_name if assembly and latest else None
+                ),
+                assembly_on=latest[0] if latest else None,
+                assembly_qty=latest[1] if latest else 0,
+            )
+        )
+    return estimates
+
+
+def _allocate_one(
+    entry: ActualEntry,
+    process_name: str,
+    routing_index: dict[tuple[int, str], RoutingRef],
+    orders_by_product: dict[int, list[OrderRef]],
+    allocated: dict[tuple[int, int], _Allocated],
+    allocations: list[Allocation],
+    trade_flows: frozenset[TradeFlow],
+) -> tuple[UnallocatedReason | None, int]:
+    """明細1行の1工程分を充当する。充当しきれなければ (理由, 残数) を返す。"""
+    routing = routing_index.get((entry.product_id, process_name))
+    if routing is None:
+        return "no_routing_process", entry.good_qty
+    candidates = _candidate_orders(entry, orders_by_product, trade_flows)
     if not candidates:
         return "no_candidate_order", entry.good_qty
 

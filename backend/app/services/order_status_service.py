@@ -8,7 +8,9 @@ draft -> pending_approval -> confirmed -> completed / canceled の順方向の�
 confirmed からは in_progress (生産中) と shipped (送品済み) へ遷移できる。
 in_progress は着手日（scheduling_start_date、無ければ最早工程の start_datetime）
 の到来に応じて cron が自動で付与し、着手日が未来へ戻ると in_progress -> confirmed
-の巻き戻しも cron が行う（Issue #400）。shipped は実質的な終端で、以降の順方向
+の巻き戻しも cron が行う（Issue #400）。manufactured (製造完了) は日報で外観検査が
+終わった注文に割り付けの再計算が自動で付け、未完了に戻れば in_progress へ戻す
+（RPC `apply_manufactured_orders`、Issue #823）。shipped は実質的な終端で、以降の順方向
 遷移は無い。
 
 例外として、トライアル運用中に溜まった「納期超過の下書き」を後片付けする
@@ -22,8 +24,9 @@ from datetime import date
 ORDER_STATUS_TRANSITIONS: dict[str, set[str]] = {
     "draft": {"pending_approval"},
     "pending_approval": {"draft", "confirmed"},
-    "confirmed": {"in_progress", "completed", "canceled", "shipped"},
-    "in_progress": {"confirmed", "completed", "canceled", "shipped"},
+    "confirmed": {"in_progress", "manufactured", "completed", "canceled", "shipped"},
+    "in_progress": {"confirmed", "manufactured", "completed", "canceled", "shipped"},
+    "manufactured": {"in_progress", "completed", "canceled", "shipped"},
     "shipped": set(),
     "completed": set(),
     "canceled": set(),

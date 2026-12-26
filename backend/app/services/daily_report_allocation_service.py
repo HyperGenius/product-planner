@@ -12,12 +12,13 @@ cron（`GET /api/cron/compute-daily-report-progress`）から service role の a
 """
 
 from datetime import UTC, date, datetime
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from app.repositories.supa_infra.common.table_name import SupabaseTableName
 from app.services.daily_report_allocator import (
     ActualEntry,
     AllocationResult,
+    ManufacturedCorrection,
     OrderRef,
     RoutingRef,
     StockAssignment,
@@ -48,8 +49,9 @@ from supabase import Client  # type: ignore
 
 logger = get_logger(__name__)
 
-# 割り付けの候補になる受注のステータス（Issue #490）
-CANDIDATE_ORDER_STATUSES = ("confirmed", "in_progress")
+# 割り付けの候補になる受注のステータス（Issue #490）。製造完了（#823）を外すと進捗の行が消え、
+# 次の再計算で生産中に戻る動きを繰り返す
+CANDIDATE_ORDER_STATUSES = ("confirmed", "in_progress", "manufactured")
 
 
 def _parse_date(value: Any) -> date | None:
@@ -128,7 +130,11 @@ def load_actual_entries(
     return entries, unmatched
 
 
-def load_candidate_orders(db: Client, tenant_id: str) -> list[OrderRef]:
+def load_candidate_orders(
+    db: Client, tenant_id: str, shipped_on: dict[int, date] | None = None
+) -> list[OrderRef]:
+    """`shipped_on` は弥生で受注数量の送品を確かめられた受注の送品日（Issue #823）。"""
+    shipped_on = shipped_on or {}
     rows = fetch_all_rows(
         lambda: (
             db.table(SupabaseTableName.ORDERS.value)
@@ -151,9 +157,63 @@ def load_candidate_orders(db: Client, tenant_id: str) -> list[OrderRef]:
             deadline=_parse_date(row.get("deadline_date"))
             or _parse_date(row.get("confirmed_deadline")),
             order_date=_to_jst_date(row.get("order_date")),
+            shipped_on=shipped_on.get(int(row["id"])),
         )
         for row in rows
     ]
+
+
+def load_yayoi_shipped_on(db: Client, tenant_id: str) -> dict[int, date]:
+    """弥生で受注数量の送品を確かめられた受注 → 最新の売上日（Issue #823）。"""
+    # shipment_matching_service はこのモジュールを import しているので、循環しないようここで読み込む
+    from app.services.shipment_matching_service import fetch_fully_shipped_dates
+
+    return fetch_fully_shipped_dates(db, tenant_id)
+
+
+def resolve_manufactured_corrections(
+    rows: list[dict[str, Any]],
+) -> list[ManufacturedCorrection]:
+    """取り消していない修正の記録から、受注ごとに最後の修正だけを残す（Issue #823）。
+
+    1行は「この受注の製造完了は違う」と、付け替えた先の受注を持つ。付け替えた先を後から
+    「違う」と直すこともあるので、記録した順に上書きする。
+    """
+    latest: dict[int, ManufacturedCorrection] = {}
+
+    def put(order_id: Any, kind: Literal["rejected", "assigned"], row: dict) -> None:
+        inspection_to = date.fromisoformat(str(row["inspection_to"]))
+        latest[int(order_id)] = ManufacturedCorrection(
+            order_id=int(order_id),
+            kind=kind,
+            inspection_from=_parse_date(row.get("inspection_from")) or inspection_to,
+            inspection_to=inspection_to,
+            manufactured_on=date.fromisoformat(str(row["manufactured_on"])),
+        )
+
+    for row in sorted(rows, key=lambda r: int(r["id"])):
+        put(row["order_id"], "rejected", row)
+        if row.get("reassigned_order_id") is not None:
+            put(row["reassigned_order_id"], "assigned", row)
+    return list(latest.values())
+
+
+def load_manufactured_corrections(
+    db: Client, tenant_id: str
+) -> list[ManufacturedCorrection]:
+    rows = fetch_all_rows(
+        lambda: (
+            db.table(SupabaseTableName.ORDER_MANUFACTURED_CORRECTIONS.value)
+            .select(
+                "id, order_id, reassigned_order_id, manufactured_on, "
+                "inspection_from, inspection_to"
+            )
+            .eq("tenant_id", tenant_id)
+            .is_("canceled_at", "null")
+            .order("id")
+        )
+    )
+    return resolve_manufactured_corrections(rows)
 
 
 def load_shipped_orders(db: Client, tenant_id: str) -> list[ShippedOrderRef]:
@@ -333,6 +393,23 @@ def _stock_sources_payload(result: AllocationResult) -> list[dict]:
     ]
 
 
+def _manufactured_payload(result: AllocationResult) -> list[dict]:
+    return [
+        {
+            "order_id": m.order_id,
+            "manufactured_on": _iso(m.manufactured_on),
+            "inspection_process_name": m.inspection_process_name,
+            "inspection_first_on": _iso(m.inspection_first_on),
+            "inspection_last_on": _iso(m.inspection_last_on),
+            "inspection_qty": m.inspection_qty,
+            "assembly_process_name": m.assembly_process_name,
+            "assembly_on": _iso(m.assembly_on),
+            "assembly_qty": m.assembly_qty,
+        }
+        for m in result.manufactured
+    ]
+
+
 def _stock_payload(estimates: list[StockEstimate]) -> list[dict]:
     return [
         {
@@ -356,7 +433,7 @@ def recompute_tenant_allocation(
     computed_at = computed_at or datetime.now(UTC)
     matcher = load_matcher(db, tenant_id)
     entries, unmatched = load_actual_entries(db, tenant_id, matcher)
-    orders = load_candidate_orders(db, tenant_id)
+    orders = load_candidate_orders(db, tenant_id, load_yayoi_shipped_on(db, tenant_id))
     routings = load_routings(db, tenant_id)
     untracked = load_untracked_process_names(db, tenant_id)
 
@@ -367,6 +444,7 @@ def recompute_tenant_allocation(
         load_stock_assignments(db, tenant_id),
         untracked_process_names=untracked,
         trade_flows=load_trade_flows(db, tenant_id),
+        corrections=load_manufactured_corrections(db, tenant_id),
     )
     progress, unallocated = _rpc_payload(result)
     # 照合状況の画面（#542）用に、照合済み・未照合の数量を加工月ごとに残す
@@ -393,6 +471,16 @@ def recompute_tenant_allocation(
             "p_stock_sources": _stock_sources_payload(result),
         },
     ).execute()
+    if rpc_result.data == "replaced":
+        # 外観検査が終わった注文を製造完了にし、未完了に戻った注文を生産中に戻す（Issue #823）
+        db.rpc(
+            "apply_manufactured_orders",
+            {
+                "p_tenant_id": tenant_id,
+                "p_computed_at": computed_at.isoformat(),
+                "p_estimates": _manufactured_payload(result),
+            },
+        ).execute()
     return {
         "status": rpc_result.data,
         "entries": len(entries),
@@ -400,6 +488,7 @@ def recompute_tenant_allocation(
         "progress": len(progress),
         "unallocated": len(unallocated),
         "stock_estimates": len(stock),
+        "manufactured": len(result.manufactured),
     }
 
 
@@ -437,6 +526,7 @@ def recompute_all_tenants(db: Client) -> dict[str, int]:
         "unallocated": 0,
         "unmatched_entries": 0,
         "stock_estimates": 0,
+        "manufactured": 0,
     }
     for tenant_id in list_target_tenants(db):
         summary["tenants"] += 1
@@ -456,6 +546,7 @@ def recompute_all_tenants(db: Client) -> dict[str, int]:
         summary["unallocated"] += result["unallocated"]
         summary["unmatched_entries"] += result["unmatched_entries"]
         summary["stock_estimates"] += result["stock_estimates"]
+        summary["manufactured"] += result["manufactured"]
 
     logger.info(f"daily_report_allocation complete: {summary}")
     return summary

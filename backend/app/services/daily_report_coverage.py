@@ -45,7 +45,7 @@ UnallocatedCategory = Literal[
 UNAPPROVED_ORDER_STATUSES = ("draft", "pending_approval")
 CLOSED_ORDER_STATUSES = ("shipped", "completed")
 # 割り付けの候補になる受注のステータス（#490）
-OPEN_ORDER_STATUSES = ("confirmed", "in_progress")
+OPEN_ORDER_STATUSES = ("confirmed", "in_progress", "manufactured")
 
 
 @dataclass(frozen=True)

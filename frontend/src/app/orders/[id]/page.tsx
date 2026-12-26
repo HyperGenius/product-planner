@@ -30,6 +30,7 @@ import { ShipWithoutRoutingConfirmDialog } from "@/components/orders/ship-withou
 import { SplitOrderDialog } from "@/components/orders/split-order-dialog"
 import { CustomerCertaintyValue } from "@/components/orders/customer-certainty-value"
 import { RepairOrderDetail } from "@/components/orders/repair-order-detail"
+import { OrderManufacturedCard } from "@/components/orders/order-manufactured-card"
 import { OrderProcessProgress } from "@/components/orders/order-process-progress"
 import { OrderStockAssignments } from "@/components/orders/order-stock-assignments"
 import { OrderDeliveryRequests } from "@/components/orders/order-delivery-requests"
@@ -58,6 +59,9 @@ import {
   formatDeadlineDate,
   usesSimulatedDeadlineForOrder,
   isDeadlineOverdue,
+  isPlannedDeadlineOverdue,
+  canShipOrder,
+  UNSHIPPED_STATUSES,
   canShipWithoutRouting,
   canConvertToRepair,
   isRepairOrder,
@@ -249,9 +253,7 @@ export default function OrderDetailPage() {
 
   const isDraft = order.status === "draft"
   const isPendingApproval = order.status === "pending_approval"
-  const canShip =
-    (order.status === "confirmed" || order.status === "in_progress") &&
-    (currentUserRole === "president" || currentUserRole === "order_handler")
+  const canShip = canShipOrder(order, currentUserRole)
   const canShipNoRouting = canShipWithoutRouting(order, currentUserRole)
   const canDelete = order.status === "draft" || order.status === "canceled"
   // 自動起票で製品を識別できなかった明細（product_id === null）は、
@@ -353,12 +355,26 @@ export default function OrderDetailPage() {
                   <dt className="text-muted-foreground">確定納期</dt>
                   <dd
                     className={
-                      isDeadlineOverdue(order, order.confirmed_deadline)
+                      isPlannedDeadlineOverdue(order, order.confirmed_deadline)
                         ? "font-semibold text-destructive"
                         : undefined
                     }
                   >
                     {formatDate(order.confirmed_deadline)}
+                  </dd>
+                </div>
+              )}
+              {order.manufactured_on && (
+                <div className="flex justify-between">
+                  <dt className="text-muted-foreground">製造完了日（推定）</dt>
+                  <dd
+                    className={
+                      isDeadlineOverdue(order, order.manufactured_on)
+                        ? "font-semibold text-destructive"
+                        : undefined
+                    }
+                  >
+                    {formatDeadlineDate(order.manufactured_on)}
                   </dd>
                 </div>
               )}
@@ -382,10 +398,16 @@ export default function OrderDetailPage() {
           {/* 顧客からの督促・分納の依頼（メール由来、Issue #619） */}
           <OrderDeliveryRequests orderId={order.id} />
 
-          {/* 工程の進捗（日報の実績の割り付け対象＝確定済み・生産中のみ。Issue #491） */}
-          {(order.status === "confirmed" || order.status === "in_progress") && (
+          {/* 工程の進捗（日報の実績の割り付け対象＝確定済み・生産中・製造完了のみ。Issue #491） */}
+          {UNSHIPPED_STATUSES.includes(order.status) && (
             <>
-              <OrderProcessProgress orderId={order.id} productId={order.product_id} />
+              {/* 製造完了の根拠と付け替え（Issue #823） */}
+              <OrderManufacturedCard order={order} />
+              <OrderProcessProgress
+                orderId={order.id}
+                productId={order.product_id}
+                isManufactured={order.status === "manufactured"}
+              />
               {/* 作り置きからの引き当て（Issue #624） */}
               <OrderStockAssignments
                 orderId={order.id}

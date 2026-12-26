@@ -22,6 +22,7 @@ const ORDER_STATUSES: readonly EffectiveOrderStatus[] = [
   "pending_approval",
   "confirmed",
   "in_progress",
+  "manufactured",
   "shipped",
   "completed",
   "canceled",

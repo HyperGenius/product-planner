@@ -245,6 +245,7 @@ class TestRecomputeAllocation:
             "unallocated": 1,
             # 受注日より前のプレス 40 がプレスの後の作り置き（#591。詳細は TestStockEstimates）
             "stock_estimates": 1,
+            "manufactured": 0,
         }
         progress = _progress(admin_db, own)
         assert set(progress) == {

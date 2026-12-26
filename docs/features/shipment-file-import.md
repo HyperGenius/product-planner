@@ -155,7 +155,7 @@ shipment_files (parse_status=pending)
 
 ### 明細 → 受注
 
-対象は未送品の生産受注（`draft` / `pending_approval` / `confirmed` / `in_progress`）と、送品済みにした生産受注（`shipped` / `completed`）。
+対象は未送品の生産受注（`draft` / `pending_approval` / `confirmed` / `in_progress` / `manufactured`）と、送品済みにした生産受注（`shipped` / `completed`）。
 下書き等は送品の消し込みには出ないが、当てておかないと同じ顧客・製品の別の受注に誤って当たる。取り消し（`canceled`）は対象外。
 
 1. 備考の注文番号らしい値が `orders.customer_order_no` と一致（補助。本番の一致は少なく、取り込み時の番号の正規化は別途見直す）。
@@ -178,7 +178,7 @@ shipment_files (parse_status=pending)
   売上日が散らばるため。受注日より前の売上を充当しない規則は効く）
 - `shipped_at` が無い送品済みの受注（列を足す前に送品した受注）は、備考の注文番号・納期分で当てるときだけ候補にする。
   手がかりが無い明細では、どこまで候補に残すか決められず、誤って当てるほうが害が大きいので候補にしない
-- 送品の消し込みの「送品の候補」は今どおり確定済・生産中だけ（`isShippingTarget()`）。`GET /shipments/order-matches` は
+- 送品の消し込みの「送品の候補」は確定済・生産中・製造完了（Issue #823）だけ（`isShippingTarget()`）。`GET /shipments/order-matches` は
   画面が渡した受注 ID だけを返すので、送品済みの受注の行は画面に出ない
 
 候補が複数なら確定しない（各候補の受注に「区別できない明細」として件数を出す）。受注ごとに数量を合算し（分納・赤伝）、受注数量に
@@ -234,7 +234,7 @@ shipment_files (parse_status=pending)
 ハブ（#692）の件数と各ページ（#693）の行は、必ずこの関数の結果から出す（件数と行数を別々に数えない）。行き先・見出し・単位の対応は
 同じファイルの `SHIPPING_WORK_META` / `SHIPPING_PREREQUISITE_META` / `UNMATCHED_STATUS_PLACEMENT` の1か所に置く。
 
-### 注文（確定済・生産中。`isShippingTarget()`）
+### 注文（確定済・生産中・製造完了。`isShippingTarget()`）
 
 上から順に、最初に当たった行へ置く（`placeShippingOrder()`）。理由の判定は既存の `buildShippingRow()`（#557 / #667）のまま。
 
@@ -255,7 +255,7 @@ shipment_files (parse_status=pending)
 | `unmatched_product` | 前提: 商品を名寄せする（送料などは対象外にする） | (得意先, 商品コード) の数 |
 | `ambiguous` | 前提: 送り先の受注を確かめる | (得意先, 商品コード) の数 |
 | `no_order` | ③ 受注を起票する | (得意先, 商品コード) の数（備考の納期分は行の中に並べる） |
-| `matched`（確定済・生産中の受注） | 明細としては出さない（その注文の①②・対象外に従う） | ― |
+| `matched`（確定済・生産中・製造完了の受注） | 明細としては出さない（その注文の①②・対象外に従う） | ― |
 | `matched`（下書き・承認待ちの受注） | 対象外（起票の確認・承認の画面で進める仕事） | ― |
 | `matched`（送品済みの受注）・`ignored`・60日より前 | 対象外 | ― |
 

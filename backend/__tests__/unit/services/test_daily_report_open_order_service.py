@@ -69,7 +69,9 @@ class TestSummarizeCandidateOrders:
             11: {"open_order_count": 1, "nearest_deadline": None},
         }
         orders = mocks["orders"]
-        orders.in_.assert_any_call("status", ["confirmed", "in_progress"])
+        orders.in_.assert_any_call(
+            "status", ["confirmed", "in_progress", "manufactured"]
+        )
         orders.in_.assert_any_call("product_id", [10, 11, 12])
         orders.eq.assert_any_call("customer_id", 5)
         orders.eq.assert_any_call("tenant_id", "t1")
@@ -135,7 +137,8 @@ class TestListCustomerOpenOrders:
         assert result[1]["customer_order_no"] == "PO-9"
         assert result[1]["desired_deadline"] == "2026-12-20"
         mocks["orders"].in_.assert_any_call(
-            "status", ["draft", "pending_approval", "confirmed", "in_progress"]
+            "status",
+            ["draft", "pending_approval", "confirmed", "in_progress", "manufactured"],
         )
         mocks["products"].in_.assert_any_call("id", [10, 11])
 
@@ -272,7 +275,9 @@ class TestListUnstartedOrderedProducts:
         orders = mocks["orders"]
         orders.eq.assert_any_call("tenant_id", "t1")
         orders.eq.assert_any_call("customer_id", 5)
-        orders.in_.assert_any_call("status", ["confirmed", "in_progress"])
+        orders.in_.assert_any_call(
+            "status", ["confirmed", "in_progress", "manufactured"]
+        )
         progress = mocks["order_process_progress"]
         progress.eq.assert_any_call("tenant_id", "t1")
         progress.in_.assert_any_call("order_id", [1])

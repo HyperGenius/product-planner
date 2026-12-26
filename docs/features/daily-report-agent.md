@@ -562,8 +562,8 @@ DB から切り離した純粋関数 `allocate_actuals(entries, orders, routings
 候補の受注（`OrderRef`）・工程ルート（`RoutingRef`）、出力は進捗（`ProcessProgress`）と未割当（`UnallocatedActual`）。
 
 - 単位は **(製品, マスタの工程名)**。明細を加工日の古い順（同日は明細 ID 順）に、その製品の候補の受注へ
-  **納期の早い順**に充当する。受注数量を満たしたら、あふれた分を次の受注へ回す
-- 候補の受注: 同じ製品で `status` が `confirmed` / `in_progress` のもの（工程ルートは製品単位なので、その工程の
+  **納期の早い順**に充当する（検査の実績だけは下の「[検査と直近のカシメの結び付け](#検査と直近のカシメの結び付けissue-823)」の順）。受注数量を満たしたら、あふれた分を次の受注へ回す
+- 候補の受注: 同じ製品で `status` が `confirmed` / `in_progress` / `manufactured`（#823）のもの（工程ルートは製品単位なので、その工程の
   `process_routings` の行を持つかは製品で決まる）。**顧客が照合できている明細は同じ顧客の受注に絞る**
   （顧客が照合できない明細は絞らない）。商流を登録した製品は、同じ顧客の受注の後に商流の顧客の受注にも充当する（#744、下の「商流」）
 - 納期は `deadline_date`（顧客希望納期）、無ければ `confirmed_deadline`。どちらも無い受注は最後、同じ納期は受注 ID 順
@@ -651,6 +651,21 @@ SELECT のみ（書き込みは RPC 経由の service role のみ。RPC の実�
 | `GET /daily-reports/order-progress?order_id=1&order_id=2`（`routers/daily_reports/progress.py`） | ガントチャート向けに複数受注をまとめて返す `{computed_at, items: [...]}`（`items` の各行は上と同じ＋`order_id`）。`order_id` 省略時は全件、指定は500件まで |
 | `GET /daily-reports/unallocated-actuals` | 未割当の実績を加工日の新しい順に。日報上の位置と表記（`sheet_name` / `row_no` / `customer_raw` / `product_raw` / `process_raw`）を添える。#542 で絞り込み（`product_id` / `process_name` / `reason` / `months` / `limit`）を追加 |
 | `GET /daily-reports/coverage?months=3` | 照合状況のサマリと未割当のまとめ（#542。[日報の照合状況の画面](#日報の照合状況の画面issue-542)） |
+
+### 検査と直近のカシメの結び付け（Issue #823）
+
+納期の早い順だけで割り付けると、新しい注文の検査が古い注文に付き、違う注文が製造完了になる。検査の実績（不良率管理のシート）だけは次の順で充当する。
+
+1. 人が製造完了を付け替えた先の注文
+2. 検査日以前の**直近のカシメ**が割り付いた注文（カシメの新しい順、同じ日は納期順。そのカシメの数まで）
+3. 同じ注文の残り（受注数量まで）
+4. 上のどれにも入らない分は、従来どおり納期の早い順
+
+- 「カシメ」は工程名で決めず、製品ごとに「検査より前で、日報に実績がある最後の工程」とする
+- 弥生で受注数量の送品が確かめられた注文（`fetch_fully_shipped_dates()`）には、最後の売上日より後の検査を割り付けない
+- 計算の順は、製造の実績 → 製造の手での引き当て → 検査の実績 → 検査の手での引き当て
+- 結果（`AllocationResult.manufactured`）は再計算の最後に受注のステータスへ反映する
+  （[order-status-workflow.md](order-status-workflow.md#外観検査の完了による製造完了-manufacturedissue-823)）
 
 ### 日報で追わない工程（Issue #681）
 

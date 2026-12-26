@@ -2,10 +2,9 @@ import {
   getDaysRemaining,
   getDeadlineStatus,
   getEffectiveDeadline,
-  IN_PRODUCTION_STATUSES,
   type DeadlineStatus,
 } from "@/lib/floor-dashboard-utils"
-import { jstTodayIso } from "@/lib/order-utils"
+import { jstTodayIso, UNSHIPPED_STATUSES } from "@/lib/order-utils"
 import type { ProcessProgress } from "@/types/daily-report-progress"
 import type { Order } from "@/types/order"
 import type { ShipmentOrderMatch } from "@/types/shipment"
@@ -37,9 +36,9 @@ export const SHIPPING_CANDIDATE_REASONS: readonly ShippingCandidateReason[] = [
   "due_soon",
 ]
 
-/** 送品の消し込みの対象（確定済・生産中） */
+/** 送品の消し込みの対象（確定済・生産中・製造完了） */
 export function isShippingTarget(order: Order): boolean {
-  return IN_PRODUCTION_STATUSES.includes(order.status)
+  return UNSHIPPED_STATUSES.includes(order.status)
 }
 
 /** 納期の基準: 顧客の納期（`desired`）か、希望納期が無いときの完成見込み（`effective`） */
@@ -181,7 +180,7 @@ export function compareShippingRows(a: ShippingRow, b: ShippingRow): number {
 }
 
 /**
- * 対象（確定済・生産中）の注文を判定して並べる
+ * 対象（確定済・生産中・製造完了）の注文を判定して並べる
  *
  * @param progressItems `GET /daily-reports/order-progress` の行
  * @param todayIso JST の今日（"YYYY-MM-DD"）。省略時は現在時刻から求める
