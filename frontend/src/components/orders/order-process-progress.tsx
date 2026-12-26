@@ -80,6 +80,7 @@ export function OrderProcessProgress({
   const { data, isLoading, isError } = useOrderProgress(orderId)
   const { data: routings } = useProcessRoutings(productId)
   const { data: untrackedNames } = useUntrackedProcessNames()
+  // oxlint-disable-next-line react/purity -- 遅れの判定の「今」
   const now = new Date()
   const rows = buildProgressRows(data?.processes ?? [], routings, toUntrackedNameSet(untrackedNames))
 

@@ -1,6 +1,6 @@
 ---
 name: test-runner
-description: テスト・lint・型チェックを実行し、失敗の要点だけを要約して返す。backend の pytest / ruff / mypy、frontend の Vitest / eslint / tsc を対象とする。実装後の確認や、長いログを会話に残したくないときに使う。コードの修正はしない。
+description: テスト・lint・型チェックを実行し、失敗の要点だけを要約して返す。backend の pytest / ruff / mypy、frontend の Vitest / Oxlint / tsc を対象とする。実装後の確認や、長いログを会話に残したくないときに使う。コードの修正はしない。
 tools: Bash, Read, Grep, Glob
 model: haiku
 ---

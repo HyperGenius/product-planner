@@ -165,6 +165,7 @@ export function ProductRoutingsDialog({
   useEffect(() => {
     if (!open) {
       initializedRef.current = false
+      // oxlint-disable-next-line react/immutability -- effect は描画の後に動くので、下で宣言した関数を呼べる
       resetForm()
       return
     }
@@ -176,6 +177,7 @@ export function ProductRoutingsDialog({
       .map(toDraft)
     setDraftRoutings(drafts)
     setBaselineRoutings(drafts)
+    // oxlint-disable-next-line react/set-state-in-effect -- ダイアログを開いたときに下書きへ1度だけ反映するため意図的
     if (initialProcessName) setProcessName(initialProcessName)
     initializedRef.current = true
   }, [open, routings, initialProcessName])

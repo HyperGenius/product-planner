@@ -45,7 +45,7 @@ PRごとのゲートCIを構築する。
 
 - `.github/workflows/ci-backend.yml`: `backend/**` の変更時に ruff / mypy / pytest (`__tests__/unit` `__tests__/api`) を実行
   - `__tests__/integration` `__tests__/e2e` は `conftest.py` の仕様上 `--run-integration` / `--run-e2e` を渡さない限り自動スキップされるため、CIでは対象外のまま素の `pytest` を実行すればよい
-- `.github/workflows/ci-frontend.yml`: `frontend/**` の変更時に eslint / `tsc --noEmit` / `next build` を実行
+- `.github/workflows/ci-frontend.yml`: `frontend/**` の変更時に Oxlint / `tsc --noEmit` / `next build` を実行
   - この時点ではフロントエンドのUnitテスト基盤 (Vitest等) は導入しない。壊れやすいロジックが実際に出てきた時点で改めて検討する
 - CI の時間短縮（依存インストールのキャッシュ）
   - Backend は `uv pip install --system`（`astral-sh/setup-uv` のキャッシュ）、Frontend は `node_modules` そのものを `actions/cache` に載せ、ヒットしたら `npm ci` を飛ばす
