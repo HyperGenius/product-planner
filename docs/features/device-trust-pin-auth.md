@@ -17,7 +17,7 @@
    （`PATCH /tenant/members/me/pin`、`/settings/pin` 画面）。
 3. **セッション長期化**: `supabase/config.toml` の `jwt_expiry` を上限値の604800秒（1週間）に延長し、
    共有端末でのリフレッシュ頻度を下げた。既存の `enable_refresh_token_rotation` によるリフレッシュ機構
-   （`frontend/src/utils/supabase/middleware.ts`）はそのまま使用しており、独自のセッション機構は導入していない。
+   （`frontend/src/proxy.ts` から呼ぶ `frontend/src/utils/supabase/middleware.ts`）はそのまま使用しており、独自のセッション機構は導入していない。
 
 ## PINログインのセッション発行方式
 
