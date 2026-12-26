@@ -39,7 +39,7 @@ frontend/
 
 ### `vitest.config.ts`
 
-- `test.include` は `src/**/*.test.{ts,tsx}` のみ。`e2e/**` は `exclude` で明示的に除外し、
+- `test.include` は `src/**/*.test.{ts,tsx}` と `tools/**/*.test.mjs`（開発用ツール）のみ。`e2e/**` は `exclude` で明示的に除外し、
   Playwright と物理的に分離する（`test:e2e` スクリプトはそのまま）。
 - `@/*` パスエイリアスは `resolve.alias` で `@` → `<frontend>/src` を張って解決する。
   `tsconfig.json` の `paths` と等価。`vite-tsconfig-paths` は ESM-only で CJS 設定ロードに

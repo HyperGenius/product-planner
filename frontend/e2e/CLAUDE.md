@@ -42,6 +42,11 @@
 - 製品コード等の一意制約があるフィールドは、空文字のまま複数レコードを
   作ろうとすると `duplicate key` エラーになる。テストでは必ず一意な値を埋める
 
+## 変更前後の画面を見せるとき
+
+撮影用の spec を新しく書かず、`shots/<画面>.shots.ts` にシナリオを足して `npm run shots` で撮る
+（[docs/features/ui-shots.md](../../docs/features/ui-shots.md)）。下の節は、DOM の検証も兼ねる既存の spec 向け。
+
 ## 画面の見た目をスクリーンショットで確認するとき（前例: `gantt-segment-bars.spec.ts`、Issue #535）
 
 - 描画だけを見るなら、表示するデータの API は `page.route()` で固定応答にする（UI でデータを作るより速く、毎回同じ画面になる）。
